@@ -1,0 +1,57 @@
+import json
+from pathlib import Path
+
+from skill_connect.cli import CONFIG_NAME, _preview, _print_value, main
+
+
+def test_cli_config_flow(tmp_path: Path) -> None:
+    assert main(["init", str(tmp_path), "--alias", "eda-01", "--user", "B"]) == 0
+    path = tmp_path / CONFIG_NAME
+    assert path.is_file()
+    assert 'alias = "eda-01"' in path.read_text(encoding="utf-8")
+
+    assert main(["--config", str(path), "server", "list"]) == 0
+    assert (
+        main(
+            [
+                "--config",
+                str(path),
+                "server",
+                "add",
+                "other",
+                "--hostname",
+                "192.0.2.10",
+                "--user",
+                "C",
+                "--inline",
+                "8192",
+            ]
+        )
+        == 0
+    )
+    assert main(["--config", str(path), "server", "use", "other"]) == 0
+    assert main(["--config", str(path), "instance", "use", "ABCD-2345"]) == 0
+    assert main(["--config", str(path), "status"]) == 0
+
+    text = path.read_text(encoding="utf-8")
+    assert "[profiles.other]" in text
+    assert "inline = 8192" in text
+    assert 'hostname = "192.0.2.10"' in text
+    assert 'instance = "ABCD-2345"' in text
+
+
+def test_cli_rejects_missing_config() -> None:
+    assert main(["--config", "does-not-exist.toml", "sessions"]) == 2
+
+
+def test_cli_preview_and_output(tmp_path: Path) -> None:
+    value = ["x" * 300000, 1]
+    text = _preview(value)
+    assert text.startswith("list len=2")
+    assert len(text) < 600
+
+    output = tmp_path / "result.json"
+    _print_value(value, full=True, output=str(output))
+    loaded = json.loads(output.read_text(encoding="utf-8"))
+    assert loaded[0] == "x" * 300000
+    assert loaded[1] == 1

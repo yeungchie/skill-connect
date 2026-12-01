@@ -1,0 +1,1122 @@
+"""Server-side Agent: one per CIW, started by the SKILL bootstrap.
+
+The Agent owns the request queue and talks to the CIW over stdin/stdout lines.
+Bridge processes (or a local client) connect over a socket.
+
+This module intentionally imports only the standard library so it can run from
+an installed ``~/.skill-connect/versions/<v>/`` directory without extra wheels.
+"""
+
+import argparse
+import contextlib
+import json
+import os
+import queue
+import secrets
+import signal
+import socket
+import sys
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, BinaryIO
+
+if __package__:
+    from . import protocol
+else:  # pragma: no cover - exercised by installed script mode
+    from importlib import import_module
+
+    protocol = import_module("protocol")
+
+VERSION = "0.1.0"
+CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+RECEIPT_LIMIT = 100
+RECEIPT_TTL = 600.0
+CIW_GRACE = 2.0
+MAX_JOBS = 256
+
+
+def make_code() -> str:
+    return "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
+
+
+def display_code(code: str) -> str:
+    return f"{code[:4]}-{code[4:]}"
+
+
+def normalize_code(code: str) -> str:
+    return code.replace("-", "").replace(" ", "").upper()
+
+
+def _total_or_none(total: object) -> int | None:
+    text = str(total).strip()
+    if text in {"", "-"}:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def _error_text(raw: str) -> str:
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return raw
+    if isinstance(data, dict):
+        return str(data.get("message") or data.get("code") or raw)
+    return raw
+
+
+def runtime_dir() -> Path:
+    override = os.environ.get("SKILL_CONNECT_RUNTIME_DIR")
+    if override:
+        return Path(override)
+    xdg = os.environ.get("XDG_RUNTIME_DIR")
+    if xdg:
+        return Path(xdg) / "skill-connect"
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    run_user = Path(f"/run/user/{uid}")
+    if run_user.is_dir() and os.access(run_user, os.W_OK):
+        return run_user / "skill-connect"
+    return Path(f"/tmp/skill-connect-{uid}")
+
+
+def pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, 0, pid)
+        if not handle:
+            return False
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return True
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _mkdir(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        path.chmod(0o700)
+
+
+@dataclass
+class Job:
+    session: "Session"
+    message: dict[str, Any]
+    received_at: float
+    reply: Callable[[dict[str, Any]], None]
+
+
+class CiwChannel:
+    """Line protocol between Agent and the SKILL bootstrap in the CIW."""
+
+    def __init__(self, stdin: BinaryIO, stdout: BinaryIO) -> None:
+        self._stdin = stdin
+        self._stdout = stdout
+        self._out_lock = threading.Lock()
+        self._lock = threading.Lock()
+        self._responses: dict[str, queue.Queue[dict[str, Any]]] = {}
+        self._probes: dict[str, queue.Queue[bool]] = {}
+        self._arg_waiters: dict[str, queue.Queue[dict[str, Any]]] = {}
+        self._closed = threading.Event()
+        self.on_xfer_begin: Callable[[str, str, str, str], None] = lambda *a: None
+        self.on_xfer_data: Callable[[str, int, str], None] = lambda *a: None
+        self.on_xfer_end: Callable[[str, str | None], None] = lambda *a: None
+        self.on_shutdown: Callable[[], None] = lambda: None
+
+    def start(self) -> None:
+        threading.Thread(target=self._read_loop, name="ciw-reader", daemon=True).start()
+
+    def _read_loop(self) -> None:
+        try:
+            for raw in self._stdin:
+                line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                if line:
+                    self._dispatch(line)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self._closed.set()
+            with self._lock:
+                for waiter in self._responses.values():
+                    waiter.put({"_closed": True})
+                for waiter in self._probes.values():
+                    waiter.put(False)
+                for waiter in self._arg_waiters.values():
+                    waiter.put({"_closed": True})
+
+    def _dispatch(self, line: str) -> None:
+        kind, _, rest = line.partition(" ")
+        try:
+            if kind in {"RES_DATA", "ERR"}:
+                request_id, _, payload = rest.partition(" ")
+                message = json.loads(payload) if payload else {}
+                if kind == "ERR":
+                    message.setdefault("status", "error")
+                with self._lock:
+                    waiter = self._responses.get(request_id)
+                if waiter is not None:
+                    waiter.put(message)
+            elif kind == "PONG":
+                probe_id = rest.strip()
+                with self._lock:
+                    waiter = self._probes.get(probe_id)
+                if waiter is not None:
+                    waiter.put(True)
+            elif kind == "SHUTDOWN":
+                self.on_shutdown()
+            elif kind == "XFER_BEGIN":
+                request_id, _, tail = rest.partition(" ")
+                xfer_id, _, tail = tail.partition(" ")
+                xfer_kind, _, total = tail.partition(" ")
+                self.on_xfer_begin(request_id, xfer_id, xfer_kind, total.strip())
+            elif kind == "XFER_DATA":
+                xfer_id, _, tail = rest.partition(" ")
+                seq, _, payload = tail.partition(" ")
+                self.on_xfer_data(xfer_id, int(seq), payload)
+            elif kind == "XFER_END":
+                self.on_xfer_end(rest.strip(), None)
+            elif kind == "XFER_ERR":
+                xfer_id, _, payload = rest.partition(" ")
+                self.on_xfer_end(xfer_id, payload)
+            elif kind in {"ARG_ACK", "ARG_ERR"}:
+                arg_id, _, tail = rest.partition(" ")
+                with self._lock:
+                    waiter = self._arg_waiters.get(arg_id)
+                if waiter is not None:
+                    payload = tail if kind == "ARG_ERR" else tail.strip()
+                    waiter.put({"seq": payload, "error": kind == "ARG_ERR"})
+        except json.JSONDecodeError:
+            return
+
+    def send_line(self, line: str) -> None:
+        data = (line + "\n").encode("utf-8")
+        with self._out_lock:
+            self._stdout.write(data)
+            self._stdout.flush()
+
+    def expect(self, request_id: str) -> queue.Queue[dict[str, Any]]:
+        waiter: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1)
+        with self._lock:
+            self._responses[request_id] = waiter
+        return waiter
+
+    def forget(self, request_id: str) -> None:
+        with self._lock:
+            self._responses.pop(request_id, None)
+
+    def send_exec(self, request_id: str, deadline: int, payload: dict[str, Any]) -> None:
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        self.send_line(f"EXEC {request_id} {deadline} {body}")
+
+    def send_op(self, request_id: str, deadline: int, payload: dict[str, Any]) -> None:
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        self.send_line(f"OP {request_id} {deadline} {body}")
+
+    def arg_waiter(self, arg_id: str) -> queue.Queue[dict[str, Any]]:
+        waiter: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1)
+        with self._lock:
+            self._arg_waiters[arg_id] = waiter
+        return waiter
+
+    def forget_arg(self, arg_id: str) -> None:
+        with self._lock:
+            self._arg_waiters.pop(arg_id, None)
+
+    def ping(self, probe_id: str, timeout: float) -> bool:
+        waiter: queue.Queue[bool] = queue.Queue(maxsize=1)
+        with self._lock:
+            self._probes[probe_id] = waiter
+        try:
+            self.send_line(f"PING {probe_id}")
+            return waiter.get(timeout=timeout)
+        except queue.Empty:
+            return False
+        finally:
+            with self._lock:
+                self._probes.pop(probe_id, None)
+
+
+class Session:
+    """One connected Bridge (or local client)."""
+
+    def __init__(self, agent: "Agent", conn: socket.socket, session_id: str) -> None:
+        self.agent = agent
+        self.conn = conn
+        self.session_id = session_id
+        self.reader = protocol.FrameReader(conn.makefile("rb"))
+        self.writer = protocol.FrameWriter(conn.makefile("wb"), lock=threading.Lock())
+        self.closed = threading.Event()
+        self.released = threading.Event()
+        self._out: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=16)
+        self._xfer_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
+        self._writer = threading.Thread(target=self._write_loop, daemon=True)
+        self._writer.start()
+        self._xfer_worker = threading.Thread(
+            target=self._xfer_loop,
+            name="session-xfer",
+            daemon=True,
+        )
+        self._xfer_worker.start()
+
+    def send(self, message: dict[str, Any]) -> None:
+        deadline = time.monotonic() + 30.0
+        while not self.closed.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self.close()
+                return
+            try:
+                self._out.put(message, timeout=min(0.2, remaining))
+                return
+            except queue.Full:
+                continue
+
+    def _write_loop(self) -> None:
+        while True:
+            try:
+                message = self._out.get()
+            except Exception:  # pragma: no cover - queue.get has no timeout
+                break
+            if message is None:
+                break
+            try:
+                self.writer.write(message)
+            except OSError:
+                break
+        self.closed.set()
+        with contextlib.suppress(OSError):
+            self.conn.close()
+
+    def queue_xfer(self, item: dict[str, Any]) -> None:
+        self._xfer_queue.put(item)
+
+    def _xfer_loop(self) -> None:
+        while not self.closed.is_set():
+            item = self._xfer_queue.get()
+            if item is None:
+                break
+            kind = item.get("kind")
+            xfer_id = str(item.get("xfer_id") or "")
+            try:
+                if kind == "begin":
+                    if self.closed.is_set():
+                        self.agent._drop_transfer(xfer_id)
+                        continue
+                    self.send(
+                        {
+                            "type": protocol.RES_BEGIN,
+                            "request_id": item["request_id"],
+                            "kind": item["xfer_kind"],
+                            "total": item["total"],
+                        }
+                    )
+                    if not self.closed.is_set():
+                        self.agent.ciw.send_line(f"XFER_NEXT {xfer_id} {self.session_id}")
+                elif kind == "data":
+                    if self.closed.is_set():
+                        self.agent._drop_transfer(xfer_id)
+                        continue
+                    self.send(
+                        {
+                            "type": protocol.RES_CHUNK,
+                            "request_id": item["request_id"],
+                            "seq": item["seq"],
+                            "data": item["data"],
+                        }
+                    )
+                    if not self.closed.is_set():
+                        self.agent.ciw.send_line(f"XFER_NEXT {xfer_id} {self.session_id}")
+                else:
+                    frame = item["frame"]
+                    transfer = item["transfer"]
+                    if not transfer["nested"]:
+                        self.agent._remember(str(transfer["request_id"]), frame)
+                    if not self.closed.is_set():
+                        self.send(frame)
+                    self.agent._finish_transfer(transfer, frame)
+            except Exception:
+                self.agent._drop_transfer(xfer_id)
+                self.close()
+                return
+
+    def run(self) -> None:
+        try:
+            hello = self.reader.read()
+            if hello is not None and hello.get("type") == protocol.HELLO:
+                inline = self.agent._apply_inline(self, hello)
+                self.send(
+                    {
+                        "type": protocol.HELLO_ACK,
+                        "protocol": protocol.PROTOCOL_VERSION,
+                        "instance": display_code(self.agent.code),
+                        "session_id": self.session_id,
+                        "max_frame": protocol.DEFAULT_MAX_FRAME,
+                        "inline": inline,
+                        "version": VERSION,
+                    }
+                )
+            while not self.closed.is_set():
+                message = self.reader.read()
+                if message is None:
+                    break
+                self.agent.handle(self, message)
+        except (OSError, protocol.WireError):
+            pass
+        finally:
+            self.release()
+
+    def close(self) -> None:
+        self.closed.set()
+        with contextlib.suppress(queue.Full):
+            self._out.put_nowait(None)
+        self._xfer_queue.put(None)
+        with contextlib.suppress(OSError):
+            self.conn.close()
+
+    def release(self) -> None:
+        if self.released.is_set():
+            return
+        self.released.set()
+        with contextlib.suppress(Exception):
+            self.agent.ciw.send_line(f"RELEASE_SESSION {self.session_id}")
+        self.close()
+
+
+class Agent:
+    def __init__(
+        self,
+        *,
+        stdin: BinaryIO | None = None,
+        stdout: BinaryIO | None = None,
+        runtime: Path | None = None,
+        transport: str | None = None,
+        label: str | None = None,
+        code: str | None = None,
+        ciw_pid: int | None = None,
+    ) -> None:
+        self.code = normalize_code(code or make_code())
+        self.display = display_code(self.code)
+        self.pid = os.getpid()
+        self.ciw_pid = ciw_pid or os.getppid()
+        self.workdir = os.getcwd()
+        self.label = label or f"{Path(self.workdir).name or 'ciw'}#{self.ciw_pid}"
+        self.runtime = runtime or runtime_dir()
+        self.transport = transport or os.environ.get("SKILL_CONNECT_AGENT_TRANSPORT", "unix")
+        self.stdin = stdin if stdin is not None else sys.stdin.buffer
+        self.stdout = stdout if stdout is not None else sys.stdout.buffer
+        self.ciw = CiwChannel(self.stdin, self.stdout)
+        self.jobs: queue.Queue[Job | None] = queue.Queue(maxsize=MAX_JOBS)
+        self.running: Job | None = None
+        self.lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self.stopping = threading.Event()
+        self.receipts: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+        self._waiters: dict[str, queue.Queue[dict[str, Any]]] = {}
+        self._transfers: dict[str, dict[str, Any]] = {}
+        self.socket_path = ""
+        self.server: socket.socket | None = None
+        self._instance_file = self.runtime / "instances" / f"{self.code}.json"
+
+    # ---------- lifecycle ----------
+
+    def start(self) -> None:
+        _mkdir(self.runtime / "instances")
+        _mkdir(self.runtime / "sockets")
+        self.ciw.on_shutdown = self._shutdown
+        self.ciw.on_xfer_begin = self._xfer_begin
+        self.ciw.on_xfer_data = self._xfer_data
+        self.ciw.on_xfer_end = self._xfer_end
+        self.ciw.start()
+        self.server = self._listen()
+        self._write_registry()
+        self.ciw.send_line(
+            "HELLO "
+            + json.dumps(
+                {
+                    "type": "HELLO",
+                    "protocol": protocol.PROTOCOL_VERSION,
+                    "version": VERSION,
+                    "instance": self.display,
+                    "code": self.code,
+                    "label": self.label,
+                    "pid": self.pid,
+                    "ciw_pid": self.ciw_pid,
+                    "workdir": self.workdir,
+                    "socket": self.socket_path,
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        )
+        threading.Thread(target=self._worker, name="worker", daemon=True).start()
+        threading.Thread(target=self._watch_ciw, name="ciw-watch", daemon=True).start()
+        self._serve()
+
+    def _listen(self) -> socket.socket:
+        if self.transport == "tcp":
+            server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            server.bind(("127.0.0.1", 0))
+            host, port = server.getsockname()[:2]
+            self.socket_path = f"tcp:{host}:{port}"
+        else:
+            path = self.runtime / "sockets" / f"{self.code}.sock"
+            with contextlib.suppress(FileNotFoundError):
+                path.unlink()
+            server = socket.socket(protocol.unix_family(), socket.SOCK_STREAM)
+            server.bind(str(path))
+            with contextlib.suppress(OSError):
+                path.chmod(0o600)
+            self.socket_path = str(path)
+        server.listen(16)
+        return server
+
+    def _write_registry(self) -> None:
+        data = {
+            "instance_id": self.code,
+            "display": self.display,
+            "label": self.label,
+            "pid": self.pid,
+            "ciw_pid": self.ciw_pid,
+            "start_time": time.time(),
+            "workdir": self.workdir,
+            "socket": self.socket_path,
+            "transport": self.transport,
+            "agent_version": VERSION,
+            "protocol": protocol.PROTOCOL_VERSION,
+        }
+        tmp = self._instance_file.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        with contextlib.suppress(OSError):
+            tmp.chmod(0o600)
+        os.replace(tmp, self._instance_file)
+
+    def _cleanup(self) -> None:
+        if self.stopping.is_set():
+            return
+        self.stopping.set()
+        # 先摘掉实例注册，Bridge/CLI 之后就不会再发现这个 Agent。
+        with contextlib.suppress(FileNotFoundError):
+            self._instance_file.unlink()
+        if self.transport == "unix":
+            with contextlib.suppress(FileNotFoundError):
+                Path(self.socket_path).unlink()
+        if self.server is not None:
+            with contextlib.suppress(OSError):
+                self.server.close()
+
+    def _shutdown(self) -> None:
+        # CIW 主动 Stop：先唤醒阻塞在 accept() 的 _serve，再统一清理。
+        if self.server is not None:
+            with contextlib.suppress(OSError):
+                self.server.shutdown(socket.SHUT_RDWR)
+        self._cleanup()
+
+    def _watch_ciw(self) -> None:
+        # Virtuoso 退出时内核会关闭 CIW 管道；PID 检查是管道未及时断开的兜底。
+        # 任一命中就清理注册表/socket 并退出，避免留下孤儿 Agent。
+        while not self.stopping.wait(2.0):
+            if self.ciw._closed.is_set() or not pid_alive(self.ciw_pid):
+                self._cleanup()
+                os._exit(0)
+
+    def _serve(self) -> None:
+        assert self.server is not None
+        try:
+            while not self.stopping.is_set():
+                try:
+                    conn, _ = self.server.accept()
+                except OSError:
+                    break
+                session = Session(
+                    self,
+                    conn,
+                    session_id="s_" + secrets.token_hex(8),
+                )
+                threading.Thread(target=session.run, daemon=True).start()
+        finally:
+            self._cleanup()
+
+    # ---------- request queue ----------
+
+    def _xfer_begin(self, request_id: str, xfer_id: str, kind: str, total: str) -> None:
+        job = self.running
+        if job is None or str(job.message.get("request_id")) != request_id:
+            self.ciw.send_line(f"CANCEL_XFER {xfer_id}")
+            return
+        with self._state_lock:
+            self._transfers[xfer_id] = {
+                "session": job.session,
+                "request_id": request_id,
+                "kind": kind,
+                "total": total,
+                "chunks": 0,
+                "started": time.monotonic(),
+                "nested": False,
+            }
+        job.session.queue_xfer(
+            {
+                "kind": "begin",
+                "request_id": request_id,
+                "xfer_id": xfer_id,
+                "xfer_kind": kind,
+                "total": _total_or_none(total),
+            }
+        )
+
+    def _xfer_data(self, xfer_id: str, seq: int, payload: str) -> None:
+        with self._state_lock:
+            transfer = self._transfers.get(xfer_id)
+        if transfer is None:
+            self.ciw.send_line(f"CANCEL_XFER {xfer_id}")
+            return
+        if transfer["session"].closed.is_set():
+            self._drop_transfer(xfer_id)
+            return
+        try:
+            data = json.loads(payload) if payload.strip() else {}
+        except json.JSONDecodeError:
+            self._drop_transfer(xfer_id)
+            transfer["session"].queue_xfer(
+                {
+                    "kind": "end",
+                    "xfer_id": xfer_id,
+                    "transfer": transfer,
+                    "frame": {
+                        "type": protocol.ERROR,
+                        "request_id": transfer["request_id"],
+                        "status": protocol.STATUS_ERROR,
+                        "error": {
+                            "code": "TRANSFER_ERROR",
+                            "message": "server produced an invalid chunk",
+                        },
+                    },
+                }
+            )
+            return
+        with self._state_lock:
+            transfer["chunks"] = int(transfer["chunks"]) + 1
+        transfer["session"].queue_xfer(
+            {
+                "kind": "data",
+                "request_id": transfer["request_id"],
+                "xfer_id": xfer_id,
+                "seq": seq,
+                "data": data,
+            }
+        )
+
+    def _xfer_end(self, xfer_id: str, error: str | None) -> None:
+        with self._state_lock:
+            transfer = self._transfers.pop(xfer_id, None)
+        if transfer is None:
+            return
+        elapsed = int((time.monotonic() - float(transfer["started"])) * 1000)
+        session: Session = transfer["session"]
+        request_id = str(transfer["request_id"])
+        if error is None:
+            frame = {
+                "type": protocol.RES_END,
+                "request_id": request_id,
+                "status": protocol.STATUS_OK,
+                "chunks": transfer["chunks"],
+                "duration_ms": elapsed,
+                "executed": True,
+                "chunked": True,
+            }
+            session.queue_xfer(
+                {
+                    "kind": "end",
+                    "xfer_id": xfer_id,
+                    "transfer": transfer,
+                    "frame": frame,
+                }
+            )
+        else:
+            frame = {
+                "type": protocol.ERROR,
+                "request_id": request_id,
+                "status": protocol.STATUS_ERROR,
+                "error": {
+                    "code": "TRANSFER_ERROR",
+                    "message": _error_text(error),
+                },
+                "duration_ms": elapsed,
+                "executed": True,
+            }
+            session.queue_xfer(
+                {
+                    "kind": "end",
+                    "xfer_id": xfer_id,
+                    "transfer": transfer,
+                    "frame": frame,
+                }
+            )
+
+    def _finish_transfer(self, transfer: dict[str, Any], frame: dict[str, Any]) -> None:
+        request_id = str(transfer["request_id"])
+        if transfer["nested"]:
+            return
+        self._remember(request_id, frame)
+        with self._state_lock:
+            waiter = self._waiters.get(request_id)
+        if waiter is not None:
+            waiter.put({"_stream_end": True})
+
+    def _drop_transfer(self, xfer_id: str) -> None:
+        with self._state_lock:
+            transfer = self._transfers.pop(xfer_id, None)
+        if transfer is not None:
+            self.ciw.send_line(f"CANCEL_XFER {xfer_id}")
+
+    def _busy(self) -> bool:
+        with self.lock:
+            return self.running is not None or not self.jobs.empty()
+
+    def _worker(self) -> None:
+        while not self.stopping.is_set():
+            job = self.jobs.get()
+            if job is None:
+                break
+            if job.session.closed.is_set():
+                continue
+            self._run_job(job)
+
+    def _run_job(self, job: Job) -> None:
+        message = job.message
+        if job.session.closed.is_set():
+            return
+        request_id = str(message.get("request_id") or protocol.new_request_id())
+        timeout = float(message.get("timeout", 30.0))
+        deadline = job.received_at + timeout
+        started = time.monotonic()
+        if time.time() >= deadline:
+            job.reply(
+                self._error_frame(request_id, "timeout", "deadline expired before execution", False)
+            )
+            return
+
+        with self.lock:
+            self.running = job
+        waiter = self.ciw.expect(request_id)
+        with self._state_lock:
+            self._waiters[request_id] = waiter
+        keep_waiter = False
+        try:
+            if message.get("type") == protocol.OP:
+                payload = {
+                    key: message[key]
+                    for key in ("op", "name", "namespace", "ref", "args", "kwargs", "value")
+                    if key in message
+                }
+                payload["session"] = job.session.session_id
+                self.ciw.send_op(request_id, int(deadline), payload)
+            else:
+                self.ciw.send_exec(
+                    request_id,
+                    int(deadline),
+                    {
+                        "code": message.get("code", ""),
+                        "wrap": bool(message.get("wrap", False)),
+                        "session": job.session.session_id,
+                    },
+                )
+            remaining = max(0.05, deadline - time.time()) + CIW_GRACE
+            try:
+                response = waiter.get(timeout=remaining)
+            except queue.Empty:
+                frame = self._error_frame(
+                    request_id,
+                    "uncertain",
+                    "CIW did not answer before the deadline",
+                    True,
+                    executed=True,
+                )
+                job.reply(frame)
+                self._remember(request_id, frame)
+                keep_waiter = True
+                threading.Thread(
+                    target=self._await_late,
+                    args=(request_id, waiter, started),
+                    name="late-result",
+                    daemon=True,
+                ).start()
+                return
+            if response.get("_closed"):
+                job.reply(
+                    self._error_frame(
+                        request_id, "SESSION_GONE", "Agent lost the CIW channel", False
+                    )
+                )
+                return
+            if response.get("_stream_end"):
+                return
+            frame = self._response_frame(request_id, response, started)
+            job.reply(frame)
+            self._remember(request_id, frame)
+        finally:
+            if not keep_waiter:
+                with self._state_lock:
+                    self._waiters.pop(request_id, None)
+                self.ciw.forget(request_id)
+            with self.lock:
+                self.running = None
+
+    def _response_frame(
+        self,
+        request_id: str,
+        response: dict[str, Any],
+        started: float,
+    ) -> dict[str, Any]:
+        elapsed = int((time.monotonic() - started) * 1000)
+        status = response.get("status", "error")
+        if status == "ok":
+            return {
+                "type": protocol.RES_DATA,
+                "request_id": request_id,
+                "status": protocol.STATUS_OK,
+                "value": response.get("value"),
+                "duration_ms": elapsed,
+                "executed": True,
+            }
+        return {
+            "type": protocol.ERROR,
+            "request_id": request_id,
+            "status": status
+            if status
+            in {
+                protocol.STATUS_TIMEOUT,
+                protocol.STATUS_BUSY,
+                protocol.STATUS_ERROR,
+                protocol.STATUS_REJECTED,
+                protocol.STATUS_UNCERTAIN,
+            }
+            else protocol.STATUS_ERROR,
+            "error": response.get("error")
+            or {"message": "SKILL evaluation error", "code": "SKILL_EVAL_ERROR"},
+            "duration_ms": elapsed,
+            "executed": bool(response.get("executed", status != protocol.STATUS_TIMEOUT)),
+        }
+
+    def _await_late(
+        self,
+        request_id: str,
+        waiter: queue.Queue[dict[str, Any]],
+        started: float,
+    ) -> None:
+        try:
+            response = waiter.get(timeout=RECEIPT_TTL)
+        except queue.Empty:
+            response = None
+        try:
+            if response is None or response.get("_closed") or response.get("_stream_end"):
+                return
+            self._remember(request_id, self._response_frame(request_id, response, started))
+        finally:
+            with self._state_lock:
+                self._waiters.pop(request_id, None)
+            self.ciw.forget(request_id)
+
+    def _remember(self, request_id: str, frame: dict[str, Any]) -> None:
+        with self._state_lock:
+            now = time.monotonic()
+            self.receipts[request_id] = (now, frame)
+            while len(self.receipts) > RECEIPT_LIMIT:
+                self.receipts.popitem(last=False)
+            cutoff = now - RECEIPT_TTL
+            for key in list(self.receipts):
+                if self.receipts[key][0] < cutoff:
+                    self.receipts.pop(key, None)
+                else:
+                    break
+
+    def _error_frame(
+        self,
+        request_id: str,
+        code: str,
+        message: str,
+        retryable: bool,
+        *,
+        executed: bool = False,
+    ) -> dict[str, Any]:
+        return {
+            "type": protocol.ERROR,
+            "request_id": request_id,
+            "status": protocol.STATUS_TIMEOUT if code == "timeout" else code.lower(),
+            "error": {
+                "code": code,
+                "message": message,
+                "repr": message,
+                "retryable": retryable,
+            },
+            "duration_ms": 0,
+            "executed": executed,
+        }
+
+    def _busy_frame(self, request_id: str, state: str, started: float) -> dict[str, Any]:
+        with self.lock:
+            running = self.running.message.get("request_id") if self.running else None
+        return {
+            "type": protocol.BUSY,
+            "request_id": request_id,
+            "state": state,
+            "queue_depth": self.jobs.qsize(),
+            "running_request": running,
+            "waited_ms": int((time.monotonic() - started) * 1000),
+        }
+
+    # ---------- session messages ----------
+
+    def handle(self, session: Session, message: dict[str, Any]) -> None:
+        kind = message.get("type")
+        if kind in {protocol.EXEC, protocol.OP}:
+            request_id = str(message.get("request_id") or protocol.new_request_id())
+            message["request_id"] = request_id
+            if not message.get("queue", True):
+                if self._busy():
+                    session.send(self._busy_frame(request_id, "busy", time.monotonic()))
+                    return
+                probe_id = "p_" + secrets.token_hex(6)
+                if not self.ciw.ping(probe_id, 1.0):
+                    session.send(self._busy_frame(request_id, "unknown", time.monotonic()))
+                    return
+            job = Job(
+                session=session,
+                message=message,
+                received_at=time.time(),
+                reply=session.send,
+            )
+            rejected = False
+            with self.lock:
+                if not message.get("queue", True) and (
+                    self.running is not None or not self.jobs.empty()
+                ):
+                    rejected = True
+                else:
+                    try:
+                        self.jobs.put_nowait(job)
+                    except queue.Full:
+                        rejected = True
+            if rejected:
+                session.send(self._busy_frame(request_id, "busy", time.monotonic()))
+            return
+        if kind == protocol.XFER_GET:
+            request_id = str(message.get("request_id") or protocol.new_request_id())
+            xfer_id = str(message.get("xfer_id") or "")
+            xfer_kind = str(message.get("kind") or "list")
+            total = message.get("total", "-")
+            if not xfer_id:
+                session.send(
+                    {
+                        "type": protocol.ERROR,
+                        "request_id": request_id,
+                        "status": protocol.STATUS_REJECTED,
+                        "error": {"code": "PROTOCOL_ERROR", "message": "missing xfer_id"},
+                    }
+                )
+                return
+            with self._state_lock:
+                self._transfers[xfer_id] = {
+                    "session": session,
+                    "request_id": request_id,
+                    "kind": xfer_kind,
+                    "total": total,
+                    "chunks": 0,
+                    "started": time.monotonic(),
+                    "nested": True,
+                }
+            session.queue_xfer(
+                {
+                    "kind": "begin",
+                    "request_id": request_id,
+                    "xfer_id": xfer_id,
+                    "xfer_kind": xfer_kind,
+                    "total": _total_or_none(total),
+                }
+            )
+            return
+        if kind == protocol.ARG_BEGIN:
+            arg_id = str(message.get("arg_id") or "")
+            self.ciw.send_line(
+                "ARG_BEGIN {} {} {} {}".format(
+                    arg_id,
+                    message.get("kind", "list"),
+                    message.get("total", "-"),
+                    session.session_id,
+                )
+            )
+            return
+        if kind == protocol.ARG_CHUNK:
+            arg_id = str(message.get("arg_id") or "")
+            seq = int(message.get("seq", 0))
+            payload = json.dumps(
+                message.get("data") or {},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            waiter = self.ciw.arg_waiter(arg_id)
+            try:
+                self.ciw.send_line(f"ARG_CHUNK {arg_id} {seq} {session.session_id} {payload}")
+                try:
+                    reply = waiter.get(timeout=15.0)
+                except queue.Empty:
+                    reply = {"error": True, "seq": "timeout"}
+            finally:
+                self.ciw.forget_arg(arg_id)
+            if reply.get("error"):
+                session.send(
+                    {
+                        "type": protocol.ERROR,
+                        "request_id": arg_id,
+                        "status": protocol.STATUS_REJECTED,
+                        "error": {
+                            "code": "ARG_ERROR",
+                            "message": _error_text(str(reply.get("seq", ""))),
+                        },
+                    }
+                )
+            else:
+                session.send({"type": protocol.ARG_ACK, "arg_id": arg_id, "seq": seq})
+            return
+        if kind == protocol.ARG_END:
+            arg_id = str(message.get("arg_id") or "")
+            waiter = self.ciw.arg_waiter(arg_id)
+            try:
+                self.ciw.send_line(f"ARG_END {arg_id} {session.session_id}")
+                try:
+                    reply = waiter.get(timeout=15.0)
+                except queue.Empty:
+                    reply = {"error": True, "seq": "timeout"}
+            finally:
+                self.ciw.forget_arg(arg_id)
+            if reply.get("error"):
+                session.send(
+                    {
+                        "type": protocol.ERROR,
+                        "request_id": arg_id,
+                        "status": protocol.STATUS_REJECTED,
+                        "error": {
+                            "code": "ARG_ERROR",
+                            "message": _error_text(str(reply.get("seq", ""))),
+                        },
+                    }
+                )
+            else:
+                session.send({"type": protocol.ARG_ACK, "arg_id": arg_id, "seq": -1})
+            return
+        if kind == protocol.RELEASE:
+            ref_id = str(message.get("ref_id") or "")
+            if ref_id:
+                self.ciw.send_line(f"RELEASE {ref_id} {session.session_id}")
+            return
+        if kind == protocol.BUSY:
+            request_id = str(message.get("request_id") or protocol.new_request_id())
+            started = time.monotonic()
+            if self._busy():
+                session.send(self._busy_frame(request_id, "busy", started))
+                return
+            probe_id = "p_" + secrets.token_hex(6)
+            ok = self.ciw.ping(probe_id, float(message.get("timeout", 1.0)))
+            session.send(self._busy_frame(request_id, "idle" if ok else "unknown", started))
+            return
+        if kind == protocol.QUERY:
+            request_id = str(message.get("request_id") or "")
+            with self._state_lock:
+                receipt = self.receipts.get(request_id)
+            if receipt is None:
+                session.send(
+                    {
+                        "type": protocol.ERROR,
+                        "request_id": request_id,
+                        "status": protocol.STATUS_REJECTED,
+                        "error": {
+                            "code": "RECEIPT_NOT_FOUND",
+                            "message": f"no receipt for {request_id}",
+                        },
+                    }
+                )
+            else:
+                session.send(receipt[1])
+            return
+        if kind == protocol.BYE:
+            session.release()
+            return
+        if kind == protocol.HELLO:
+            inline = self._apply_inline(session, message)
+            session.send(
+                {
+                    "type": protocol.HELLO_ACK,
+                    "protocol": protocol.PROTOCOL_VERSION,
+                    "instance": self.display,
+                    "session_id": session.session_id,
+                    "inline": inline,
+                    "version": VERSION,
+                }
+            )
+            return
+        session.send(
+            {
+                "type": protocol.ERROR,
+                "request_id": message.get("request_id"),
+                "status": protocol.STATUS_REJECTED,
+                "error": {
+                    "code": "PROTOCOL_ERROR",
+                    "message": f"unsupported message type: {kind}",
+                },
+            }
+        )
+
+    def _apply_inline(self, session: Session, hello: dict[str, Any]) -> int:
+        try:
+            inline = int(hello.get("inline", protocol.DEFAULT_INLINE_BUDGET))
+        except (TypeError, ValueError):
+            inline = protocol.DEFAULT_INLINE_BUDGET
+        inline = max(4096, min(inline, 4 * 1024 * 1024))
+        self.ciw.send_line(f"INLINE {session.session_id} {inline}")
+        return inline
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="skill-connect Agent")
+    parser.add_argument("--transport", choices=("unix", "tcp"), default=None)
+    parser.add_argument("--runtime-dir", default=None)
+    parser.add_argument("--label", default=None)
+    parser.add_argument("--code", default=None)
+    parser.add_argument("--ciw-pid", type=int, default=None)
+    args = parser.parse_args(argv)
+    agent = Agent(
+        runtime=Path(args.runtime_dir) if args.runtime_dir else None,
+        transport=args.transport,
+        label=args.label,
+        code=args.code,
+        ciw_pid=args.ciw_pid,
+    )
+
+    def _graceful(signum: int, frame: object) -> None:
+        agent._cleanup()
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, _graceful)
+    signal.signal(signal.SIGINT, _graceful)
+    try:
+        agent.start()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        agent._cleanup()
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

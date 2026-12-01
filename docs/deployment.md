@@ -1,0 +1,129 @@
+# 服务端部署
+
+## 前置条件
+
+- 服务端用户 B 的 Python 3.12+（由服务端自己配置；客户端不传解释器）。
+- 服务端运行 Linux；不把 Windows 作为服务端部署目标。
+- CIW 中已加载 `skill-oo`，且 `ycJson` / `ycSubProcess` / `ycDateTime` / `ycException` 可用。
+- `skill-connect` 的服务端文件只能由服务端安装，客户端不上传任何服务端文件。
+
+## 安装
+
+```bash
+python -m pip install --user skill-connect
+python -m skill_connect.server install \
+  --prefix ~/.skill-connect \
+  --skill-oo ~/skill-oo/load.il
+```
+
+`skill-connect-server install ...` 与上面等价，两个入口都指向同一个安装器。
+
+如果登录环境没有 3.12，可用 uv 运行安装器；也可以直接让安装器通过 uv 固定解释器：
+
+```bash
+~/.local/bin/uv run --no-project --with skill-connect --python 3.12 \
+  python -m skill_connect.server install
+python -m skill_connect.server install --python 3.12
+```
+
+希望运行期由 uv 选择解释器、不在脚本里写死解释器路径时：
+
+```bash
+python -m skill_connect.server install --uv-python 3.12
+```
+
+生成的 `run-agent.sh` / `run-bridge.sh` 内容形如：
+
+```sh
+exec /home/B/.local/bin/uv run --no-project --python 3.12 python "$DIR/agent.py" "$@"
+```
+
+- uv 的绝对路径在安装时确定并写死；解释器由 uv 在每次启动时解析。
+- `--no-project` 必须保留，否则 CIW 工作目录中若存在 `pyproject.toml`，uv 会就地创建 `.venv`。
+- 首次启动时若本机没有对应版本，uv 会自动下载；后续走 uv 缓存。
+- 每次启动都会多一层 uv 进程，比直接写解释器路径略慢；uv 被移动或删除后脚本会失效。
+- `--uv-python` 与 `--python` 互斥。
+
+- `--python` 不指定时：运行安装器的解释器若是 3.12+ 就直接用它；否则找 `uv`（`$PATH`、`~/.local/bin/uv`、`$SKILL_CONNECT_UV`）并用 `uv python find 3.12` 解析出绝对路径。
+- `--python 3.12` / `--python 3.13` 这类版本号用 `uv python find` 解析为绝对路径；绝对路径则直接使用。
+- `--python` 只接受解释器路径或版本号，不接受 `uv run ...` 这类命令前缀；需要旧解释器启动安装器时，用 `uv run ... python -m skill_connect.server install`。
+- 安装器会实际启动一次解释器校验版本，uv 托管的解释器在此时被缓存。
+- 生成脚本里写的是解释器绝对路径，不使用 `uv run`，因此不会在项目或源码目录里创建 `.venv`。
+
+安装器会：
+
+- 把 `skill/`、`agent.py`、`bridge.py`、`protocol.py`、`errors.py` 复制到
+  `~/.skill-connect/versions/<version>/`；
+- 生成 `run-agent.sh` / `run-bridge.sh`，写死解释器绝对路径；
+- 写入 `manifest.json` 并原子切换 `current`。
+
+`status` 与 `rollback`：
+
+```bash
+python -m skill_connect.server status
+python -m skill_connect.server rollback --version 0.1.0
+```
+
+## CIW 引导
+
+在目标 CIW 中：
+
+```lisp
+load("~/.skill-connect/current/skill/load.il")
+ycSkillConnect::Start()
+```
+
+`load.il` 只加载定义，不会自动启动 Agent；需要时再调用 `Start`，可用
+`?script`、`?label`、`?code`、`?transport`、`?runtime` 自定义，停止用 `Stop()`。
+省略 `?code` 时复用本 Virtuoso 上一次成功启动的 code，首次由 `DefaultCode()`/`Start()` 生成。
+只想先获取 code、暂不启动时用 `ycSkillConnect::DefaultCode()`。
+
+`Start` 成功后 CIW 会打印：
+
+```text
+[skill-connect] instance ready
+  code  : 7K4M-2XQ9
+  label : proj_a#12345
+  pid   : 12345
+  dir   : /projects/proj_a
+```
+
+`code` 是选择实例的精确键；`label` 只用于人读。Agent 未停止时重新 `load()`
+会保留其句柄；先执行 `ycSkillConnect::Stop()` 才能用新参数再次 `Start()`。
+
+从源码树直接加载时，目录里没有安装器生成的 `run-agent.sh`；可先设置：
+
+```lisp
+setShellEnvVar("SKILL_CONNECT_AGENT_SCRIPT" "/path/to/run-agent.sh")
+load("/path/to/skill-connect/src/skill_connect/assets/skill/load.il")
+ycSkillConnect::Start()
+```
+
+未设置该变量时，bootstrap 仍使用 `load.il` 相对位置下的 `../../run-agent.sh`。
+
+## SSH 入口
+
+推荐在 `authorized_keys` 中把该 key 的 forced command 指向 Bridge：
+
+```text
+command="$HOME/.skill-connect/current/run-bridge.sh",no-pty,no-port-forwarding ssh-ed25519 AAAA...
+```
+
+直连命令（开发用）：
+
+```bash
+ssh -T -q B@host ~/.skill-connect/current/run-bridge.sh
+```
+
+## runtime 目录
+
+Agent 的 socket 与实例注册表放在：
+
+1. `$XDG_RUNTIME_DIR/skill-connect`；
+2. 否则 `/run/user/<uid>/skill-connect`；
+3. 否则 `/tmp/skill-connect-<uid>`。
+
+可用 `SKILL_CONNECT_RUNTIME_DIR` 显式覆盖该目录。
+
+目录权限 0700；socket 与注册文件只对属主可读。
+

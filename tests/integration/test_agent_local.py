@@ -1,0 +1,317 @@
+import contextlib
+import threading
+import time
+
+import pytest
+
+from skill_connect.client import Client
+from skill_connect.errors import SkillConnectError, SkillEvalError
+from skill_connect.refs import SkillTable
+
+
+def test_exec_roundtrip_over_local_transport(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        sessions = client.sessions()
+        assert [item.code for item in sessions] == ["ABCD2345"]
+        assert sessions[0].agent_version == "0.1.0"
+        inst = client.instance("ABCD-2345")
+        result = inst.exec("1 + 2", timeout=5.0)
+        assert result.ok
+        assert result.value == 3
+        assert result.executed is True
+        assert ciw.hello is not None
+        assert ciw.hello["instance"] == "ABCD-2345"
+
+        sym = inst.exec("sym")
+        assert sym.ok
+        assert repr(sym.value) == "Symbol('a')"
+
+        bad = inst.exec("boom")
+        assert not bad.ok
+        assert bad.error is not None
+        assert bad.error.code == "SKILL_EVAL_ERROR"
+        with pytest.raises(SkillEvalError):
+            bad.raise_for_status()
+    finally:
+        client.close()
+
+
+def test_agent_shutdown_cleans_runtime(stack) -> None:
+    agent, ciw = stack
+    assert agent._instance_file.exists()
+
+    ciw._send("SHUTDOWN")
+
+    assert agent.stopping.wait(2.0)
+    deadline = time.monotonic() + 2.0
+    while agent._instance_file.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not agent._instance_file.exists()
+
+
+def test_hello_forwards_inline_budget(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime, inline=8192)
+    try:
+        assert client.instance("ABCD2345").exec("1 + 2").value == 3
+        line = next(line for line in ciw.lines if line.startswith("INLINE "))
+        parts = line.split(" ")
+        assert len(parts) == 3
+        assert parts[1].startswith("s_")
+        assert parts[2] == "8192"
+    finally:
+        client.close()
+
+
+def test_busy_reports_idle(stack) -> None:
+    agent, _ = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        status = inst.busy()
+        assert status.state == "idle"
+    finally:
+        client.close()
+
+
+def test_large_argument_upload_and_variable_roundtrip(stack) -> None:
+    agent, _ = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        big_list = list(range(80000))
+        assert inst._op("set_var", name="bigList", value=big_list) is True
+        assert inst._op("get_var", name="bigList") == big_list
+
+        big_text = "x" * 300000
+        assert inst._op("set_var", name="bigText", value=big_text) is True
+        assert inst._op("get_var", name="bigText") == big_text
+    finally:
+        client.close()
+
+
+def test_upload_and_release_lines_carry_session(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        assert inst._op("set_var", name="bigList", value=list(range(80000))) is True
+        inst._release("r_test")
+
+        begin = next(line for line in ciw.lines if line.startswith("ARG_BEGIN "))
+        assert len(begin.split(" ")) == 5
+        assert begin.split(" ")[4].startswith("s_")
+
+        chunks = [line for line in ciw.lines if line.startswith("ARG_CHUNK ")]
+        assert chunks
+        for line in chunks:
+            parts = line.split(" ")
+            assert len(parts) == 5
+            assert parts[2].isdigit()
+            assert parts[3].startswith("s_")
+
+        end = next(line for line in ciw.lines if line.startswith("ARG_END "))
+        assert len(end.split(" ")) == 3
+        assert end.split(" ")[2].startswith("s_")
+
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            release = [line for line in ciw.lines if line.startswith("RELEASE ")]
+            if release:
+                assert release[0] == "RELEASE r_test " + begin.split(" ")[4]
+                return
+            time.sleep(0.02)
+        raise AssertionError("RELEASE was not sent with its session id")
+    finally:
+        client.close()
+
+
+def test_nested_large_argument_roundtrip(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        nested = [
+            "small",
+            "x" * 300000,
+            [1, 2, {"blob": "y" * 200000}],
+        ]
+        assert inst._op("set_var", name="nested", value=nested) is True
+        loaded = inst._op("get_var", name="nested")
+        assert loaded[:2] == nested[:2]
+        assert loaded[2][:2] == [1, 2]
+        assert isinstance(loaded[2][2], SkillTable)
+        assert loaded[2][2]["blob"] == "y" * 200000
+
+        table = {"blob": "z" * 300000, "count": 1}
+        assert inst._op("set_var", name="tableArg", value=table) is True
+        loaded_table = inst._op("get_var", name="tableArg")
+        assert loaded_table["blob"] == table["blob"]
+        assert loaded_table["count"] == 1
+
+        starts = [line for line in ciw.lines if line.startswith("ARG_BEGIN ")]
+        assert len(starts) >= 3
+    finally:
+        client.close()
+
+
+def test_chunked_result_and_query_receipt(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        result = inst.exec("chunked", timeout=5.0)
+        assert result.ok
+        assert result.value == [1, 2, 3, 4]
+        assert result.chunked is True
+        assert result.request_id is not None
+
+        pulls = [line for line in ciw.lines if line.startswith("XFER_NEXT ")]
+        assert len(pulls) == 3
+        for line in pulls:
+            parts = line.split(" ")
+            assert len(parts) == 3
+            assert parts[2].startswith("s_")
+
+        queried = inst.query(result.request_id)
+        assert queried.ok
+        assert queried.value is None
+        assert queried.chunked is True
+    finally:
+        client.close()
+
+
+def test_namespace_call_over_local_transport(stack) -> None:
+    agent, _ = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        assert inst.namespace.ycGeom.function.list(1, 2, 3) == [1, 2, 3]
+    finally:
+        client.close()
+
+
+def test_queue_busy_and_queue_false(stack) -> None:
+    agent, ciw = stack
+    client_a = Client.local(runtime=agent.runtime)
+    client_b = Client.local(runtime=agent.runtime)
+    try:
+        inst_a = client_a.instance("ABCD2345")
+        inst_b = client_b.instance("ABCD2345")
+        ciw.slow_delay = 0.6
+        results = []
+        worker = threading.Thread(
+            target=lambda: results.append(inst_a.exec("slow", timeout=5.0)),
+        )
+        worker.start()
+        deadline = time.monotonic() + 2.0
+        while agent.running is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert agent.running is not None
+        assert inst_b.busy(timeout=0.2).state == "busy"
+
+        rejected = inst_b.exec("1 + 2", timeout=1.0, queue=False)
+        assert rejected.status == "busy"
+        assert agent.jobs.qsize() == 0
+
+        queued = inst_b.exec("1 + 2", timeout=5.0)
+        assert queued.ok
+        assert queued.value == 3
+
+        worker.join(5.0)
+        assert results and results[0].ok
+    finally:
+        client_a.close()
+        client_b.close()
+
+
+def test_disconnect_cancels_queued_job(stack) -> None:
+    agent, ciw = stack
+    client_a = Client.local(runtime=agent.runtime)
+    client_b = Client.local(runtime=agent.runtime)
+    try:
+        inst_a = client_a.instance("ABCD2345")
+        inst_b = client_b.instance("ABCD2345")
+        ciw.slow_delay = 0.6
+        results = []
+        worker = threading.Thread(
+            target=lambda: results.append(inst_a.exec("slow", timeout=5.0)),
+        )
+        worker.start()
+        deadline = time.monotonic() + 2.0
+        while agent.running is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert agent.running is not None
+
+        queued = []
+
+        def run_queued() -> None:
+            with contextlib.suppress(SkillConnectError):
+                queued.append(inst_b.exec("5 + 6", timeout=5.0))
+
+        queued_thread = threading.Thread(target=run_queued)
+        queued_thread.start()
+        deadline = time.monotonic() + 2.0
+        while agent.jobs.qsize() == 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert agent.jobs.qsize() == 1
+        client_b.close()
+
+        worker.join(5.0)
+        queued_thread.join(5.0)
+        assert results and results[0].ok
+        assert not any("5 + 6" in line for line in ciw.lines if line.startswith("EXEC "))
+    finally:
+        client_a.close()
+        client_b.close()
+
+
+def test_uncertain_result_can_be_queried_later(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        result = inst.exec("hang", timeout=0.2)
+        assert result.status == "uncertain"
+        assert result.request_id is not None
+
+        ciw.respond_late(result.request_id, 42)
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            queried = inst.query(result.request_id)
+            if queried.ok and queried.value == 42:
+                return
+            time.sleep(0.05)
+        raise AssertionError("late result was not stored as a receipt")
+    finally:
+        client.close()
+
+
+def test_agent_close_surfaces_session_gone(stack) -> None:
+    agent, _ = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        agent._cleanup()
+        time.sleep(0.1)
+        with pytest.raises(SkillConnectError):
+            inst.exec("1 + 2", timeout=1.0)
+    finally:
+        client.close()
+
+
+def test_client_close_releases_session(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        client.instance("ABCD2345").exec("1 + 2")
+    finally:
+        client.close()
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        if any(line.startswith("RELEASE_SESSION ") for line in ciw.lines):
+            return
+        time.sleep(0.02)
+    raise AssertionError("RELEASE_SESSION was not sent on client close")

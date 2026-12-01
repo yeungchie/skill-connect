@@ -1,0 +1,279 @@
+import json
+from typing import Any
+
+import pytest
+
+from skill_connect import protocol
+from skill_connect.client import Client, RemoteRef
+from skill_connect.errors import ProtocolError
+from skill_connect.refs import BoundSymbol, SkillTable, Symbol
+
+
+class ScriptedTransport:
+    def __init__(self, messages: list[dict[str, Any]]) -> None:
+        self.messages = list(messages)
+        self.sent: list[dict[str, Any]] = []
+
+    def send(self, message: dict[str, Any]) -> None:
+        index = len(self.sent)
+        self.sent.append(message)
+        for queued in self.messages:
+            if queued.get("_req") == index:
+                queued.pop("_req")
+                queued["request_id"] = message["request_id"]
+
+    def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
+        return self.messages.pop(0) if self.messages else None
+
+    def close(self) -> None:
+        pass
+
+
+def _hello() -> dict[str, Any]:
+    return {
+        "type": protocol.HELLO_ACK,
+        "protocol": protocol.PROTOCOL_VERSION,
+        "session_id": "s_test",
+    }
+
+
+def test_client_requires_exactly_one_target_kind() -> None:
+    with pytest.raises(TypeError):
+        Client()
+    with pytest.raises(TypeError):
+        Client(alias="eda7")
+    with pytest.raises(TypeError):
+        Client.by_alias("")
+    with pytest.raises(TypeError):
+        Client.by_hostname("")
+
+
+def test_client_keeps_alias_and_hostname_distinct() -> None:
+    by_alias = Client.by_alias("eda7")
+    by_hostname = Client.by_hostname("192.0.2.10")
+
+    assert by_alias.alias == "eda7"
+    assert by_alias.hostname is None
+    assert by_alias.is_local is False
+    assert by_hostname.alias is None
+    assert by_hostname.hostname == "192.0.2.10"
+    assert by_hostname.is_local is False
+    assert Client.local().is_local is True
+
+
+def test_client_named_remote_constructors() -> None:
+    alias_client = Client.by_alias("eda7", user="B", inline=8192)
+    hostname_client = Client.by_hostname("192.0.2.10", user="B", inline=8192)
+
+    assert alias_client.alias == "eda7"
+    assert alias_client.user == "B"
+    assert alias_client.inline == 8192
+    assert alias_client.is_local is False
+    assert hostname_client.hostname == "192.0.2.10"
+    assert hostname_client.is_local is False
+
+
+def test_handshake_records_server_version() -> None:
+    transport = ScriptedTransport(
+        [
+            {
+                "type": protocol.HELLO_ACK,
+                "protocol": protocol.PROTOCOL_VERSION,
+                "session_id": "s_test",
+                "server_version": "0.1.0",
+            }
+        ]
+    )
+    client = Client._for_transport(transport)
+    client._handshake(transport)
+    assert client.server_version == "0.1.0"
+
+
+def _client(*messages: dict[str, Any]) -> tuple[Client, ScriptedTransport]:
+    transport = ScriptedTransport([_hello(), *messages])
+    return Client._for_transport(transport), transport
+
+
+def test_exec_assembles_list_chunks() -> None:
+    client, _ = _client(
+        {
+            "type": protocol.RES_BEGIN,
+            "_req": 0,
+            "kind": "list",
+            "total": 3,
+        },
+        {
+            "type": protocol.RES_CHUNK,
+            "_req": 0,
+            "seq": 0,
+            "data": {"items": [1, 2]},
+        },
+        {
+            "type": protocol.RES_CHUNK,
+            "_req": 0,
+            "seq": 1,
+            "data": {"items": [{"$t": "sym", "v": "x"}]},
+        },
+        {
+            "type": protocol.RES_END,
+            "_req": 0,
+            "status": "ok",
+            "chunks": 2,
+            "duration_ms": 5,
+        },
+    )
+    client._injected_ready = True
+    result = client.instance("ABCD2345").exec("x")
+    assert result.ok
+    assert result.value == [1, 2, Symbol("x")]
+    assert isinstance(result.value[2], BoundSymbol)
+
+
+def test_string_chunks_and_table_chunks() -> None:
+    client, transport = _client(
+        {
+            "type": protocol.RES_BEGIN,
+            "_req": 0,
+            "kind": "string",
+            "total": 6,
+        },
+        {
+            "type": protocol.RES_CHUNK,
+            "_req": 0,
+            "seq": 0,
+            "data": {"text": "abc"},
+        },
+        {
+            "type": protocol.RES_CHUNK,
+            "_req": 0,
+            "seq": 1,
+            "data": {"text": "def"},
+        },
+        {"type": protocol.RES_END, "_req": 0, "status": "ok"},
+    )
+    client._injected_ready = True
+    assert client.instance("ABCD2345").exec("x").value == "abcdef"
+
+    transport.messages.extend(
+        [
+            {
+                "type": protocol.RES_BEGIN,
+                "_req": 1,
+                "kind": "table",
+                "total": 2,
+            },
+            {
+                "type": protocol.RES_CHUNK,
+                "_req": 1,
+                "seq": 0,
+                "data": {"entries": [["a", 1]]},
+            },
+            {
+                "type": protocol.RES_CHUNK,
+                "_req": 1,
+                "seq": 1,
+                "data": {"entries": [["b", 2]]},
+            },
+            {"type": protocol.RES_END, "_req": 1, "status": "ok"},
+        ]
+    )
+    table = client.instance("ABCD2345").exec("x").value
+    assert isinstance(table, SkillTable)
+    assert table["a"] == 1
+    assert table["b"] == 2
+
+
+def test_xfer_placeholder_is_fetched_recursively() -> None:
+    client, transport = _client(
+        {
+            "type": protocol.RES_DATA,
+            "_req": 0,
+            "status": "ok",
+            "value": [1, {"$xfer": "t_1", "kind": "list", "total": 2}],
+        },
+        {
+            "type": protocol.RES_BEGIN,
+            "_req": 1,
+            "kind": "list",
+            "total": 2,
+        },
+        {
+            "type": protocol.RES_CHUNK,
+            "_req": 1,
+            "seq": 0,
+            "data": {"items": [2, 3]},
+        },
+        {"type": protocol.RES_END, "_req": 1, "status": "ok"},
+    )
+    client._injected_ready = True
+    value = client.instance("ABCD2345").exec("x").value
+    assert value == [1, [2, 3]]
+    assert transport.sent[-1]["type"] == protocol.XFER_GET
+    assert transport.sent[-1]["xfer_id"] == "t_1"
+
+
+def test_ref_binding_and_remote_get() -> None:
+    client, transport = _client(
+        {
+            "type": protocol.RES_DATA,
+            "_req": 0,
+            "status": "ok",
+            "value": {"$ref": "r_1", "kind": "db", "type": "dbObject"},
+        },
+        {
+            "type": protocol.RES_DATA,
+            "_req": 1,
+            "status": "ok",
+            "value": "metal1",
+        },
+    )
+    client._injected_ready = True
+    value = client.instance("ABCD2345").exec("x").value
+    assert isinstance(value, RemoteRef)
+    assert value.__skill__.get("layerName") == "metal1"
+    assert transport.sent[-1]["op"] == "attr_get"
+    assert transport.sent[-1]["ref"] == "r_1"
+
+
+def test_old_server_unsupported_op_reports_op_name() -> None:
+    client, _ = _client(
+        {
+            "type": protocol.ERROR,
+            "_req": 0,
+            "status": "error",
+            "error": {"code": "PROTOCOL_ERROR", "message": "unsupported OP"},
+        }
+    )
+    client._injected_ready = True
+    instance = client.instance("ABCD2345")
+
+    with pytest.raises(ProtocolError) as excinfo:
+        _ = instance.namespace().variable.x
+
+    message = str(excinfo.value)
+    assert "'get_var'" in message
+    assert "skill-connect-server install --force" in message
+
+
+def test_arg_chunks_roundtrip_large_values() -> None:
+    from skill_connect.client import _arg_chunks
+
+    items = list(range(5000))
+    chunks = list(_arg_chunks("list", items))
+    assert [item for chunk in chunks for item in chunk["items"]] == items
+
+    text = "x" * 200000
+    pieces = list(_arg_chunks("string", text))
+    assert "".join(piece["text"] for piece in pieces) == text
+
+    entries = [[index, index] for index in range(3000)]
+    pieces = list(_arg_chunks("table", {"$t": "table", "v": entries}))
+    assert [entry for piece in pieces for entry in piece["entries"]] == entries
+
+
+def test_arg_chunk_payloads_are_small() -> None:
+    from skill_connect.client import _arg_chunks
+
+    limit = protocol.DEFAULT_CHUNK_SIZE - 1024
+    for chunk in _arg_chunks("list", list(range(20000))):
+        assert len(json.dumps(chunk, separators=(",", ":"))) <= limit

@@ -1,0 +1,191 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1180" viewBox="0 0 1500 1180" role="img" aria-labelledby="title desc">
+  <title id="title">skill-connect 架构图</title>
+  <desc id="desc">客户端通过 SSH 或本机 socket 连接 Bridge/Agent，Agent 在 CIW 中驱动 SKILL；图中同时展示 session 与 instance 的对应关系和 Agent 生命周期。</desc>
+  <defs>
+    <style>
+      text {
+        font-family: "Noto Sans CJK SC", "Microsoft YaHei", "Source Han Sans SC", sans-serif;
+      }
+      .title { font-size: 30px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 14px; fill: #475569; }
+      .panel { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1.5; }
+      .panel-title { font-size: 18px; font-weight: 700; fill: #1e293b; }
+      .box-title { font-size: 17px; font-weight: 700; fill: #0f172a; }
+      .body { font-size: 13px; fill: #334155; }
+      .small { font-size: 12px; fill: #64748b; }
+      .label {
+        font-size: 11px;
+        fill: #475569;
+        paint-order: stroke fill;
+        stroke: #f8fafc;
+        stroke-width: 3px;
+      }
+      .legend { font-size: 12px; fill: #64748b; }
+      .box { stroke-width: 1.5; }
+      .client { fill: #e0f2fe; stroke: #38bdf8; }
+      .transport { fill: #ede9fe; stroke: #a78bfa; }
+      .bridge { fill: #fef3c7; stroke: #f59e0b; }
+      .agent { fill: #dcfce7; stroke: #22c55e; }
+      .ciw { fill: #ffe4e6; stroke: #fb7185; }
+      .skilloo { fill: #f1f5f9; stroke: #94a3b8; }
+      .note { fill: #f8fafc; stroke: #cbd5e1; }
+      .step { fill: #ffffff; stroke: #94a3b8; }
+      .chip { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1; }
+      .arrow { stroke: #475569; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+      .arrow-bi {
+        stroke: #475569;
+        stroke-width: 2;
+        fill: none;
+        marker-start: url(#arrow);
+        marker-end: url(#arrow);
+      }
+      .dash { stroke-dasharray: 7 6; }
+      .boundary { fill: none; stroke: #94a3b8; stroke-width: 1.2; stroke-dasharray: 8 7; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect width="1500" height="1180" fill="#f8fafc"/>
+  <text class="title" x="42" y="44">skill-connect 架构图</text>
+  <text class="subtitle" x="42" y="68">Client → SSH → Bridge → Agent → CIW/SKILL；Agent 由 ycSkillConnect::Start() 显式启动</text>
+
+  <!-- ① 部署与连接层 -->
+  <rect class="panel" x="30" y="86" width="1440" height="500" rx="18"/>
+  <text class="panel-title" x="52" y="118">① 部署与连接层</text>
+
+  <rect class="boundary" x="556" y="120" width="900" height="432" rx="16"/>
+  <text class="small" x="900" y="140">服务端：Linux，用户 B（Virtuoso 运行用户）</text>
+
+  <rect class="box client" x="60" y="150" width="230" height="160" rx="12"/>
+  <text class="box-title" x="80" y="180">客户端</text>
+  <text class="body" x="80" y="207">Windows / Linux</text>
+  <text class="body" x="80" y="229">Python 脚本：长连接</text>
+  <text class="body" x="80" y="251">CLI：每次命令临时连接</text>
+  <text class="small" x="80" y="281">local / by_alias / by_hostname</text>
+
+  <rect class="box transport" x="350" y="185" width="170" height="95" rx="12"/>
+  <text class="box-title" x="370" y="213">SSH 传输</text>
+  <text class="body" x="370" y="238">system ssh / Paramiko</text>
+  <text class="body" x="370" y="260">一次 exec → 一个 Bridge</text>
+
+  <rect class="box bridge" x="580" y="150" width="230" height="160" rx="12"/>
+  <text class="box-title" x="600" y="180">Bridge 进程</text>
+  <text class="body" x="600" y="207">每个 SSH 连接一个</text>
+  <text class="body" x="600" y="229">session_id = s_xxx</text>
+  <text class="body" x="600" y="251">LIST + 按 instance 路由</text>
+  <text class="body" x="600" y="273">AgentLink[code] × N</text>
+
+  <rect class="box agent" x="870" y="150" width="230" height="160" rx="12"/>
+  <text class="box-title" x="890" y="180">Agent 进程</text>
+  <text class="body" x="890" y="207">每个 CIW 一个 instance</text>
+  <text class="body" x="890" y="229">instances/&lt;code&gt;.json</text>
+  <text class="body" x="890" y="251">sockets/&lt;code&gt;.sock</text>
+  <text class="body" x="890" y="273">队列 / 回执 / 引用</text>
+
+  <rect class="box ciw" x="1160" y="130" width="280" height="200" rx="12"/>
+  <text class="box-title" x="1180" y="160">CIW / SKILL</text>
+  <text class="body" x="1180" y="187">ycSkillConnect</text>
+  <text class="body" x="1180" y="209">load.il：只加载定义</text>
+  <text class="body" x="1180" y="231">Start / Stop / DefaultCode</text>
+  <text class="body" x="1180" y="253">exec / op / 引用表</text>
+  <text class="small" x="1180" y="283">子进程 stdin/stdout 行协议</text>
+
+  <rect class="box skilloo" x="1160" y="370" width="280" height="90" rx="12"/>
+  <text class="box-title" x="1180" y="399">skill-oo</text>
+  <text class="body" x="1180" y="424">ycJson / ycSubProcess</text>
+  <text class="body" x="1180" y="446">ycDateTime / ycException</text>
+
+  <line class="arrow" x1="290" y1="235" x2="350" y2="235"/>
+  <rect class="chip" x="297" y="225" width="46" height="20" rx="10"/>
+  <text class="label" x="320" y="239" text-anchor="middle">帧协议</text>
+
+  <line class="arrow" x1="520" y1="235" x2="580" y2="235"/>
+  <rect class="chip" x="527" y="225" width="46" height="20" rx="10"/>
+  <text class="label" x="550" y="239" text-anchor="middle">stdio</text>
+
+  <line class="arrow" x1="810" y1="235" x2="870" y2="235"/>
+  <rect class="chip" x="817" y="225" width="46" height="20" rx="10"/>
+  <text class="label" x="840" y="239" text-anchor="middle">socket</text>
+
+  <line class="arrow-bi" x1="1100" y1="235" x2="1160" y2="235"/>
+  <rect class="chip" x="1107" y="225" width="46" height="20" rx="10"/>
+  <text class="label" x="1130" y="239" text-anchor="middle">双向</text>
+
+  <line class="arrow" x1="1300" y1="330" x2="1300" y2="368"/>
+  <text class="label" x="1310" y="352">调用</text>
+
+  <rect class="box note" x="60" y="365" width="470" height="100" rx="12"/>
+  <text class="box-title" x="80" y="393">本地模式（同一台机器）</text>
+  <text class="body" x="80" y="419">Client.local() 直接连接 Agent socket</text>
+  <text class="body" x="80" y="441">不经过 SSH，也没有 Bridge 进程</text>
+
+  <path class="arrow dash" d="M 530 415 H 975 Q 985 415 985 405 V 312"/>
+  <text class="label" x="760" y="402">unix socket（无 SSH）</text>
+
+  <text class="legend" x="60" y="535">实线：远程链路　虚线：本机直连　双箭头：双向协议</text>
+  <text class="legend" x="60" y="558">Bridge 只做会话与路由；SKILL 代码、引用和结果处理都在 Agent/CIW 一侧</text>
+
+  <!-- ② session / instance 对应关系 -->
+  <rect class="panel" x="30" y="610" width="1440" height="330" rx="18"/>
+  <text class="panel-title" x="52" y="642">② 连接层：session / instance 对应关系</text>
+
+  <rect class="box bridge" x="70" y="700" width="260" height="100" rx="12"/>
+  <text class="box-title" x="90" y="730">Bridge（一次 SSH 连接）</text>
+  <text class="body" x="90" y="756">1 个 session_id = s_xxx</text>
+  <text class="body" x="90" y="778">N 条 AgentLink（可访问 N 个实例）</text>
+
+  <rect class="box agent" x="470" y="668" width="330" height="55" rx="10"/>
+  <text class="body" x="490" y="701">AgentLink 1 → Agent A / instance A</text>
+
+  <rect class="box agent" x="470" y="743" width="330" height="55" rx="10"/>
+  <text class="body" x="490" y="776">AgentLink 2 → Agent B / instance B</text>
+
+  <rect class="box agent" x="470" y="818" width="330" height="55" rx="10"/>
+  <text class="body" x="490" y="851">AgentLink 3 → Agent C / instance C</text>
+
+  <path class="arrow" d="M 330 750 L 468 695"/>
+  <path class="arrow" d="M 330 750 L 468 770"/>
+  <path class="arrow" d="M 330 750 L 468 845"/>
+
+  <rect class="box note" x="860" y="668" width="560" height="210" rx="12"/>
+  <text class="box-title" x="880" y="698">对应关系</text>
+  <text class="body" x="880" y="728">1 Bridge : N instance（共享同一个 session_id）</text>
+  <text class="body" x="880" y="756">1 instance : N Session（多个客户端 / Bridge 可同时连接）</text>
+  <text class="body" x="880" y="784">1 Session : 1 instance（Agent 侧的连接对象）</text>
+  <text class="body" x="880" y="812">SkillObject 引用属于 Session，不跨 Bridge 续用</text>
+  <text class="body" x="880" y="840">引用 TTL 30 分钟；每 Session 每 instance 上限 1024 个</text>
+  <text class="body" x="880" y="868">实例选择键 = code；label 只用于人读</text>
+
+  <!-- ③ 生命周期 -->
+  <rect class="panel" x="30" y="970" width="1440" height="170" rx="18"/>
+  <text class="panel-title" x="52" y="1002">③ 生命周期</text>
+
+  <rect class="box step" x="60" y="1025" width="200" height="75" rx="10"/>
+  <text class="box-title" x="78" y="1053">load.il</text>
+  <text class="body" x="78" y="1078">只加载定义，不启动</text>
+
+  <rect class="box step" x="330" y="1025" width="200" height="75" rx="10"/>
+  <text class="box-title" x="348" y="1053">DefaultCode()</text>
+  <text class="body" x="348" y="1078">获取 / 分配默认 code</text>
+
+  <rect class="box step" x="600" y="1025" width="200" height="75" rx="10"/>
+  <text class="box-title" x="618" y="1053">Start()</text>
+  <text class="body" x="618" y="1078">启动 Agent = 1 instance</text>
+
+  <rect class="box step" x="870" y="1025" width="200" height="75" rx="10"/>
+  <text class="box-title" x="888" y="1053">Bridge / Client</text>
+  <text class="body" x="888" y="1078">连接实例并执行请求</text>
+
+  <rect class="box step" x="1140" y="1025" width="210" height="75" rx="10"/>
+  <text class="box-title" x="1158" y="1053">Stop() / CIW 退出</text>
+  <text class="body" x="1158" y="1078">清理注册表与 socket</text>
+
+  <line class="arrow" x1="260" y1="1062" x2="328" y2="1062"/>
+  <line class="arrow" x1="530" y1="1062" x2="598" y2="1062"/>
+  <line class="arrow" x1="800" y1="1062" x2="868" y2="1062"/>
+  <line class="arrow" x1="1070" y1="1062" x2="1138" y2="1062"/>
+
+  <text class="small" x="860" y="1127">Virtuoso 退出后，Agent 最迟约 2 秒内自行清理</text>
+</svg>

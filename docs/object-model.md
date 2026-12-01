@@ -1,0 +1,271 @@
+# 值模型
+
+## SKILL → Python
+
+| SKILL | Python |
+| --- | --- |
+| `nil` / 空 list / 假 | `[]` |
+| `t` | `True` |
+| number / string | `int` / `float` / `str` |
+| symbol | `Symbol("name")`；绑定实例后可直接调用 |
+| funobj | `SkillObject`；可直接调用 |
+| list | `list`（递归转换） |
+| table | `SkillTable` 活映射（`$ref`，可读写） |
+| 分块 list/string | 客户端拼成原生 `list` / `str` |
+| 不可序列化对象 | `RemoteRef`（CIW 中的活引用） |
+
+`nil` 与空 list 都变成 `[]`，因为二者在 SKILL 中布尔值都为假，Python 的 `[]` 也如此。
+
+## Python → SKILL
+
+| Python | 线上值 |
+| --- | --- |
+| `None` | `null` |
+| `True` / `False` | `{"$t":"t"}` / `[]` |
+| `Symbol("a")` | `{"$t":"sym","v":"a"}` |
+| list / tuple | JSON 数组 |
+| dict | `{"$t":"table","v":[[k,v],...]}` |
+| 本地 `SkillTable` | `{"$t":"table","v":[[k,v],...]}` |
+| SKILL 返回的 `SkillTable` | `{"$ref":"r_...","kind":"table"}` |
+| 超过内联预算的顶层 list/string/table | 先 `ARG_*` 上传，参数位置放 `{"$arg":"a_..."}` |
+
+## 大数据
+
+- 结果超过内联预算时，list/string 走 `RES_BEGIN` / `RES_CHUNK` / `RES_END`；用户拿到的仍是完整原生值。
+- table 结果返回 `$ref` 活映射，不整体传输；读取 key、遍历、长度都按需向 CIW 查询。
+- 嵌套超大 list/string 在父结果中表现为 `$xfer` 占位符；客户端自动 `XFER_GET` 并替换。
+- 大参数由客户端自动分块上传；嵌套的超大 list/string/table 元素会先单独上传，
+  父参数里只放 `$arg` 占位符，不会因为单个元素过大而失败。
+- 断线、`SESSION_GONE` 或传输 TTL 到期后不能续传；重新执行即可。
+
+## SkillTable
+
+`table` 返回 SKILL 中同一张表的活映射；读、写、遍历都通过独立操作完成，不会整体拷贝。
+成员访问专门映射 SKILL symbol key，其他 key 用下标：
+
+```python
+table = inst.namespace().variable.cfg  # 等价于 inst.namespace().variable["cfg"]
+table["a"]  # 读取 SKILL 表
+table["a"] = 2  # 原地写入 SKILL 表
+table.a  # 等价于 table[Symbol("a")]，即 SKILL 的 tb['a]
+table.a = 3  # 写 symbol key
+table["nested"]  # 嵌套 table 也是 SkillTable 活映射
+len(table)
+"a" in table
+for key in table:
+    value = table[key]
+
+table._get("missing", 0)  # 0
+table._keys()
+table._values()
+table._items()
+table._to_entries()
+table._to_dict()  # key 不可哈希或互相冲突时抛 TableKeyNotConvertible
+table._release()  # 提前释放 $ref；不调用则按 TTL 清理
+```
+
+- 辅助接口统一以下划线开头：`_get` / `_keys` / `_values` / `_items` /
+  `_to_entries` / `_to_dict`；`table.keys`、`table.values`、`table.get` 不是方法，
+  而是查 `Symbol("keys")` / `Symbol("values")` / `Symbol("get")` 这类 symbol key；
+  string key 用 `table["keys"]` 读取；
+- `_to_dict()` 只在所有 key 都可哈希且不冲突时可用，否则抛 `TableKeyNotConvertible`。
+- `table.a` 使用 SKILL symbol key；`table["a"]` 使用 string key，两者不是同一个 key；
+  symbol key 的属性名必须是合法 Python 标识符，其他情况用 `table[Symbol("...")]`；
+- 不存在的 key 返回该 table 的默认值（默认值为 nil 时是 `[]`；无默认值的 `unbound` 也按 `[]` 处理）；
+  用 `key in table` 判断 key 是否真实存在；
+- `SkillTable` 引用和对象引用一样按会话隔离，默认 TTL 30 分钟、每会话共享上限 1024 个；
+- `del table[key]` 会删除原表 key；赋 `nil`/`None` 只改值、不移除 key。
+
+Python 端也可以直接构造 `SkillTable`，传给 SKILL 后会还原成一个新的原生 table：
+
+```python
+from skill_connect.refs import SkillTable, Symbol
+
+cfg = SkillTable(
+    [
+        (Symbol("name"), "top"),
+        (Symbol("count"), 3),
+        ("note", "created from Python"),
+    ]
+)
+inst.namespace().variable["cfg"] = cfg
+inst.namespace().function.someFunc(cfg)
+```
+
+- `Symbol("name")` 生成 SKILL symbol key；普通字符串是 string key，两者不会混用；
+- 这种手动构造的 `SkillTable` 是本地字面量；传给 SKILL 时创建一张新 table；
+- 从 SKILL 返回的 `SkillTable` 是活引用，读写会直接作用到原表，不需要再使用 `exec`。
+
+## SkillObject
+
+不可序列化对象返回 `SkillObject`（`RemoteRef` 是它的旧别名），是 CIW 中的真实对象，不是快照。
+
+```python
+cv.cellName  # cv->cellName
+cv["cellName"]  # 等价
+cv.cellName = "x"  # cv->cellName = "x"
+cv["_a"]  # 下划线开头的属性只能下标访问
+
+for name in cv:  # ->? 的属性名
+    value = cv[name]
+len(cv)
+"cellName" in cv
+```
+
+代理操作全部放在 `__skill__` / `__db__`，因此不会遮蔽同名 SKILL 属性：
+
+```python
+cv.__skill__.attributes()  # cv->?
+cv.__skill__.attribute_pairs()  # cv->??
+cv.__skill__.get("cellName")
+cv.__skill__.set("cellName", "x")
+cv.__skill__.has("cellName")
+cv.__skill__.keys()
+cv.__skill__.items()
+cv.__skill__.to_dict()
+cv.__skill__.refresh()
+cv.__skill__.call("distanceTo", other)
+cv.__skill__.printself()  # 实时调用 SKILL printself
+cv.__skill__.release()
+
+cv.__db__.lpp
+cv.__db__["lpp"]
+cv.__db__.lpp = value
+```
+
+- `funobj` / `symbol` 类型的 `SkillObject` 可以直接调用：
+
+  ```python
+  p = inst.namespace.ycPathLib.function.Path("xxx")
+  p.name()  # p->name()
+  p.__skill__.call("name")  # 等价写法；名字与 Python 辅助方法冲突时使用
+  ```
+
+- 传参时 `SkillObject` 自动编码为 `$ref`，在 CIW 端还原为同一对象；
+- `repr(obj)` 优先实时调用 SKILL `printself`；实例忙、断开或超时时回退到 `$ref`
+  创建时捕获的 `%A` 快照，并在快照后加 `*` 标记；
+- 在 IPython 等 REPL 中，`cv.<TAB>` 通过 `->?` 列出可点号访问的 SKILL 属性；
+  首次触发一次 `attrs` 查询并按对象缓存，实例忙时跳过（不排队），避免补全阻塞；
+  需要重新获取属性列表时用 `cv.__skill__.refresh()`；
+- 引用按会话隔离，默认 TTL 30 分钟、每会话上限 1024 个；
+- `Point->x` 这类 SKILL++ 方法是函数对象，`cv.x` 返回方法的 `SkillObject`；
+  `cv.x()` 直接调用；名字与 Python 辅助方法冲突时用 `cv.__skill__.call("x")`；
+- 服务端返回的 symbol 也绑定到实例，可以直接 `fn(1)` 调用，等价于 SKILL 的
+  `funcall(fn 1)`；
+- `hasattr(cv, "foo")` 不可靠：缺失属性可能返回 nil，也可能直接报错；判断存在性用 `cv.__skill__.has("foo")`。
+
+## inst.namespace()：全局作用域
+
+```python
+functions = inst.namespace().function
+variables = inst.namespace().variable
+
+functions.geGetEditCellView()
+functions["dbCreateRect"](cv, ["metal1", "drawing"], [0, 0, 1, 1])
+functions._names("^db")
+functions._refresh()
+
+variables["x"]  # 未绑定抛 UnboundVariable
+variables["x"] = 1
+del variables["x"]  # unbindVar
+variables._get("x", 0)
+variables._is_bound("x")
+variables._names()
+variables._refresh()
+```
+
+- `variables["items"]` 与 `variables.items` 等价，读写都走同一个 `_set` / `_get`；
+  点号只适用于合法 Python 标识符，`_` 开头保留给代理；带 `::`、非标识符或下划线开头的
+  SKILL 变量用下标访问；
+- 控制流和局部状态在 Python 侧完成：循环、条件、局部变量不需要 `exec`；`exec` 只作为
+  原始 SKILL 代码的逃生口，不是常规变量/控制流接口。
+- 函数名原样保留，不做驼峰/蛇形转换；
+- Python 关键字、非标识符或与代理方法冲突的名字用下标；
+- 代理自身的辅助接口统一以下划线开头：`functions._names()` / `_refresh()`，
+  `variables._get()` / `_set()` / `_is_bound()` / `_names()` / `_refresh()`；
+  因此 `functions.names()`、`variables.get` 等名字优先按 SKILL 符号解析；
+- `_names()` 依赖 `listFunctions` / `listVariables`；目标环境没有这些调试函数时返回空列表，
+  不影响正常调用；这两个函数首次调用可能懒加载 `skillDev.cxt`，不能用 `fboundp` 预判；
+- 正常调用不查补全缓存。
+
+## inst.namespace.<ns>：命名空间作用域
+
+`inst.namespace` 本身是命名空间集合；`inst.namespace.ycGeom`、`inst.namespace("ycGeom")`、
+`inst.namespace["ycGeom"]` 等价。namespace 不能嵌套；只按名字查找，不提供枚举：
+
+```python
+ns = inst.namespace.ycGeom
+ns = inst.namespace("ycGeom")
+ns = inst.namespace["ycGeom"]
+ns.name  # "ycGeom"
+
+ns.function.Point([1, 2])  # ycGeom::Point
+ns.function["Point"]([1, 2])
+ns.variable.someVar
+ns.variable["someVar"] = 1
+ns.variable._is_bound("someVar")
+ns.plist(Symbol("someVar"))
+ns.plist.someVar
+ns.dpl.someVar
+```
+
+- `inst.namespace()` 是不带 namespace 的全局作用域；`inst.namespace.<ns>.*` 与
+  `inst.namespace().*` 使用同一套访问器，只是绑定了 namespace；
+- namespace 代理用 `findSymbol(name ?namespace ns)` 解析符号，不经过字符串拼接；
+- 导出符号为 `ns::sym`，私有符号为 `ns:::sym`；代理按实际符号访问，不伪造导出表；
+- `ns.function._names()` / `ns.variable._names()` 返回空列表：SKILL 没有按 namespace
+  过滤的补全 API；
+- 不存在的 namespace 抛 `NamespaceNotFound`；`inst.namespace._get(name)` 可返回 `None`；
+- 全局访问器仍接受限定名简写：`inst.namespace().function["ycGeom::Point"]`、
+  `inst.namespace().variable["ycGeom::someVar"]`、
+  `inst.namespace().plist("ycGeom::someVar")` 会自动拆分 namespace。
+
+## plist / dpl / DPL
+
+```python
+a = inst.namespace().plist(Symbol("a"))  # 始终返回活映射；空 plist 也可以写入
+a = inst.namespace().plist.a  # 等价写法
+a.x  # 10
+a["y"]  # 20
+a.x = 30  # putprop 写回
+del a.y  # remprop 删除
+a._to_dict()  # {"x": 30}
+
+d = inst.namespace().dpl.a  # 读取 SKILL 变量 a 并返回活 DPL
+d = inst.namespace().dpl["a"]  # key 也可以是字符串
+d.x  # 对应 SKILL 的 get(d 'x)
+d.x = 10  # putprop(d 10 'x)
+del d.x  # remprop(d 'x)
+len(d)  # 属性数量
+"x" in d
+d._head  # DPL 的 head
+d._keys()  # 属性名（symbol）
+d._items()  # [(属性名, 值), ...]
+d._to_list()  # [head, 属性名, 值, ...]
+
+dpl = list2dpl([None, Symbol("a"), 3, Symbol("b"), 4])
+dpl._head  # []
+dpl.a  # 3
+dpl["b"]  # 4
+dpl._to_list()
+```
+
+- 这些对象的辅助方法统一以下划线开头：`_get` / `_keys` / `_values` / `_items` /
+  `_to_dict` / `_to_list` / `_refresh`；同名 plist/DPL key 用下标访问，例如 `a["keys"]`；
+- `SkillPlist` 是活映射；`inst.namespace().plist.a.b = 1` 等价于 SKILL 的 `a.b = 1`，
+  读写分别通过 `plist_get` / `plist_set` / `plist_del`；
+- `inst.namespace().dpl` 是活映射：首次访问时校验变量已绑定且值为合法 DPL，变量不存在抛
+  `UnboundVariable`，结构非法抛 `DPLFormatError`；之后的读写直接作用于 CIW 中的
+  同一个 list；
+- namespace 作用域下用 `ns.plist` / `ns.dpl`，它们与全局访问器形状一致；
+- DPL 属性名按 SKILL 语义是 symbol；`d.x` 与 `d["x"]` 等价，字符串 key 会转成
+  symbol；`putprop` 新增属性时前插到 head 之后，更新已有属性时保持位置；
+- DPL 缺失属性按 SKILL 的 `get` 结果返回 `[]`；属性名以下划线开头时用 `d["_x"]`
+  访问；
+- `list2dpl(...)` 构造本地视图，不连接服务端；写入只影响该本地对象，不会回写
+  SKILL；`list2dpl([])` / `list2dpl(None)` 返回 None，结构不是 `1 + 2n` 或
+  key 不是字符串/symbol 时抛 `DPLFormatError`；
+- symbol plist 用 `inst.namespace().plist`，DPL 变量用 `inst.namespace().dpl`，
+  普通 list 需要本地视图时
+  用 `list2dpl`，三者不自动互转。
+

@@ -1,0 +1,277 @@
+# 协议
+
+## 帧
+
+Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
+
+```text
+4 字节大端长度 | UTF-8 JSON 对象
+```
+
+- 单帧上限默认 4 MiB；内联预算默认 256 KiB。
+- Bridge 在 stdout 上先写一行 `SKILL-CONNECT/1\n`，客户端跳过 SSH banner 后按 magic 对齐。
+- Agent 的 unix socket 不写 magic，连接后直接发帧。
+
+## 消息
+
+| type | 方向 | 用途 |
+| --- | --- | --- |
+| `HELLO` / `HELLO_ACK` | 双向 | 协议版本与会话协商 |
+| `LIST` / `LIST_RESULT` | Client ↔ Bridge | 列出当前用户的存活实例 |
+| `EXEC` | Client → Agent | 提交 SKILL 代码 |
+| `OP` | Client → Agent | 结构化对象操作（函数、变量、属性、方法、`~>`） |
+| `ARG_BEGIN` / `ARG_CHUNK` / `ARG_END` | Client → Agent | 大参数上传 |
+| `ARG_ACK` | Agent → Client | 大参数分块确认 |
+| `RES_DATA` | Agent → Client | 内联结果 |
+| `RES_BEGIN` / `RES_CHUNK` / `RES_END` | Agent → Client | 分块结果 |
+| `XFER_GET` | Client → Agent | 取回嵌套 `$xfer` 大数据 |
+| `RELEASE` | Client → Agent | 释放对象引用 |
+| `ERROR` | 双向 | 协议/执行错误 |
+| `BUSY` | 双向 | 忙状态查询与排队通知 |
+| `QUERY` | Client → Agent | 按 `request_id` 查回执 |
+| `BYE` | 双向 | 优雅关闭 |
+
+`EXEC` 的 payload：
+
+```json
+{
+  "type": "EXEC",
+  "request_id": "r_...",
+  "instance": "7K4M-2XQ9",
+  "code": "progn(\n1 + 2\n)",
+  "timeout": 5.0,
+  "queue": true
+}
+```
+
+`RES_DATA`：
+
+```json
+{"type":"RES_DATA","request_id":"r_...","status":"ok","value":3,
+ "duration_ms":4,"executed":true}
+```
+
+`ERROR`：
+
+```json
+{"type":"ERROR","request_id":"r_...","status":"error",
+ "error":{"code":"SKILL_EVAL_ERROR","message":"...","repr":"..."},
+ "executed":true}
+```
+
+## 结构化值
+
+下图展示值在 CIW、Agent/Bridge、客户端之间的转换分工：SKILL 侧负责编码、引用登记和分块，
+客户端负责解码、拼接和包装成 Python 对象；Agent/Bridge 只做校验、排队与转发。
+
+![SKILL 与 Python 数据转换](img/wire-format.svg)
+
+结果与参数共用一套类型信封：
+
+```json
+{"$t":"sym","v":"foo"}
+{"$t":"t"}
+{"$t":"table","v":[["a",1],["b",2]]}
+[]
+null
+{"$ref":"r_...","kind":"db","type":"dbObject","repr":"db:0x..."}
+{"$xfer":"t_...","kind":"list","total":100000}
+{"$arg":"a_...","kind":"list"}
+```
+
+- 数字、字符串直接用原生 JSON 值；
+- symbol 必须显式包裹；字符串 `"foo"` 与 symbol `Symbol("foo")` 不混用；
+- SKILL `nil`、空 list 与假值都编码为 `[]`；`ycCodec::Null` 编码为 `null`；
+- list 用 JSON 数组；Python 本地 table 字面量用 entries 数组，不用 JSON object，避免 key 类型丢失；
+- SKILL 返回的 table 登记到 `_TableRefs`，返回 `kind="table"` 的 `$ref`，由客户端按需读取；
+- 不可序列化对象登记到分类引用表（`_DbRefs` / `_PortRefs` / `_WinRefs` / `_TableRefs` / `_OtherRefs`），返回 `$ref`；
+- 单个超大元素返回 `$xfer`，由客户端递归取回；
+- 大参数先上传到 `_ArgTemps`，参数位置只放 `$arg`。
+
+## 分块结果
+
+小结果用一次 `RES_DATA` 完成。超过内联预算（默认 256 KiB，可按会话配置）的顶层
+list/string 改为：
+
+```text
+RES_BEGIN {"request_id":"r_...","kind":"list","total":100000}
+RES_CHUNK {"seq":0,"items":[...]}
+RES_CHUNK {"seq":1,"items":[...]}
+RES_END   {"request_id":"r_...","status":"ok","chunks":2,"duration_ms":123}
+```
+
+| kind | `RES_CHUNK.data` | 客户端拼接 |
+| --- | --- | --- |
+| `list` | `{"seq":n,"items":[...]}` | 依次 `extend` |
+| `string` | `{"seq":n,"text":"..."}` | 依次拼接 |
+
+- `seq` 只属于 `RES_CHUNK`；`RES_END` 只带最终状态、块数与耗时；
+- table 不再整体传输，统一返回 kind=table 的 `$ref`；客户端仍保留旧式 table 分块的解析能力；
+- 客户端总是拼成完整原生对象后返回；分块只发生在传输层；
+- string 分块按 UTF-8 字节边界切分；
+- Agent 采用**拉取**模型：每收到一个 `XFER_DATA` 才发下一个 `XFER_NEXT`；
+- Agent 的会话写队列有界；客户端不读时队列填满，Agent 不再发 `XFER_NEXT`，CIW 保持空闲，不会卡在写结果上。
+
+## 嵌套大数据
+
+单个元素超过分块预算时，父块中放占位符：
+
+```json
+{"$xfer":"t_...","kind":"list","total":50000}
+```
+
+客户端收到完整父结果后，对每个 `$xfer` 发：
+
+```json
+{"type":"XFER_GET","request_id":"r_...","instance":"7K4M-2XQ9",
+ "xfer_id":"t_...","kind":"list","total":50000}
+```
+
+Agent 回复同一套 `RES_BEGIN` / `RES_CHUNK` / `RES_END`，客户端递归替换为原生值。传输游标按会话隔离并带 TTL。
+
+## 大参数上传
+
+顶层 list/string/table 参数超过内联预算时：
+
+```text
+ARG_BEGIN {"arg_id":"a_...","kind":"list","total":100000}
+ARG_CHUNK {"arg_id":"a_...","seq":0,"data":{"items":[...]}}
+ARG_ACK   {"arg_id":"a_...","seq":0}
+ARG_END   {"arg_id":"a_..."}
+ARG_ACK   {"arg_id":"a_...","seq":-1}
+```
+
+- 客户端一次只发一个 `ARG_CHUNK`，收到 `ARG_ACK` 再发下一块；
+- CIW 只做追加，不阻塞用户操作；
+- `_ArgTemps` 按会话隔离，OP 完成后释放；
+- `$arg` 在单次 OP 内可重复引用，但 OP 结束后即失效；
+- 嵌套的超大 list/string/table 元素会先单独上传，父参数只放 `$arg` 占位符；
+- 超过上传上限返回 `ARG_TOO_LARGE`，不截断。
+
+## 引用
+
+`$ref` 由 CIW 的分类表持有，按会话隔离。客户端可显式释放：
+
+```json
+{"type":"RELEASE","instance":"7K4M-2XQ9","ref_id":"r_..."}
+```
+
+正常关闭连接时 Agent 发 `RELEASE_SESSION <session_id>`，CIW 一次释放该会话的全部引用、传输游标与大参数。
+
+## OP
+
+`OP` 与 `EXEC` 共用队列、deadline、结果分块与回执：
+
+```json
+{
+  "type": "OP",
+  "request_id": "r_...",
+  "instance": "7K4M-2XQ9",
+  "op": "call_func",
+  "name": "Point",
+  "namespace": "ycGeom",
+  "args": [[1, 2]],
+  "kwargs": {"$t":"table","v":[]},
+  "value": null,
+  "timeout": 30.0,
+  "queue": true
+}
+```
+
+v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func` / `funcall` / `attrs` / `items` / `get_var` / `set_var` / `unset_var` / `plist_get` / `plist_set` / `plist_del` / `dpl_check` / `dpl_get` / `dpl_set` / `dpl_del` / `dpl_has` / `dpl_len` / `dpl_keys` / `dpl_items` / `dpl_head` / `dpl_list` / `table_get` / `table_set` / `table_del` / `table_has` / `table_len` / `table_keys` / `table_items` / `namespace_get` / `list_functions` / `list_variables`。
+
+`call` 执行 `obj->name(...)`；`funcall` 执行 `funcall(fn ...)`，其中 `fn` 可以来自
+`ref`（funobj）或 `value`（symbol）。Python 侧的 `SkillObject` 在 `funobj` / `symbol`
+类型上支持直接调用，服务端返回的 symbol 也会绑定实例后支持调用。
+
+`namespace` 是可选字段；带 `namespace` 的 `call_func` / `get_var` / `set_var` /
+`is_bound` / `plist_get` 用 `findSymbol(name ?namespace namespace)` 解析命名空间符号。
+`namespace_get` 只返回该 namespace 是否存在。namespace 不能嵌套；带 namespace 的
+`list_functions` / `list_variables` 返回 `COMPLETION_UNAVAILABLE`。
+
+`table_*` 操作都以 `ref` 指向 `_TableRefs` 中的活表，`args` 依次是 key / value：
+`table_get` 返回 `[t, value]` 或 `[]`，`table_set` / `table_del` / `table_has` / `table_len` /
+`table_keys` / `table_items` 分别完成写入、删除、存在性、长度、key 列表与键值对枚举。
+`table_del` 使用 SKILL 的 `remove(key table)` 破坏性删除 key。
+
+`plist_set` 的 `args` 是 `[key, value]`，`plist_del` 的 `args` 是 `[key]`；分别调用
+`putprop` / `remprop`，`name`（可带 `namespace`）指定 symbol plist 的所有者。
+`unset_var` 用动态 `unbindVar` 解除变量绑定，删除后 `is_bound` 返回 false。
+
+`dpl_*` 操作以 `name`（可带 `namespace`）指定 DPL 变量，DPL 是
+`(head key value ...)` 形式的 list：
+
+- `dpl_check` 校验变量已绑定且结构合法；未绑定返回 `UNBOUND_VARIABLE`，不是 DPL
+  返回 `DPL_FORMAT_ERROR`；
+- `dpl_get` 的 `args` 是 `[key]`，返回 `[t, value]` 或 `[]`；
+- `dpl_set` 的 `args` 是 `[key, value]`，调用 `putprop`；新增属性前插到 head 后，
+  更新已有属性保持位置；
+- `dpl_del` 的 `args` 是 `[key]`，调用 `remprop`；
+- `dpl_has` / `dpl_len` / `dpl_keys` / `dpl_items` / `dpl_head` / `dpl_list`
+  分别返回存在性、属性数、属性名列表、键值对、head 与原始 DPL list；
+- DPL 属性名按 SKILL 语义是 symbol；字符串 key 在查询、写入和删除时统一转成
+  symbol。
+
+## Agent ↔ CIW
+
+Agent 通过子进程 stdin/stdout 与 CIW 里的 SKILL bootstrap 通信，每行一条控制消息。
+
+Agent → CIW：
+
+```text
+HELLO <json>
+EXEC <request_id> <deadline_epoch> <json>
+OP <request_id> <deadline_epoch> <json>
+PING <probe_id>
+INLINE <session_id> <bytes>
+XFER_NEXT <xfer_id> <session_id>
+CANCEL_XFER <xfer_id>
+ARG_BEGIN <arg_id> <kind> <total> <session_id>
+ARG_CHUNK <arg_id> <seq> <session_id> <json>
+ARG_END <arg_id> <session_id>
+RELEASE <ref_id> <session_id>
+RELEASE_SESSION <session_id>
+```
+
+CIW → Agent：
+
+```text
+RES_DATA <request_id> <json>
+ERR <request_id> <json>
+PONG <probe_id>
+XFER_BEGIN <request_id> <xfer_id> <kind> <total_or_->
+XFER_DATA <xfer_id> <seq> <json>
+XFER_END <xfer_id>
+XFER_ERR <xfer_id> <json>
+ARG_ACK <arg_id> <seq>
+ARG_ERR <arg_id> <json>
+```
+
+`EXEC` 的 JSON 是 `{"code":"...","wrap":false,"session":"s_..."}`。CIW 端用 `ycDateTime::Current()->epoch()` 做秒级 deadline 粗检。
+
+`INLINE` 由 Agent 在 `HELLO` 后按会话下发，设置该会话的结果内联预算（4 KiB–4 MiB）；
+未下发时用默认 256 KiB。预算只决定结果走 `RES_DATA` 还是 `RES_BEGIN` 分块，不影响正确性。
+Bridge 先接住客户端的 `HELLO`，在建立到 Agent 的 `AgentLink` 时把同一个 `inline` 放进
+Agent 的 `HELLO`；因此客户端 `HELLO` 不会直接到达 Agent。
+
+`XFER_NEXT` 的会话 ID 用于校验归属。归属不匹配时 CIW 回
+`XFER_ERR`（`XFER_DENIED`），不会推进其他会话的传输。`CANCEL_XFER` 只按随机传输 ID
+释放，用于丢弃客户端已放弃的游标。
+
+## 状态
+
+| status | 含义 | 已执行 |
+| --- | --- | --- |
+| `ok` | 成功 | 是 |
+| `error` | SKILL 求值错误 | 是 |
+| `busy` | 队列忙，未执行 | 否 |
+| `timeout` | deadline 到期，未执行 | 否 |
+| `uncertain` | 已投递但未按时收到回执 | 可能 |
+| `rejected` | 协议/授权/参数问题 | 否 |
+
+## 当前范围
+
+已实现：内联与分块结果、`$ref` / `$xfer` / `$arg`、`ARG_*` 上传、`OP`、`RELEASE`、
+`SkillObject`、`inst.namespace`、`inst.namespace().function` / `inst.namespace().variable`、`SkillPlist`、`DPL`、队列/busy/uncertain 回执。
+真实 GUI CIW 等遗留项见 `docs/leftovers.md`。
+

@@ -1,0 +1,623 @@
+import pytest
+
+from skill_connect.errors import (
+    CompletionUnavailable,
+    DPLFormatError,
+    NamespaceNotFound,
+    SkillError,
+    UnboundVariable,
+)
+from skill_connect.objects import (
+    DPL,
+    DPLAccessor,
+    FunctionNamespace,
+    NamespaceCollection,
+    PlistNamespace,
+    SkillObject,
+    SkillPlist,
+    VariableNamespace,
+    list2dpl,
+)
+from skill_connect.refs import BoundSymbol, SkillTable, Symbol, WireRef, key_identity
+
+
+def _dpl_key(value):
+    return value if isinstance(value, Symbol) else Symbol(str(value))
+
+
+class FakeInstance:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+        self.attrs: dict[str, object] = {
+            "cellName": "top",
+            "_a": 1,
+            "attributes": "attr-value",
+        }
+        self.variables = {"x": 3}
+        self.tables: dict[str, dict] = {}
+        self.dpls: dict[str, list] = {}
+        self.plist = [Symbol("y"), 20, Symbol("x"), 10]
+        self.released: str | None = None
+        self.fail_printself = False
+
+    def _op(self, op: str, **kwargs):
+        self.calls.append((op, kwargs))
+        namespace = kwargs.get("namespace", "")
+        if op == "attr_get":
+            return self.attrs.get(kwargs["name"], [])
+        if op == "attr_set":
+            self.attrs[kwargs["name"]] = kwargs["value"]
+            return True
+        if op == "attrs":
+            return [Symbol(name) for name in self.attrs]
+        if op == "items":
+            return [[Symbol("cellName"), "top", Symbol("_a"), 1]]
+        if op == "db_get":
+            return "db:" + kwargs["name"]
+        if op == "db_set":
+            return True
+        if op == "call":
+            return ("call", kwargs["name"], kwargs["args"])
+        if op == "call_func":
+            if kwargs["name"] == "printself":
+                if self.fail_printself:
+                    raise SkillError("printself failed")
+                return "fake printself"
+            name = kwargs["name"]
+            if namespace:
+                name = f"{namespace}::{name}"
+            return ("func", name, kwargs["args"], kwargs["kwargs"])
+        if op == "funcall":
+            target = kwargs.get("value")
+            if target is None:
+                target = kwargs.get("ref", "")
+            return ("funcall", str(target), kwargs["args"], kwargs["kwargs"])
+        if op == "namespace_get":
+            return kwargs["name"] in {"ycGeom", "ycJson"}
+        if op == "get_var":
+            key = f"{namespace}::{kwargs['name']}" if namespace else kwargs["name"]
+            if key not in self.variables:
+                raise UnboundVariable("unbound")
+            return self.variables[key]
+        if op == "set_var":
+            key = f"{namespace}::{kwargs['name']}" if namespace else kwargs["name"]
+            self.variables[key] = kwargs["value"]
+            return True
+        if op == "unset_var":
+            key = f"{namespace}::{kwargs['name']}" if namespace else kwargs["name"]
+            self.variables.pop(key, None)
+            return True
+        if op == "is_bound":
+            key = f"{namespace}::{kwargs['name']}" if namespace else kwargs["name"]
+            return key in self.variables
+        if op == "plist_get":
+            return self.plist
+        if op == "plist_set":
+            key, value = kwargs["args"]
+            wanted = str(key)
+            for index in range(0, len(self.plist) - 1, 2):
+                if str(self.plist[index]) == wanted:
+                    self.plist[index + 1] = value
+                    return True
+            self.plist.extend([Symbol(wanted), value])
+            return True
+        if op == "plist_del":
+            wanted = str(kwargs["args"][0])
+            for index in range(0, len(self.plist) - 1, 2):
+                if str(self.plist[index]) == wanted:
+                    del self.plist[index : index + 2]
+                    return True
+            return False
+        if op.startswith("dpl_"):
+            name = kwargs.get("name", "")
+            value = self.dpls.get(name)
+            if op == "dpl_check":
+                if value is None:
+                    raise UnboundVariable("unbound")
+                if not isinstance(value, list) or len(value) % 2 == 0:
+                    raise DPLFormatError("not a DPL")
+                return True
+            if value is None or not isinstance(value, list) or len(value) % 2 == 0:
+                raise DPLFormatError("not a DPL")
+            args = kwargs.get("args", ())
+            if op == "dpl_get":
+                for index in range(1, len(value) - 1, 2):
+                    if value[index] == args[0]:
+                        return [True, value[index + 1]]
+                return []
+            if op == "dpl_set":
+                key, new_value = args
+                key = _dpl_key(key)
+                for index in range(1, len(value) - 1, 2):
+                    if value[index] == key:
+                        value[index + 1] = new_value
+                        return True
+                value[1:1] = [key, new_value]
+                return True
+            if op == "dpl_del":
+                key = _dpl_key(args[0])
+                for index in range(1, len(value) - 1, 2):
+                    if value[index] == key:
+                        del value[index : index + 2]
+                        return True
+                return False
+            if op == "dpl_has":
+                key = _dpl_key(args[0])
+                return any(value[index] == key for index in range(1, len(value) - 1, 2))
+            if op == "dpl_len":
+                return (len(value) - 1) // 2
+            if op == "dpl_keys":
+                return list(value[1::2])
+            if op == "dpl_items":
+                return [[value[index], value[index + 1]] for index in range(1, len(value) - 1, 2)]
+            if op == "dpl_head":
+                return value[0]
+            if op == "dpl_list":
+                return list(value)
+        if op.startswith("table_"):
+            table = self.tables[kwargs["ref"]]
+            args = kwargs.get("args", ())
+            if op == "table_get":
+                key = args[0]
+                return [True, table[key]] if key in table else []
+            if op == "table_set":
+                table[args[0]] = args[1]
+                return True
+            if op == "table_del":
+                table.pop(args[0], None)
+                return True
+            if op == "table_has":
+                return args[0] in table
+            if op == "table_len":
+                return len(table)
+            if op == "table_keys":
+                return list(table)
+            if op == "table_items":
+                return [[key, value] for key, value in table.items()]
+        if op in {"list_functions", "list_variables"}:
+            raise CompletionUnavailable("not available")
+        raise AssertionError(op)
+
+    def _release(self, ref_id: str) -> None:
+        self.released = ref_id
+
+
+def _object(instance: FakeInstance) -> SkillObject:
+    return SkillObject(instance, WireRef("r_1", "db", "dbObject"))
+
+
+def test_skill_object_dot_and_index_are_equivalent() -> None:
+    instance = FakeInstance()
+    obj = _object(instance)
+    assert obj.cellName == "top"
+    assert obj["cellName"] == "top"
+    obj.cellName = "new"
+    assert instance.attrs["cellName"] == "new"
+    obj["cellName"] = "newer"
+    assert instance.attrs["cellName"] == "newer"
+
+
+def test_skill_object_reserved_names_and_skill_named_attributes() -> None:
+    instance = FakeInstance()
+    obj = _object(instance)
+    assert obj["_a"] == 1
+    with pytest.raises(AttributeError):
+        assert obj._a is not None
+    assert obj.attributes == "attr-value"
+    assert obj["attributes"] == "attr-value"
+
+
+def test_skill_object_dir_lists_remote_attributes() -> None:
+    instance = FakeInstance()
+    obj = _object(instance)
+
+    names = dir(obj)
+
+    assert "cellName" in names
+    assert "attributes" in names
+    assert "_a" not in names
+    assert "__skill__" in names
+    assert [op for op, _ in instance.calls].count("attrs") == 1
+    dir(obj)
+    assert [op for op, _ in instance.calls].count("attrs") == 1
+
+
+def test_skill_object_dir_survives_attribute_lookup_failure() -> None:
+    instance = FakeInstance()
+    obj = _object(instance)
+
+    def fail_attrs(op: str, **kwargs):
+        if op == "attrs":
+            raise RuntimeError("instance is busy")
+        return FakeInstance._op(instance, op, **kwargs)
+
+    instance._op = fail_attrs
+    assert "__skill__" in dir(obj)
+
+
+def test_skill_object_proxy_operations() -> None:
+    instance = FakeInstance()
+    obj = _object(instance)
+    assert repr(obj) == "<SkillObject dbObject; 'fake printself'>"
+    assert "r_1" not in repr(obj.__skill__)
+    assert "r_1" not in repr(obj.__db__)
+    assert obj.__skill__.attributes() == [
+        Symbol("cellName"),
+        Symbol("_a"),
+        Symbol("attributes"),
+    ]
+    assert obj.__skill__.has("cellName") is True
+    assert obj.__skill__.has("missing") is False
+    assert obj.__skill__.get("_a") == 1
+    assert obj.__skill__.set("_a", 9) is True
+    assert instance.attrs["_a"] == 9
+    assert obj.__skill__.call("distanceTo", obj, 2) == ("call", "distanceTo", (obj, 2))
+    assert obj.__skill__.printself() == "fake printself"
+    assert obj.__skill__.items() == [(Symbol("cellName"), "top"), (Symbol("_a"), 1)]
+    assert obj.__skill__.to_dict() == {"cellName": "top", "_a": 1}
+    assert len(obj) == 3
+    assert list(obj) == [Symbol("cellName"), Symbol("_a"), Symbol("attributes")]
+    assert "cellName" in obj
+    assert obj.__db__.lpp == "db:lpp"
+    obj.__db__.lpp = "x"
+    assert instance.calls[-1][0] == "db_set"
+    obj.__skill__.release()
+    assert instance.released == "r_1"
+
+
+def test_skill_object_funobj_is_callable() -> None:
+    instance = FakeInstance()
+    obj = SkillObject(instance, WireRef("r_1", "other", "funobj", "funobj@0x1"))
+
+    assert obj() == ("funcall", "r_1", (), {})
+    assert obj(1, flag=True) == ("funcall", "r_1", (1,), {"flag": True})
+
+
+def test_funobj_from_attribute_uses_parent_call() -> None:
+    instance = FakeInstance()
+    obj = _object(instance)
+    method = SkillObject(instance, WireRef("r_2", "other", "funobj", "funobj@0x2"))
+    instance.attrs["name"] = method
+
+    assert obj.name() == ("call", "name", ())
+    assert instance.calls[-1][0] == "call"
+    assert instance.calls[-1][1]["ref"] == "r_1"
+
+
+def test_skill_object_repr_uses_live_printself() -> None:
+    instance = FakeInstance()
+    obj = SkillObject(
+        instance,
+        WireRef("r_1", "other", "ycPathLib::Path", 'ycPathLib::Path("xxx")'),
+    )
+
+    assert repr(obj) == "<SkillObject ycPathLib::Path; 'fake printself'>"
+
+
+def test_skill_object_repr_marks_snapshot_fallback() -> None:
+    instance = FakeInstance()
+    instance.fail_printself = True
+    obj = SkillObject(
+        instance,
+        WireRef("r_1", "other", "ycPathLib::Path", 'ycPathLib::Path("xxx")'),
+    )
+
+    assert repr(obj) == "<SkillObject ycPathLib::Path; 'ycPathLib::Path(\"xxx\")'*>"
+
+
+def test_skill_object_non_callable_raises() -> None:
+    instance = FakeInstance()
+    obj = SkillObject(instance, WireRef("r_1", "other", "dbObject", "db:0x1"))
+
+    with pytest.raises(TypeError, match="not callable"):
+        obj()
+
+
+def test_bound_symbol_is_callable() -> None:
+    instance = FakeInstance()
+    symbol = BoundSymbol("plus", instance)
+
+    assert symbol(1, 2) == ("funcall", "plus", (1, 2), {})
+    assert symbol(1, b=2) == ("funcall", "plus", (1,), {"b": 2})
+
+
+def test_bound_symbol_keeps_symbol_key_identity() -> None:
+    instance = FakeInstance()
+    assert key_identity(BoundSymbol("a", instance)) == key_identity(Symbol("a"))
+    assert key_identity(Symbol("a")) != key_identity("a")
+
+
+def test_function_namespace_preserves_names_and_kwargs() -> None:
+    instance = FakeInstance()
+    functions = FunctionNamespace(instance)
+    assert functions.foo(1, bar=2) == ("func", "foo", (1,), {"bar": 2})
+    assert functions["foo-bar"](3) == ("func", "foo-bar", (3,), {})
+    assert functions.names() == ("func", "names", (), {})
+    assert functions._names() == []
+    with pytest.raises(AttributeError):
+        assert functions._private is not None
+
+
+def test_variable_namespace() -> None:
+    instance = FakeInstance()
+    variables = VariableNamespace(instance)
+    instance.variables["get"] = 7
+    assert variables.get == 7
+    assert variables["x"] == 3
+    assert variables.x == 3
+    variables["y"] = 4
+    assert instance.variables["y"] == 4
+    del variables["y"]
+    assert variables._is_bound("y") is False
+    with pytest.raises(KeyError):
+        del variables["y"]
+    assert variables._is_bound("x") is True
+    assert variables._is_bound("missing") is False
+    assert variables._get("missing", 9) == 9
+    with pytest.raises(UnboundVariable):
+        variables._get("missing")
+    assert variables._names() == []
+
+
+def test_namespace_proxy_function_variable_and_plist() -> None:
+    instance = FakeInstance()
+    namespaces = NamespaceCollection(instance)
+    namespace = namespaces.ycGeom
+    assert namespace.name == "ycGeom"
+    assert namespaces("ycGeom") is namespace
+    assert namespaces["ycGeom"] is namespace
+    assert "ycGeom" in namespaces
+    assert namespaces._get("missing", None) is None
+
+    assert namespace.function.Point([1, 2]) == (
+        "func",
+        "ycGeom::Point",
+        ([1, 2],),
+        {},
+    )
+    namespace.variable["x"] = 4
+    assert namespace.variable.x == 4
+    assert namespace.variable._is_bound("x") is True
+    assert namespace.variable._get("x") == 4
+    assert namespace.variable._get("missing", 9) == 9
+    assert namespace.plist(Symbol("x"))._to_dict() == {"y": 20, "x": 10}
+    assert instance.calls[-1][0] == "plist_get"
+    assert instance.calls[-1][1]["namespace"] == "ycGeom"
+
+    assert namespace.function._names() == []
+    assert namespace.variable._names() == []
+    assert hasattr(namespaces, "missing") is False
+    with pytest.raises(NamespaceNotFound):
+        namespaces["missing"]
+
+
+def test_namespace_collection_global_scope() -> None:
+    instance = FakeInstance()
+    namespaces = NamespaceCollection(instance)
+    global_scope = namespaces()
+
+    assert global_scope.name == ""
+    assert namespaces() is global_scope
+    assert namespaces("") is global_scope
+    assert namespaces[None] is global_scope
+    assert "" in namespaces
+    assert namespaces._exists("") is True
+    assert global_scope._exists() is True
+
+    assert global_scope.function.foo(1) == ("func", "foo", (1,), {})
+    assert global_scope.variable.x == 3
+    assert global_scope.plist(Symbol("x")).x == 10
+
+
+def test_namespace_accessors_share_one_shape() -> None:
+    instance = FakeInstance()
+    instance.dpls["a"] = [None, Symbol("x"), 1]
+    namespace = NamespaceCollection(instance).ycGeom
+
+    assert isinstance(namespace.function, FunctionNamespace)
+    assert isinstance(namespace.variable, VariableNamespace)
+    assert isinstance(namespace.plist, PlistNamespace)
+    assert isinstance(namespace.dpl, DPLAccessor)
+
+    assert namespace.plist(Symbol("x")).x == 10
+    assert namespace.plist["x"].x == 10
+    assert namespace.plist.x.x == 10
+    assert namespace.dpl("a").x == 1
+    assert namespace.dpl["a"].x == 1
+    assert namespace.dpl.a.x == 1
+
+
+def test_qualified_names_keep_working() -> None:
+    instance = FakeInstance()
+    functions = FunctionNamespace(instance)
+    variables = VariableNamespace(instance)
+    assert functions["ycGeom::Point"]([1, 2]) == (
+        "func",
+        "ycGeom::Point",
+        ([1, 2],),
+        {},
+    )
+    variables["ycGeom::x"] = 5
+    assert variables["ycGeom::x"] == 5
+    assert variables._get("ycGeom::x") == 5
+    assert variables._is_bound("ycGeom::x") is True
+    plist = SkillPlist._open(instance, Symbol("ycGeom::x"))
+    assert plist is not None
+    assert plist.x == 10
+
+
+def test_skill_plist_snapshot_and_refresh() -> None:
+    instance = FakeInstance()
+    plist = SkillPlist._open(instance, Symbol("a"))
+    assert plist is not None
+    assert plist.x == 10
+    assert plist["y"] == 20
+    assert plist._get("missing") is None
+    assert plist._keys() == [Symbol("y"), Symbol("x")]
+    assert plist._to_dict() == {"y": 20, "x": 10}
+    assert len(plist) == 2
+    assert list(plist) == [Symbol("y"), Symbol("x")]
+    assert plist.missing == []
+    instance.plist = [Symbol("x"), 99]
+    assert plist._refresh().x == 99
+    plist.x = 100
+    plist["z"] = 30
+    assert plist.x == 100
+    assert plist["z"] == 30
+    assert instance.plist == [Symbol("x"), 100, Symbol("z"), 30]
+    del plist.x
+    assert "x" not in plist
+    assert instance.plist == [Symbol("z"), 30]
+    with pytest.raises(KeyError):
+        del plist["missing"]
+
+
+def test_skill_table_live_mapping() -> None:
+    instance = FakeInstance()
+    instance.tables["t_1"] = {Symbol("a"): 1, "b": 2}
+    table = SkillTable(instance=instance, ref_id="t_1")
+
+    assert table._live is True
+    assert repr(table) == "SkillTable(live)"
+    assert table._reference == "t_1"
+    assert table[Symbol("a")] == 1
+    assert table.a == 1
+    assert table["b"] == 2
+    assert table._get("missing", 9) == 9
+    assert len(table) == 2
+    assert set(table) == {Symbol("a"), "b"}
+    assert "b" in table
+
+    table["b"] = 3
+    table[Symbol("c")] = 4
+    table.a = 9
+    table.d = 5
+    assert table["b"] == 3
+    assert table[Symbol("c")] == 4
+    assert table.a == 9
+    assert table.d == 5
+    assert set(table._keys()) == {Symbol("a"), "b", Symbol("c"), Symbol("d")}
+    assert set(table._values()) == {9, 3, 4, 5}
+    assert table._to_dict() == {Symbol("a"): 9, "b": 3, Symbol("c"): 4, Symbol("d"): 5}
+
+    del table[Symbol("c")]
+    assert Symbol("c") not in table
+    assert table.c == []
+    with pytest.raises(KeyError):
+        del table[Symbol("c")]
+
+
+def test_plist_members_shadow_helper_names() -> None:
+    instance = FakeInstance()
+    instance.plist = [
+        Symbol("keys"),
+        1,
+        Symbol("values"),
+        2,
+        Symbol("items"),
+        3,
+        Symbol("get"),
+        4,
+        Symbol("fetch"),
+        5,
+    ]
+    plist = SkillPlist._open(instance, Symbol("a"))
+    assert plist.keys == 1
+    assert plist.values == 2
+    assert plist.items == 3
+    assert plist.get == 4
+    assert plist.fetch == 5
+    assert plist._keys() == [
+        Symbol("keys"),
+        Symbol("values"),
+        Symbol("items"),
+        Symbol("get"),
+        Symbol("fetch"),
+    ]
+    assert plist._get("keys") == 1
+
+
+def test_plist_accessor_supports_dot_syntax() -> None:
+    instance = FakeInstance()
+    accessor = PlistNamespace(instance)
+    accessor.a.x = 1
+    assert accessor.a.x == 1
+    assert accessor["a"].x == 1
+    assert accessor(Symbol("a")).x == 1
+    del accessor.a.x
+    assert accessor.a.x == []
+
+
+def test_dpl_view_and_errors() -> None:
+    dpl = list2dpl([None, Symbol("a"), 3, "b", 4])
+    assert isinstance(dpl, DPL)
+    assert dpl._head is None
+    assert dpl.a == 3
+    assert dpl["b"] == 4
+    assert dpl._keys() == [Symbol("a"), Symbol("b")]
+    assert dpl._to_list() == [None, Symbol("a"), 3, Symbol("b"), 4]
+    assert list2dpl([]) is None
+    assert list2dpl(None) is None
+    assert dpl.missing == []
+    with pytest.raises(DPLFormatError):
+        list2dpl([None, Symbol("a")])
+    with pytest.raises(DPLFormatError):
+        list2dpl("not a list")
+    with pytest.raises(DPLFormatError):
+        list2dpl([None, 1, 2])
+
+
+def test_dpl_members_shadow_helper_names() -> None:
+    dpl = list2dpl(
+        [
+            None,
+            Symbol("keys"),
+            1,
+            Symbol("values"),
+            2,
+            Symbol("items"),
+            3,
+            Symbol("head"),
+            4,
+        ]
+    )
+    assert dpl is not None
+    assert dpl._head is None
+    assert dpl.keys == 1
+    assert dpl.values == 2
+    assert dpl.items == 3
+    assert dpl.head == 4
+    assert dpl._keys() == [Symbol("keys"), Symbol("values"), Symbol("items"), Symbol("head")]
+    assert dpl._get("keys") == 1
+
+
+def test_dpl_live_variable_handle() -> None:
+    instance = FakeInstance()
+    instance.dpls["a"] = [None, Symbol("x"), 1, Symbol("y"), 2]
+    accessor = DPLAccessor(instance)
+    dpl = accessor.a
+    assert accessor["a"]._to_list() == [None, Symbol("x"), 1, Symbol("y"), 2]
+    assert dpl._live is True
+    assert dpl._head is None
+    assert dpl.x == 1
+    assert dpl["y"] == 2
+    assert len(dpl) == 2
+    assert set(dpl._keys()) == {Symbol("x"), Symbol("y")}
+    assert dpl._to_list() == [None, Symbol("x"), 1, Symbol("y"), 2]
+
+    dpl.x = 9
+    assert dpl._to_list() == [None, Symbol("x"), 9, Symbol("y"), 2]
+    dpl.z = 3
+    assert "z" in dpl
+    assert dpl["z"] == 3
+    assert dpl._to_list() == [None, Symbol("z"), 3, Symbol("x"), 9, Symbol("y"), 2]
+    del dpl.x
+    assert dpl.z == 3
+    assert dpl.x == []
+    assert dpl._to_list() == [None, Symbol("z"), 3, Symbol("y"), 2]
+
+    instance.dpls["bad"] = [None, Symbol("x")]
+    with pytest.raises(DPLFormatError):
+        _ = accessor.bad
+    with pytest.raises(UnboundVariable):
+        _ = accessor.missing

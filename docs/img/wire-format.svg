@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1000" viewBox="0 0 1500 1000" role="img" aria-labelledby="title desc">
+  <title id="title">SKILL 与 Python 的数据转换</title>
+  <desc id="desc">SKILL 侧负责把值编码成带标签的 JSON 片段并登记引用，客户端负责解码、拼接分块并包装成 Python 对象；Agent 与 Bridge 只做校验、排队和转发。</desc>
+  <defs>
+    <style>
+      text {
+        font-family: "Noto Sans CJK SC", "Microsoft YaHei", "Source Han Sans SC", sans-serif;
+      }
+      .title { font-size: 30px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 14px; fill: #475569; }
+      .panel { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1.5; }
+      .panel-title { font-size: 18px; font-weight: 700; fill: #1e293b; }
+      .col-title { font-size: 15px; font-weight: 700; fill: #1e293b; }
+      .box-title { font-size: 17px; font-weight: 700; fill: #0f172a; }
+      .section { font-size: 13px; font-weight: 700; fill: #334155; }
+      .body { font-size: 13px; fill: #334155; }
+      .small { font-size: 12px; fill: #64748b; }
+      .code { font-family: "Cascadia Code", "Consolas", "Noto Sans Mono CJK SC", monospace; font-size: 12px; fill: #334155; }
+      .label { font-size: 11px; fill: #475569; paint-order: stroke fill; stroke: #f8fafc; stroke-width: 3px; }
+      .box { stroke-width: 1.5; }
+      .skill { fill: #ffe4e6; stroke: #fb7185; }
+      .wire { fill: #f5f3ff; stroke: #a78bfa; }
+      .client { fill: #e0f2fe; stroke: #38bdf8; }
+      .note { fill: #f8fafc; stroke: #cbd5e1; }
+      .chip { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1; }
+      .divider { stroke: #e2e8f0; stroke-width: 1.2; }
+      .arrow { stroke: #475569; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+      .boundary { fill: none; stroke: #94a3b8; stroke-width: 1.2; stroke-dasharray: 8 7; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect width="1500" height="1000" fill="#f8fafc"/>
+  <text class="title" x="42" y="44">SKILL ↔ Python 数据转换</text>
+  <text class="subtitle" x="42" y="68">线上标记格式是“值层 + 帧层”的契约；两端各自编解码，Agent / Bridge 只搬运</text>
+
+  <!-- 主面板 -->
+  <rect class="panel" x="30" y="86" width="1440" height="650" rx="18"/>
+  <text class="col-title" x="60" y="120">服务端 · CIW / SKILL</text>
+  <text class="col-title" x="500" y="120">线上契约（wire schema）</text>
+  <text class="col-title" x="900" y="120">客户端 · Python</text>
+
+  <!-- 左：SKILL 侧 -->
+  <rect class="box skill" x="60" y="136" width="380" height="580" rx="14"/>
+  <text class="box-title" x="80" y="168">SKILL 值的编解码</text>
+
+  <text class="section" x="80" y="200">① 返回：SKILL → wire</text>
+  <text class="code" x="80" y="224">value.il::_Wire  递归编码</text>
+  <text class="body" x="80" y="248">数字 / 字符串 → 原生 JSON</text>
+  <text class="code" x="80" y="272">symbol → {"$t":"sym","v":...}</text>
+  <text class="body" x="80" y="296">table / db / port / window</text>
+  <text class="body" x="80" y="316">→ _NewRef 登记，返回 $ref</text>
+  <line class="divider" x1="80" y1="332" x2="420" y2="332"/>
+
+  <text class="section" x="80" y="358">分块：exec.il::_Emit</text>
+  <text class="body" x="80" y="382">内联预算内 → RES_DATA</text>
+  <text class="body" x="80" y="406">超出预算 → _NewXfer + XFER_BEGIN</text>
+  <text class="code" x="80" y="430">state.il: XFER_NEXT → XFER_DATA</text>
+  <line class="divider" x1="80" y1="446" x2="420" y2="446"/>
+
+  <text class="section" x="80" y="472">② 上传：wire → SKILL</text>
+  <text class="code" x="80" y="496">arg.il::_ToSkill  解码 $t</text>
+  <text class="body" x="80" y="520">$arg → _ArgGet 取大参数</text>
+  <text class="body" x="80" y="544">$ref → _RefGet 取回原对象</text>
+
+  <rect class="box note" x="80" y="566" width="340" height="116" rx="10"/>
+  <text class="section" x="96" y="592">分类引用表（会话隔离 + TTL）</text>
+  <text class="code" x="96" y="618">_DbRefs    _PortRefs    _WinRefs</text>
+  <text class="code" x="96" y="642">_TableRefs    _OtherRefs</text>
+  <text class="small" x="96" y="666">对象本身始终留在 CIW，不随 $ref 复制</text>
+
+  <!-- 中：线上格式 -->
+  <rect class="box wire" x="500" y="136" width="340" height="580" rx="14"/>
+  <text class="box-title" x="520" y="168">线上标记格式</text>
+
+  <text class="section" x="520" y="200">值层（value layer）</text>
+  <rect class="chip" x="520" y="212" width="300" height="38" rx="8"/>
+  <text class="code" x="534" y="236">3   "abc"   []   null   {"$t":"t"}</text>
+  <rect class="chip" x="520" y="258" width="300" height="38" rx="8"/>
+  <text class="code" x="534" y="282">{"$t":"sym","v":"foo"}</text>
+  <rect class="chip" x="520" y="304" width="300" height="38" rx="8"/>
+  <text class="code" x="534" y="328">{"$t":"table","v":[[k,v],...]}</text>
+  <rect class="chip" x="520" y="350" width="300" height="38" rx="8"/>
+  <text class="code" x="534" y="374">{"$ref":"r_...","kind":"db"}</text>
+  <rect class="chip" x="520" y="396" width="300" height="38" rx="8"/>
+  <text class="code" x="534" y="420">{"$xfer":"t_...","kind":"list"}</text>
+  <rect class="chip" x="520" y="442" width="300" height="38" rx="8"/>
+  <text class="code" x="534" y="466">{"$arg":"a_...","kind":"list"}</text>
+
+  <text class="section" x="520" y="512">帧层（frame layer）</text>
+  <rect class="chip" x="520" y="524" width="300" height="112" rx="8"/>
+  <text class="code" x="534" y="548">RES_DATA</text>
+  <text class="code" x="534" y="572">RES_BEGIN / CHUNK / END</text>
+  <text class="code" x="534" y="596">ARG_BEGIN / CHUNK / ACK / END</text>
+  <text class="code" x="534" y="620">XFER_GET    RELEASE</text>
+
+  <text class="small" x="520" y="652">值层双向共用；帧层按方向区分</text>
+  <text class="small" x="520" y="672">Agent / Bridge：json 校验、排队、转发</text>
+  <text class="small" x="520" y="692">不解释 $t / $ref</text>
+
+  <!-- 右：Python 侧 -->
+  <rect class="box client" x="900" y="136" width="540" height="580" rx="14"/>
+  <text class="box-title" x="920" y="168">Python 值的编解码</text>
+
+  <text class="section" x="920" y="200">① 返回：wire → Python</text>
+  <text class="code" x="920" y="224">convert.from_wire  解码 $t / $ref / $xfer</text>
+  <text class="code" x="920" y="248">_StreamAssembler  拼接 list / string</text>
+  <text class="code" x="920" y="272">_bind → SkillObject / SkillTable 活句柄</text>
+  <text class="body" x="920" y="296">大值对用户透明，最终拿到完整原生值</text>
+  <line class="divider" x1="920" y1="312" x2="1420" y2="312"/>
+
+  <text class="section" x="920" y="338">② 上传：Python → wire</text>
+  <text class="code" x="920" y="362">convert.to_wire  编码 Python 值</text>
+  <text class="code" x="920" y="386">_arg_chunks  拆分大 list / string / table</text>
+  <text class="body" x="920" y="410">ARG_* 逐块上传，收到 ACK 再发下一块</text>
+  <line class="divider" x1="920" y1="426" x2="1420" y2="426"/>
+
+  <text class="section" x="920" y="452">对象引用</text>
+  <text class="body" x="920" y="476">SkillObject 只持有 ref_id + instance</text>
+  <text class="body" x="920" y="500">属性 / 方法调用仍然回到 SKILL 执行</text>
+  <text class="body" x="920" y="524">客户端不复制 db / port / window 对象</text>
+
+  <rect class="box note" x="920" y="550" width="500" height="132" rx="10"/>
+  <text class="section" x="936" y="576">两种“大”走不同路径</text>
+  <text class="body" x="936" y="600">顶层大值：RES_BEGIN / RES_CHUNK / RES_END</text>
+  <text class="body" x="936" y="624">嵌套大元素：父值里放 $xfer，再 XFER_GET</text>
+  <text class="small" x="936" y="650">两条路径最终都由客户端拼成完整原生值</text>
+  <text class="small" x="936" y="670">分块只发生在传输层</text>
+
+  <!-- 方向箭头 -->
+  <line class="arrow" x1="448" y1="380" x2="492" y2="380"/>
+  <text class="label" x="470" y="370" text-anchor="middle">返回</text>
+  <line class="arrow" x1="492" y1="412" x2="448" y2="412"/>
+  <text class="label" x="470" y="428" text-anchor="middle">上传</text>
+  <line class="arrow" x1="848" y1="380" x2="892" y2="380"/>
+  <text class="label" x="870" y="370" text-anchor="middle">返回</text>
+  <line class="arrow" x1="892" y1="412" x2="848" y2="412"/>
+  <text class="label" x="870" y="428" text-anchor="middle">上传</text>
+
+  <!-- 底部：边界与保证 -->
+  <rect class="panel" x="30" y="756" width="1440" height="214" rx="18"/>
+  <text class="panel-title" x="52" y="788">边界与保证</text>
+
+  <rect class="box note" x="60" y="806" width="330" height="110" rx="10"/>
+  <text class="section" x="76" y="832">自描述的值编码</text>
+  <text class="body" x="76" y="858">值 + 类型标签，JSON 承载</text>
+  <text class="body" x="76" y="882">控制面由 RES_* / ARG_* 帧承担</text>
+
+  <rect class="box note" x="410" y="806" width="330" height="110" rx="10"/>
+  <text class="section" x="426" y="832">执行仍在 SKILL</text>
+  <text class="body" x="426" y="858">求值由 evalstring / _Op 完成</text>
+  <text class="body" x="426" y="882">线上格式本身从不执行</text>
+
+  <rect class="box note" x="760" y="806" width="330" height="110" rx="10"/>
+  <text class="section" x="776" y="832">引用不复制</text>
+  <text class="body" x="776" y="858">对象留在 CIW 的分类引用表</text>
+  <text class="body" x="776" y="882">客户端拿到的是会话句柄</text>
+
+  <rect class="box note" x="1110" y="806" width="330" height="110" rx="10"/>
+  <text class="section" x="1126" y="832">大值透明</text>
+  <text class="body" x="1126" y="858">分块只影响传输过程</text>
+  <text class="body" x="1126" y="882">拼接后仍是原生 list / string</text>
+
+  <text class="small" x="60" y="948">两端 codec 独立实现：SKILL 侧 value.il / arg.il ↔ Python 侧 convert.py；protocol 版本约束整套契约。</text>
+</svg>

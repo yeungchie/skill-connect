@@ -1,0 +1,226 @@
+# skill-connect
+
+`skill-connect` 通过 SSH 连接到服务端用户 B，Bridge 把请求转发到该用户某个 CIW
+里的 Agent，再由 Agent 交给 SKILL 执行。服务端运行时只依赖 Python 3.12+ 标准库；
+客户端的第三方依赖放在 `full` extra 中。
+
+![skill-connect 架构图](docs/img/architecture.svg)
+
+## 服务端安装
+
+在 Virtuoso 所在机器、以运行 Virtuoso 的用户 B 执行：
+
+```bash
+python -m pip install --user skill-connect
+python -m skill_connect.server install \
+  --prefix ~/.skill-connect \
+  --skill-oo ~/skill-oo/load.il
+```
+
+安装后也可以用 `skill-connect-server install ...`，与 `python -m skill_connect.server install ...` 等价。
+
+如果服务器的登录 Python 不是 3.12+，安装器会尝试用 `uv` 解析 3.12；也可以显式指定：
+
+```bash
+python -m skill_connect.server install --python 3.12
+```
+
+如果希望生成的 `run-agent.sh` / `run-bridge.sh` 在每次启动时由 uv 选择解释器，
+而不是写死解释器路径：
+
+```bash
+python -m skill_connect.server install --uv-python 3.12
+```
+
+生成的脚本会执行 `uv run --no-project --python 3.12 python ...`。解释器由 uv 在运行期
+解析，首次启动时如本机没有 3.12 会由 uv 下载；`--no-project` 保证不会在 CIW 的工作目录里
+创建 `.venv`。`--uv-python` 与 `--python` 互斥。
+
+如果连安装器本身都无法在旧 Python 上启动：
+
+```bash
+uv run --no-project --with skill-connect --python 3.12 \
+  python -m skill_connect.server install \
+  --prefix ~/.skill-connect \
+  --skill-oo ~/skill-oo/load.il
+```
+
+安装完成后在目标 CIW 中加载：
+
+```lisp
+load("~/.skill-connect/current/skill/load.il")
+ycSkillConnect::Start()
+```
+
+`load.il` 只加载定义，不会自动启动 Agent。`Start` 可带参数：
+
+```lisp
+ycSkillConnect::Start(?label "proj_a" ?code "ABCD2345" ?transport "unix")
+ycSkillConnect::Stop()
+```
+
+需要先拿到 code、稍后再启动时：
+
+```lisp
+code = ycSkillConnect::DefaultCode()  ; 只获取/分配，不启动 Agent
+ycSkillConnect::Start()        ; 复用同一个 code
+```
+
+省略 `?code` 时，同一个 Virtuoso/CIW 会复用上一次成功启动的 code；首次由
+`DefaultCode()` 或 `Start()` 生成。不同 Virtuoso 各自维护自己的默认 code。显式指定时用 4–16 位
+字母或数字（可带连字符）。
+
+常用安装参数：
+
+- `--prefix`：安装根目录，默认 `~/.skill-connect`
+- `--skill-oo`：`skill-oo/load.il` 路径，默认 `~/skill-oo/load.il`
+- `--python`：服务端 Python 解释器路径或版本号（例如 `3.12`），不接受 `uv run ...` 命令前缀
+- `--uv-python`：运行期改用 `uv run --no-project --python <版本> python`，不写死解释器路径
+- `--force`：覆盖安装同版本
+
+查看或切换安装版本：
+
+```bash
+python -m skill_connect.server status
+python -m skill_connect.server rollback --version 0.1.0
+```
+
+服务端 SSH forced command、runtime 目录和源码树加载方式见 `docs/deployment.md`。
+
+## 客户端安装
+
+```bash
+uv sync --extra full
+# 或
+python -m pip install 'skill-connect[full]'
+```
+
+安装后 `skill-connect` 与 `python -m skill_connect` 等价。
+
+## 客户端配置
+
+在当前工作目录生成 `skill-connect.toml`：
+
+```bash
+skill-connect init . \
+  --alias eda-01 \
+  --user B \
+  --key ~/.ssh/id_ed25519
+```
+
+生成的核心配置是：
+
+```toml
+[current]
+profile = "default"
+instance = ""
+
+[profiles.default]
+transport = "ssh"
+alias = "eda-01"
+user = "B"
+auth = "key"
+key = "~/.ssh/id_ed25519"
+```
+
+- `--alias` 表示 `~/.ssh/config` 中定义的 Host 别名，必须由 SSH 配置解析；
+- `--hostname` 表示直接使用的主机名或地址，不按别名查找；
+- `--alias` 与 `--hostname` 互斥，必须二选一（本机模式用 `--local`）；
+- `user` 是服务端运行 Virtuoso 的用户 B，不是客户端用户名；
+- 不传 `--key` 时使用系统 SSH 的默认密钥和 agent；
+- 客户端密码认证用 `Client.by_alias(..., password=...)` 或
+  `Client.by_hostname(..., password=...)`，CLI 配置模板默认走公钥；
+- `inline` 可写入 profile，例如 `skill-connect server add lab --inline 65536`；
+- 配置会从当前目录逐级向父目录查找，也可以用 `--config` 或 `SKILL_CONNECT_CONFIG` 指定。
+
+多服务器配置：
+
+```bash
+skill-connect server add lab --alias eda-02 --user B
+skill-connect server add box --hostname 192.0.2.10 --user B
+skill-connect server use lab
+skill-connect sessions
+skill-connect instance use 7K4M-2XQ9
+```
+
+本机直连模式：
+
+```bash
+skill-connect init . --local
+```
+
+## 快速开始
+
+```python
+from skill_connect import Client
+
+with Client.by_alias("eda-01", user="B") as client:
+    for session in client.sessions():
+        print(session.code, session.label)
+
+    inst = client.instance("7K4M-2XQ9")
+
+    point = inst.namespace.ycGeom.function.Point([1, 2])
+    print(point.distanceTo(point))
+
+    inst.namespace().variable["cfg"] = 3
+    print(inst.namespace().variable.cfg)
+```
+
+客户端统一用 `Client.by_alias(...)`、`Client.by_hostname(...)`、`Client.local()`
+三个入口构造，不再直接调用 `Client(...)`。
+
+`inst.namespace` 是访问器的唯一入口：`inst.namespace()` 是全局作用域，
+`inst.namespace.ycGeom`（等价于 `inst.namespace("ycGeom")` / `inst.namespace["ycGeom"]`）
+是命名空间作用域；两者都提供 `.function` / `.variable` / `.plist` / `.dpl`。
+这些访问器直接对应 SKILL 侧的活对象，不需要拼 SKILL 代码。`inst.exec` 只保留为原始
+SKILL 逃生口；常规变量、函数、table、plist、DPL 和对象操作应使用上述结构化接口。
+旧的 `inst.function` / `inst.variable` / `inst.plist` / `inst.dpl` 已移除。
+
+大结果对用户透明：list/string 会拼成完整原生值；table 返回 `SkillTable` 活映射，
+可以直接读写 SKILL 中的原表：
+
+```python
+cfg = inst.namespace().variable.cfg
+cfg["count"] = 3  # 等价于 SKILL 里 cfg["count"] = 3
+inner = cfg["nested"]
+inner["x"] = 10
+```
+
+不可序列化对象返回 `SkillObject`，不是快照：
+
+```python
+point = inst.namespace.ycGeom.function.Point([1, 2])
+print(point.__skill__.attributes())
+print(point.distanceTo(point))
+```
+
+在 IPython 等 REPL 中输入 `point.` 后按 TAB 会列出 SKILL 侧 `->?` 的属性；
+属性列表按对象缓存，`point.__skill__.refresh()` 可刷新。
+`point.distanceTo` 这类 funobj 可以直接用 `point.distanceTo(...)` 调用；
+名字与 Python 辅助方法冲突时用 `point.__skill__.call("distanceTo", ...)`。
+`repr(point)` 会实时调用 SKILL `printself`；实例忙、断开或超时时回退到引用创建时的
+`%A` 快照，并带 `*` 标记。
+
+## CLI
+
+```bash
+skill-connect init .
+skill-connect sessions
+skill-connect instance use 7K4M-2XQ9
+skill-connect busy
+skill-connect status
+```
+
+CLI 的 `exec` 子命令是原始 SKILL 调试入口，不作为日常 API 使用。复杂操作写 Python
+脚本，直接使用 `inst.namespace().function` / `inst.namespace().variable` /
+`SkillTable` 等结构化接口。
+
+- 三个构造入口都接受 `inline=65536`，可调小/调大结果内联预算（默认 256 KiB，范围 4 KiB–4 MiB）；
+  `skill-connect server add ... --inline 65536` 可把该值写进配置；
+- `skill-connect.toml` 由 `skill-connect init` 生成，后续在当前目录及其父目录中查找；
+- 服务端不上传或安装客户端第三方依赖；客户端不上传服务端文件。
+
+更多文档：`docs/deployment.md`、`docs/object-model.md`、`docs/protocol.md`、
+`docs/lifecycle.md`、`docs/leftovers.md`。
+
