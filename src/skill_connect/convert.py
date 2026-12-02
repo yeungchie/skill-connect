@@ -80,11 +80,14 @@ def from_wire(value: Any) -> Any:
     if tag is None:
         ref_id = value.get("$ref")
         if ref_id is not None:
+            # 旧服务端没有 repr_live 字段，按动态处理以保持原行为。
+            repr_live = value.get("repr_live", True)
             return WireRef(
                 ref_id=str(ref_id),
                 kind=str(value.get("kind", "other")),
                 skill_class=value.get("type"),
                 repr=str(value.get("repr", "")),
+                repr_live=repr_live if isinstance(repr_live, bool) else True,
             )
         xfer_id = value.get("$xfer")
         if xfer_id is not None:

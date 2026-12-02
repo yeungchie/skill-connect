@@ -67,6 +67,18 @@ def test_opaque_envelope() -> None:
 def test_ref_and_xfer_envelopes() -> None:
     ref = from_wire({"$ref": "r_1", "kind": "db", "type": "dbObject", "repr": "db:0x1"})
     assert ref == WireRef("r_1", "db", "dbObject", "db:0x1")
+    assert ref.repr_live is True
+    static_ref = from_wire(
+        {
+            "$ref": "r_2",
+            "kind": "db",
+            "type": "dbObject",
+            "repr": "db:0x2",
+            "repr_live": False,
+        }
+    )
+    assert static_ref.repr_live is False
+    assert from_wire({"$ref": "r_3", "repr_live": "false"}).repr_live is True
     xfer = from_wire({"$xfer": "t_1", "kind": "list", "total": 42})
     assert xfer == XferRef("t_1", "list", 42)
     assert from_wire({"$xfer": "t_2", "kind": "string"}) == XferRef("t_2", "string", None)

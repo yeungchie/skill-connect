@@ -142,8 +142,10 @@ cv.__db__.lpp = value
   ```
 
 - 传参时 `SkillObject` 自动编码为 `$ref`，在 CIW 端还原为同一对象；
-- `repr(obj)` 优先实时调用 SKILL `printself`；实例忙、断开或超时时回退到 `$ref`
-  创建时捕获的 `%A` 快照，并在快照后加 `*` 标记；
+- `repr(obj)` 优先实时调用 SKILL `printself`；若 `$ref` 创建时 `%A` 与 `%N`
+  一致（默认 `printself` 或等价实现），直接使用快照、不再发起远程调用。实时调用
+  因实例忙、断开或超时失败时回退到创建时的 `%A` 快照，并加 `*` 标记。
+  `obj.__skill__.printself()` 可主动获取实时值；结果与快照不同时会更新快照并将对象转为动态；
 - 在 IPython 等 REPL 中，`cv.<TAB>` 通过 `->?` 列出可点号访问的 SKILL 属性；
   首次触发一次 `attrs` 查询并按对象缓存，实例忙时跳过（不排队），避免补全阻塞；
   需要重新获取属性列表时用 `cv.__skill__.refresh()`；

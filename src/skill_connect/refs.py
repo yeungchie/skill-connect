@@ -222,6 +222,7 @@ class WireRef:
     kind: str = "other"
     skill_class: str | None = None
     repr: str = ""
+    repr_live: bool = True
 
 
 @dataclass(frozen=True)

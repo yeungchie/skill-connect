@@ -231,13 +231,16 @@ procedure(_RefDropOldest(t_session "t")  ; -> t
 procedure(_NewRef(g_value t_session "gt")  ; -> str
     ; 登记不可序列化对象并返回 `$ref` 信封。
     ;
+    ; 同时比较 `%A` 与本对象的 `%N` 旧式表示：两者相同时说明当前生效的
+    ; printself 没有提供额外信息，客户端可长期使用 repr 快照，不再逐次实时取。
+    ;
     ; **参数**
     ;   g_value    (any) - 目标对象
     ;   t_session  (str) - 会话 ID
     ;
     ; **返回**
     ;   (str) - JSON `$ref` 片段
-    let((t_kind t_id tbl)
+    let((t_kind t_id tbl t_repr t_plain b_live)
         _CleanRefs()
         when(_RefCount(t_session) >= _ycSkillConnectRefLimit
             _RefDropOldest(t_session)
@@ -247,11 +250,15 @@ procedure(_NewRef(g_value t_session "gt")  ; -> str
         tbl = _RefTable(t_kind)
         tbl[t_id] = list(t_session g_value _Now())
         _RefLog = append1(_RefLog t_id)
-        lsprintf("{\"$ref\":%s,\"kind\":%s,\"type\":%s,\"repr\":%s}"
+        t_repr = sprintf(nil "%A" g_value)
+        t_plain = errset(sprintf(nil "%N" g_value) nil)
+        b_live = if(t_plain && car(t_plain) == t_repr nil t)
+        lsprintf("{\"$ref\":%s,\"kind\":%s,\"type\":%s,\"repr\":%s,\"repr_live\":%s}"
             ycJson::Encode(t_id)
             ycJson::Encode(t_kind)
             ycJson::Encode(symbolToString(type(g_value)))
-            ycJson::Encode(sprintf(nil "%A" g_value))
+            ycJson::Encode(t_repr)
+            if(b_live "true" "false")
         )
     )
 )

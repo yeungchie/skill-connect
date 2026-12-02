@@ -46,6 +46,7 @@ class SkillObject:
         "_kind",
         "_skill_class",
         "_repr",
+        "_repr_live",
         "_skill",
         "_db",
         "_method_parent",
@@ -58,10 +59,17 @@ class SkillObject:
         object.__setattr__(self, "_kind", wire.kind)
         object.__setattr__(self, "_skill_class", wire.skill_class)
         object.__setattr__(self, "_repr", wire.repr)
+        object.__setattr__(self, "_repr_live", wire.repr_live)
         object.__setattr__(self, "_skill", _SkillView(self))
         object.__setattr__(self, "_db", _DbView(self))
         object.__setattr__(self, "_method_parent", None)
         object.__setattr__(self, "_method_name", None)
+
+    def _remember_live(self, value: str) -> None:
+        # 实时 printself 与快照不同，说明对象表示会随状态变化：更新回退快照并转为动态。
+        if value != self._repr:
+            object.__setattr__(self, "_repr", value)
+            object.__setattr__(self, "_repr_live", True)
 
     @property
     def __skill__(self) -> "_SkillView":
@@ -122,9 +130,13 @@ class SkillObject:
         return sorted(names)
 
     def __repr__(self) -> str:
-        # repr 是用户常用的查看入口，优先取实时的 printself；
-        # 实例忙、断开或超时时退回 $ref 创建时的 %A 快照，并用 * 标记。
         label = self._skill_class or self._kind or "object"
+        # $ref 创建时 %A 与 %N 相同，说明当前生效的是旧式表示，快照不会变化。
+        if not self._repr_live:
+            if self._repr:
+                return f"<SkillObject {label}; {self._repr!r}>"
+            return f"<SkillObject {label}>"
+        # 动态对象优先取实时 printself；实例忙、断开或超时时退回 %A 快照。
         try:
             live = self.__skill__.printself(queue=False, timeout=1.0)
         except Exception:
@@ -175,7 +187,7 @@ class _SkillView:
         return self._obj._op("call", name=str(name), args=args, kwargs=kwargs)
 
     def printself(self, *, queue: bool = False, timeout: float = 1.0) -> str | None:
-        """Call SKILL ``printself`` now; this is a live remote operation."""
+        """Call SKILL ``printself`` now and refresh the snapshot if it changed."""
 
         value = self._obj._instance._op(
             "call_func",
@@ -186,7 +198,10 @@ class _SkillView:
             timeout=timeout,
             response_timeout=timeout + 1.0,
         )
-        return value if isinstance(value, str) else None
+        if isinstance(value, str):
+            self._obj._remember_live(value)
+            return value
+        return None
 
     def attribute_pairs(self) -> list[tuple[Symbol, Any]]:
         raw = self._obj._op("items")

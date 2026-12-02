@@ -199,8 +199,10 @@ print(point.distanceTo(point))
 属性列表按对象缓存，`point.__skill__.refresh()` 可刷新。
 `point.distanceTo` 这类 funobj 可以直接用 `point.distanceTo(...)` 调用；
 名字与 Python 辅助方法冲突时用 `point.__skill__.call("distanceTo", ...)`。
-`repr(point)` 会实时调用 SKILL `printself`；实例忙、断开或超时时回退到引用创建时的
-`%A` 快照，并带 `*` 标记。
+`repr(point)` 会实时调用 SKILL `printself`；若引用创建时判定为静态（默认
+`printself` 与 `%N` 一致），则直接使用快照、不再发起远程调用。实时调用因实例忙、
+断开或超时失败时回退到创建时的 `%A` 快照，并带 `*` 标记。
+`point.__skill__.printself()` 可主动获取实时值；结果与快照不同时会更新快照并将对象转为动态。
 
 ## CLI
 

@@ -39,6 +39,7 @@ class FakeInstance:
         self.plist = [Symbol("y"), 20, Symbol("x"), 10]
         self.released: str | None = None
         self.fail_printself = False
+        self.printself_value = "fake printself"
 
     def _op(self, op: str, **kwargs):
         self.calls.append((op, kwargs))
@@ -62,7 +63,7 @@ class FakeInstance:
             if kwargs["name"] == "printself":
                 if self.fail_printself:
                     raise SkillError("printself failed")
-                return "fake printself"
+                return self.printself_value
             name = kwargs["name"]
             if namespace:
                 name = f"{namespace}::{name}"
@@ -303,6 +304,49 @@ def test_skill_object_repr_marks_snapshot_fallback() -> None:
     )
 
     assert repr(obj) == "<SkillObject ycPathLib::Path; 'ycPathLib::Path(\"xxx\")'*>"
+
+
+def test_skill_object_repr_static_snapshot_skips_remote_call() -> None:
+    instance = FakeInstance()
+    obj = SkillObject(instance, WireRef("r_1", "db", "dbObject", "db:0x1", False))
+
+    assert repr(obj) == "<SkillObject dbObject; 'db:0x1'>"
+    assert not any(op == "call_func" for op, _ in instance.calls)
+
+
+def test_skill_object_repr_refreshes_snapshot_after_change() -> None:
+    instance = FakeInstance()
+    obj = SkillObject(
+        instance,
+        WireRef("r_1", "other", "ycPathLib::Path", 'ycPathLib::Path("old")'),
+    )
+
+    instance.printself_value = 'ycPathLib::Path("new")'
+    assert repr(obj) == "<SkillObject ycPathLib::Path; 'ycPathLib::Path(\"new\")'>"
+
+    # 实时调用失败后应回退到刚刷新过的快照，而不是创建时的旧值。
+    instance.fail_printself = True
+    assert repr(obj) == "<SkillObject ycPathLib::Path; 'ycPathLib::Path(\"new\")'*>"
+
+
+def test_skill_object_printself_promotes_static_object() -> None:
+    instance = FakeInstance()
+    obj = SkillObject(instance, WireRef("r_1", "db", "dbObject", "db:0x1", False))
+
+    instance.printself_value = "db:0x2"
+    assert obj.__skill__.printself() == "db:0x2"
+    assert repr(obj) == "<SkillObject dbObject; 'db:0x2'>"
+    assert sum(1 for op, _ in instance.calls if op == "call_func") == 2
+
+
+def test_skill_object_printself_same_value_keeps_static() -> None:
+    instance = FakeInstance()
+    obj = SkillObject(instance, WireRef("r_1", "db", "dbObject", "db:0x1", False))
+
+    instance.printself_value = "db:0x1"
+    assert obj.__skill__.printself() == "db:0x1"
+    assert repr(obj) == "<SkillObject dbObject; 'db:0x1'>"
+    assert sum(1 for op, _ in instance.calls if op == "call_func") == 1
 
 
 def test_skill_object_non_callable_raises() -> None:

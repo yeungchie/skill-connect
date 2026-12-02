@@ -74,7 +74,7 @@ Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
 {"$t":"table","v":[["a",1],["b",2]]}
 []
 null
-{"$ref":"r_...","kind":"db","type":"dbObject","repr":"db:0x..."}
+{"$ref":"r_...","kind":"db","type":"dbObject","repr":"db:0x...","repr_live":false}
 {"$xfer":"t_...","kind":"list","total":100000}
 {"$arg":"a_...","kind":"list"}
 ```
@@ -85,6 +85,7 @@ null
 - list 用 JSON 数组；Python 本地 table 字面量用 entries 数组，不用 JSON object，避免 key 类型丢失；
 - SKILL 返回的 table 登记到 `_TableRefs`，返回 `kind="table"` 的 `$ref`，由客户端按需读取；
 - 不可序列化对象登记到分类引用表（`_DbRefs` / `_PortRefs` / `_WinRefs` / `_TableRefs` / `_OtherRefs`），返回 `$ref`；
+- `$ref` 的 `repr_live` 可选；缺省视为 `true`。`false` 表示 `repr` 是创建时的稳定快照，客户端不应再逐次实时调用 `printself`；
 - 单个超大元素返回 `$xfer`，由客户端递归取回；
 - 大参数先上传到 `_ArgTemps`，参数位置只放 `$arg`。
 
