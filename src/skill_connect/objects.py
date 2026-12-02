@@ -53,6 +53,19 @@ class SkillObject:
         "_method_name",
     )
 
+    # 槽位只存在于实例上，__init__ 又用 object.__setattr__ 绕过本类的写入拦截；
+    # 类级注解不产生类属性，既能和 __slots__ 共存，又能让类型检查器知道字段类型。
+    _instance: InstanceLike
+    _ref_id: str
+    _kind: str
+    _skill_class: str | None
+    _repr: str
+    _repr_live: bool
+    _skill: "_SkillView"
+    _db: "_DbView"
+    _method_parent: "SkillObject | None"
+    _method_name: str | None
+
     def __init__(self, instance: InstanceLike, wire: WireRef) -> None:
         object.__setattr__(self, "_instance", instance)
         object.__setattr__(self, "_ref_id", wire.ref_id)
@@ -156,15 +169,22 @@ class _SkillView:
 
     __slots__ = ("_obj", "_names")
 
+    _obj: SkillObject
+    _names: list[Symbol] | None
+
     def __init__(self, obj: SkillObject) -> None:
         object.__setattr__(self, "_obj", obj)
         object.__setattr__(self, "_names", None)
 
     def attributes(self, *, queue: bool = True, timeout: float = 30.0) -> list[Symbol]:
-        if self._names is None:
+        names = self._names
+        if names is None:
             raw = self._obj._op("attrs", queue=queue, timeout=timeout) or []
-            object.__setattr__(self, "_names", [_as_symbol(item) for item in raw])
-        return list(self._names)
+            # 先落到局部变量再回写：object.__setattr__ 对类型检查器不可见，
+            # 直接返回 self._names 会被当作仍可能为 None。
+            names = [_as_symbol(item) for item in raw]
+            object.__setattr__(self, "_names", names)
+        return list(names)
 
     def keys(self) -> list[Symbol]:
         return self.attributes()
@@ -243,6 +263,8 @@ class _DbView:
 
     __slots__ = ("_obj",)
 
+    _obj: SkillObject
+
     def __init__(self, obj: SkillObject) -> None:
         object.__setattr__(self, "_obj", obj)
 
@@ -271,6 +293,10 @@ class FunctionNamespace:
     """``inst.namespace().function``: exact SKILL names, no snake/camel conversion."""
 
     __slots__ = ("_instance", "_cache", "_namespace")
+
+    _instance: InstanceLike
+    _cache: dict[str, list[Symbol]]
+    _namespace: str
 
     def __init__(self, instance: InstanceLike, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
@@ -317,6 +343,10 @@ class FunctionNamespace:
 class _FunctionCall:
     __slots__ = ("_instance", "_name", "_namespace")
 
+    _instance: InstanceLike
+    _name: str
+    _namespace: str
+
     def __init__(self, instance: InstanceLike, name: str, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
         object.__setattr__(self, "_name", name)
@@ -342,6 +372,10 @@ class VariableNamespace:
     """``inst.namespace().variable``: value bindings in one scope."""
 
     __slots__ = ("_instance", "_cache", "_namespace")
+
+    _instance: InstanceLike
+    _cache: dict[str, list[Symbol]]
+    _namespace: str
 
     def __init__(self, instance: InstanceLike, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
@@ -481,6 +515,10 @@ class SkillPlist:
 
     __slots__ = ("_instance", "_symbol", "_namespace")
 
+    _instance: InstanceLike
+    _symbol: str
+    _namespace: str
+
     def __init__(self, instance: InstanceLike, symbol: str, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
         object.__setattr__(self, "_symbol", str(symbol))
@@ -602,6 +640,9 @@ class PlistNamespace:
 
     __slots__ = ("_instance", "_namespace")
 
+    _instance: InstanceLike
+    _namespace: str
+
     def __init__(self, instance: InstanceLike, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
         object.__setattr__(self, "_namespace", str(namespace))
@@ -633,6 +674,12 @@ class DPL:
     """Live DPL handle or a local ``list2dpl`` view."""
 
     __slots__ = ("_head_value", "_entries", "_instance", "_symbol", "_namespace")
+
+    _head_value: Any
+    _entries: list[tuple[Symbol, Any]]
+    _instance: InstanceLike | None
+    _symbol: str | None
+    _namespace: str
 
     def __init__(
         self,
@@ -672,9 +719,13 @@ class DPL:
         return self._symbol is not None
 
     def _live_op(self, op: str, args: tuple[Any, ...] = ()) -> Any:
-        return self._instance._op(
+        instance = self._instance
+        symbol = self._symbol
+        # _live 只保证 symbol 非空；这里显式收窄，同时让类型检查器看到实例非空。
+        assert instance is not None and symbol is not None
+        return instance._op(
             op,
-            name=self._symbol,
+            name=symbol,
             namespace=self._namespace,
             args=args,
         )
@@ -796,6 +847,9 @@ class DPLAccessor:
 
     __slots__ = ("_instance", "_namespace")
 
+    _instance: InstanceLike
+    _namespace: str
+
     def __init__(self, instance: InstanceLike, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
         object.__setattr__(self, "_namespace", str(namespace))
@@ -827,6 +881,13 @@ class SkillNamespace:
     """A SKILL namespace scope; the empty name is the global scope."""
 
     __slots__ = ("_instance", "_name", "_function", "_variable", "_plist", "_dpl")
+
+    _instance: InstanceLike
+    _name: str
+    _function: FunctionNamespace
+    _variable: VariableNamespace
+    _plist: PlistNamespace
+    _dpl: DPLAccessor
 
     def __init__(self, instance: InstanceLike, name: str) -> None:
         object.__setattr__(self, "_instance", instance)
@@ -887,6 +948,9 @@ class NamespaceCollection:
     """``inst.namespace``: global/named namespace lookup with caching."""
 
     __slots__ = ("_instance", "_cache")
+
+    _instance: InstanceLike
+    _cache: dict[str, SkillNamespace]
 
     def __init__(self, instance: InstanceLike) -> None:
         object.__setattr__(self, "_instance", instance)

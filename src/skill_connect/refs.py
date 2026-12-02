@@ -25,6 +25,8 @@ class BoundSymbol(Symbol):
 
     __slots__ = ("_instance",)
 
+    _instance: InstanceLike
+
     def __new__(cls, value: Any, instance: InstanceLike) -> "BoundSymbol":
         symbol = super().__new__(cls, str(value))
         symbol._instance = instance
