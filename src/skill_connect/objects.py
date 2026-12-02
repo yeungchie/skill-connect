@@ -1,7 +1,7 @@
 """Python views over live SKILL objects and symbol plists."""
 
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, Self
 
 from ._interfaces import InstanceLike
 from .errors import DPLFormatError, NamespaceNotFound, SkillError, UnboundVariable
@@ -63,7 +63,7 @@ class SkillObject:
     _repr_live: bool
     _skill: "_SkillView"
     _db: "_DbView"
-    _method_parent: "SkillObject | None"
+    _method_parent: Self | None
     _method_name: str | None
 
     def __init__(self, instance: InstanceLike, wire: WireRef) -> None:
@@ -246,7 +246,7 @@ class _SkillView:
     def to_dict(self) -> dict[str, Any]:
         return {str(key): value for key, value in self.attribute_pairs()}
 
-    def refresh(self) -> "_SkillView":
+    def refresh(self) -> Self:
         object.__setattr__(self, "_names", None)
         return self
 
@@ -330,7 +330,7 @@ class FunctionNamespace:
             cache[key] = [_as_symbol(item) for item in (raw or [])]
         return list(cache[key])
 
-    def _refresh(self) -> "FunctionNamespace":
+    def _refresh(self) -> Self:
         object.__getattribute__(self, "_cache").clear()
         return self
 
@@ -500,7 +500,7 @@ class VariableNamespace:
             cache[key] = [_as_symbol(item) for item in (raw or [])]
         return list(cache[key])
 
-    def _refresh(self) -> "VariableNamespace":
+    def _refresh(self) -> Self:
         object.__getattribute__(self, "_cache").clear()
         return self
 
@@ -530,7 +530,7 @@ class SkillPlist:
         instance: InstanceLike,
         symbol: Any,
         namespace: str | None = None,
-    ) -> "SkillPlist":
+    ) -> Self:
         name = str(symbol)
         qualified_namespace, bare = _split_qualified(name)
         chosen_namespace = qualified_namespace if namespace is None else namespace
@@ -554,7 +554,7 @@ class SkillPlist:
             return []
         return [(_as_symbol(raw[index]), raw[index + 1]) for index in range(0, len(raw) - 1, 2)]
 
-    def _refresh(self) -> "SkillPlist":
+    def _refresh(self) -> Self:
         return self
 
     def __getattr__(self, name: str) -> Any:
@@ -702,7 +702,7 @@ class DPL:
         instance: InstanceLike,
         symbol: Any,
         namespace: str | None = None,
-    ) -> "DPL":
+    ) -> Self:
         name = str(symbol)
         qualified_namespace, bare = _split_qualified(name)
         chosen_namespace = qualified_namespace if namespace is None else namespace
@@ -982,7 +982,7 @@ class NamespaceCollection:
             return True
         return bool(self._instance._op("namespace_get", name=key))
 
-    def _refresh(self) -> "NamespaceCollection":
+    def _refresh(self) -> Self:
         object.__getattribute__(self, "_cache").clear()
         return self
 

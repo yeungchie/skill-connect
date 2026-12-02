@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from . import protocol
 from .convert import from_wire, to_wire
@@ -68,7 +68,7 @@ class Result:
     def ok(self) -> bool:
         return self.status == protocol.STATUS_OK
 
-    def raise_for_status(self) -> "Result":
+    def raise_for_status(self) -> Self:
         if self.ok:
             return self
         if self.status == protocol.STATUS_BUSY:
@@ -190,7 +190,7 @@ class Client:
         *,
         runtime: str | os.PathLike[str] | None = None,
         inline: int | None = None,
-    ) -> "Client":
+    ) -> Self:
         """本机模式：直接访问同一台机器上的 Agent，不建立 SSH 连接。"""
         return cls(_local=True, runtime=runtime, inline=inline)
 
@@ -206,7 +206,7 @@ class Client:
         ssh_options: Sequence[str] | None = None,
         remote_command: str | None = None,
         inline: int | None = None,
-    ) -> "Client":
+    ) -> Self:
         """按 ``~/.ssh/config`` 中的 Host 别名连接。"""
         return cls(
             _alias=alias,
@@ -232,7 +232,7 @@ class Client:
         ssh_options: Sequence[str] | None = None,
         remote_command: str | None = None,
         inline: int | None = None,
-    ) -> "Client":
+    ) -> Self:
         """按字面主机名或 IP 连接，不把它当 ssh 别名解析。"""
         return cls(
             _hostname=hostname,
@@ -252,7 +252,7 @@ class Client:
         transport: Transport,
         *,
         inline: int | None = None,
-    ) -> "Client":
+    ) -> Self:
         """内部/测试用：注入已经建立的 transport，不再创建新连接。"""
         return cls(_transport=transport, _local=False, inline=inline)
 
@@ -399,7 +399,7 @@ class Client:
             self._ssh.close()
             self._ssh = None
 
-    def __enter__(self) -> "Client":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc: object) -> None:

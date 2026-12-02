@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Self
 
 from ._interfaces import InstanceLike
 from .errors import TableKeyNotConvertible
@@ -27,7 +27,7 @@ class BoundSymbol(Symbol):
 
     _instance: InstanceLike
 
-    def __new__(cls, value: Any, instance: InstanceLike) -> "BoundSymbol":
+    def __new__(cls, value: Any, instance: InstanceLike) -> Self:
         symbol = super().__new__(cls, str(value))
         symbol._instance = instance
         return symbol
@@ -194,7 +194,7 @@ class SkillTable:
             result[key] = value
         return result
 
-    def _refresh(self) -> "SkillTable":
+    def _refresh(self) -> Self:
         return self
 
     def _release(self) -> None:
