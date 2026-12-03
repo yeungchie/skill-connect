@@ -465,6 +465,7 @@ class Bridge:
             # 不再额外发一帧，避免同一个 request_id 收到两条冲突结果。
             self._drop(
                 code,
+                expected=link,
                 reason=f"send to instance {code} failed",
                 notify=True,
                 say_bye=False,
@@ -506,6 +507,7 @@ class Bridge:
             # 已失效的 Link 不应继续留在表里；先摘掉，避免后续请求复用。
             self._drop(
                 code,
+                expected=link,
                 reason="agent link closed",
                 notify=True,
                 say_bye=False,
@@ -566,11 +568,14 @@ class Bridge:
         self,
         code: str,
         *,
+        expected: AgentLink | None = None,
         reason: str = "agent link closed",
         notify: bool = True,
         say_bye: bool = True,
     ) -> None:
         with self.links_lock:
+            if expected is not None and self.links.get(code) is not expected:
+                return
             link = self.links.pop(code, None)
         if link is not None:
             pending = link.pending_count()
@@ -596,6 +601,7 @@ class Bridge:
             if reason is not None:
                 self._drop(
                     code,
+                    expected=link,
                     reason=reason,
                     notify=True,
                     say_bye=False,
