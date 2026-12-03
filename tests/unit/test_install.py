@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 from pathlib import Path
@@ -7,6 +8,7 @@ import pytest
 import skill_connect.server.install as install_module
 from skill_connect.server.install import (
     Interpreter,
+    _modes,
     _switch_current,
     _write_wrapper,
     resolve_interpreter,
@@ -66,6 +68,39 @@ def test_wrapper_runs_through_uv(tmp_path: Path) -> None:
     assert (
         'exec /home/u/.local/bin/uv run --no-project --python 3.12 python "$DIR/agent.py" "$@"'
     ) in text
+
+
+def test_modes_are_group_readable_by_default() -> None:
+    assert _modes(True) == (0o750, 0o640, 0o750)
+
+
+def test_modes_are_private_when_group_read_is_disabled() -> None:
+    assert _modes(False) == (0o700, 0o600, 0o700)
+
+
+@pytest.mark.parametrize("group_read", [True, False])
+def test_install_records_group_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    group_read: bool,
+) -> None:
+    monkeypatch.setattr(
+        install_module,
+        "resolve_interpreter",
+        lambda *args, **kwargs: Interpreter(argv=(sys.executable,), label="test"),
+    )
+    prefix = tmp_path / ".skill-connect"
+    result = install_module.install(
+        prefix=prefix,
+        skill_oo=tmp_path / "load.il",
+        group_read=group_read,
+    )
+
+    assert result["manifest"]["group_read"] is group_read
+    manifest = json.loads(
+        (prefix / "versions" / install_module.VERSION / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["group_read"] is group_read
 
 
 def test_switch_current_points_into_versions(tmp_path: Path) -> None:

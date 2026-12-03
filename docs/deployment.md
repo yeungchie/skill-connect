@@ -55,7 +55,9 @@ exec /home/B/.local/bin/uv run --no-project --python 3.12 python "$DIR/agent.py"
 - 把 `skill/`、`agent.py`、`bridge.py`、`protocol.py`、`errors.py` 复制到
   `~/.skill-connect/versions/<version>/`；
 - 生成 `run-agent.sh` / `run-bridge.sh`，写死解释器绝对路径；
-- 写入 `manifest.json` 并原子切换 `current`。
+- 写入 `manifest.json` 并原子切换 `current`；
+- 默认把安装目录设为 `0750`、普通文件 `0640`、脚本 `0750`，允许同组读取；
+  传入 `--no-group-read` 时改为 `0700` / `0600` / `0700`。
 
 `status` 与 `rollback`：
 
@@ -125,5 +127,11 @@ Agent 的 socket 与实例注册表放在：
 
 可用 `SKILL_CONNECT_RUNTIME_DIR` 显式覆盖该目录。
 
-目录权限 0700；socket 与注册文件只对属主可读。
+安装树默认同组可读，方便团队内互相查看版本与脚本；`--no-group-read` 可关闭。
+日志功能实现后，日志目录与文件沿用同一权限策略。
+工具不修改 `$HOME` 权限，如果 home 本身是 `0700`，同组用户仍然无法进入安装目录，
+需要由系统管理员调整 home 权限或 ACL。
+
+运行期的 socket 与实例注册表保持 `0700` / `0600`，只对属主开放；否则同组用户可以绕过
+SSH 认证直接连接 Agent。
 

@@ -47,7 +47,25 @@ def _chmod(path: Path, mode: int) -> None:
         path.chmod(mode)
 
 
-def _write_wrapper(path: Path, interpreter: Interpreter, script: str) -> None:
+def _modes(group_read: bool) -> tuple[int, int, int]:
+    """Return modes for directories, regular files and executables.
+
+    默认允许同组读取，方便团队内互相排障；``--no-group-read`` 时退回
+    仅属主可访问。任何情况下都不给同组写权限。
+    """
+
+    if group_read:
+        return 0o750, 0o640, 0o750
+    return 0o700, 0o600, 0o700
+
+
+def _write_wrapper(
+    path: Path,
+    interpreter: Interpreter,
+    script: str,
+    *,
+    mode: int = 0o750,
+) -> None:
     prefix = " ".join(shlex.quote(part) for part in interpreter.argv)
     text = (
         "#!/bin/sh\n"
@@ -56,7 +74,7 @@ def _write_wrapper(path: Path, interpreter: Interpreter, script: str) -> None:
         f'exec {prefix} "$DIR/{script}" "$@"\n'
     )
     path.write_text(text, encoding="utf-8", newline="\n")
-    _chmod(path, 0o700)
+    _chmod(path, mode)
 
 
 def _find_uv() -> str | None:
@@ -238,8 +256,10 @@ def install(
     python: str | None = "auto",
     uv_python: str | None = None,
     force: bool = False,
+    group_read: bool = True,
 ) -> dict[str, Any]:
     interpreter = resolve_interpreter(python, uv_python=uv_python)
+    dir_mode, file_mode, exec_mode = _modes(group_read)
     prefix = prefix.expanduser().resolve()
     version_dir = prefix / "versions" / VERSION
     if version_dir.exists():
@@ -249,9 +269,9 @@ def install(
             )
         shutil.rmtree(version_dir)
     version_dir.mkdir(parents=True)
-    _chmod(prefix, 0o700)
-    _chmod(prefix / "versions", 0o700)
-    _chmod(version_dir, 0o700)
+    _chmod(prefix, dir_mode)
+    _chmod(prefix / "versions", dir_mode)
+    _chmod(version_dir, dir_mode)
 
     shutil.copytree(ASSETS / "skill", version_dir / "skill")
     for name in SERVER_FILES:
@@ -259,14 +279,16 @@ def install(
         if source.exists():
             shutil.copy2(source, version_dir / name)
     (version_dir / "VERSION").write_text(f"{VERSION}\n", encoding="utf-8")
-    _write_wrapper(version_dir / "run-agent.sh", interpreter, "agent.py")
-    _write_wrapper(version_dir / "run-bridge.sh", interpreter, "bridge.py")
+    _write_wrapper(version_dir / "run-agent.sh", interpreter, "agent.py", mode=exec_mode)
+    _write_wrapper(version_dir / "run-bridge.sh", interpreter, "bridge.py", mode=exec_mode)
 
     for path in version_dir.rglob("*"):
-        if path.is_dir() or path.name.startswith("run-") or path.suffix == ".sh":
-            _chmod(path, 0o700)
+        if path.is_dir():
+            _chmod(path, dir_mode)
+        elif path.name.startswith("run-") or path.suffix == ".sh":
+            _chmod(path, exec_mode)
         else:
-            _chmod(path, 0o600)
+            _chmod(path, file_mode)
 
     files = {}
     for path in sorted(version_dir.rglob("*")):
@@ -280,13 +302,14 @@ def install(
         "skill_oo": str(skill_oo.expanduser()),
         "skill_oo_found": skill_oo.expanduser().is_file(),
         "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "group_read": group_read,
         "files": files,
     }
     (version_dir / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    _chmod(version_dir / "manifest.json", 0o600)
+    _chmod(version_dir / "manifest.json", file_mode)
     mode = _switch_current(prefix, version_dir)
     return {"prefix": str(prefix), "version": VERSION, "current": mode, "manifest": manifest}
 
@@ -304,6 +327,7 @@ def status(prefix: Path) -> dict[str, Any]:
         "python": manifest.get("python"),
         "skill_oo": manifest.get("skill_oo"),
         "installed_at": manifest.get("installed_at"),
+        "group_read": manifest.get("group_read"),
     }
 
 
@@ -335,6 +359,12 @@ def build_parser() -> argparse.ArgumentParser:
         "instead of a fixed interpreter path",
     )
     install_parser.add_argument("--force", action="store_true")
+    install_parser.add_argument(
+        "--no-group-read",
+        dest="group_read",
+        action="store_false",
+        help="keep server files private to the owner instead of group-readable",
+    )
 
     status_parser = sub.add_parser("status", help="show the current server version")
     status_parser.add_argument("--prefix", default="~/.skill-connect")
@@ -356,6 +386,7 @@ def main(argv: list[str] | None = None) -> int:
             python=args.python,
             uv_python=args.uv_python,
             force=args.force,
+            group_read=args.group_read,
         )
         print(f"installed skill-connect {result['version']} at {result['prefix']}")
         print(f"current is a {result['current']}")
