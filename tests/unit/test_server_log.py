@@ -1,5 +1,9 @@
 import json
+import os
+import stat
 from pathlib import Path
+
+import pytest
 
 from skill_connect.server_log import Logger, clip_text
 
@@ -76,3 +80,25 @@ def test_off_level_disables_logging(tmp_path: Path) -> None:
 
     assert not log.enabled
     assert log.log_dir == ""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_group_read_modes(tmp_path: Path) -> None:
+    for group_read, dir_mode, file_mode in (
+        (True, 0o750, 0o640),
+        (False, 0o700, 0o600),
+    ):
+        log = Logger(
+            "agent",
+            tmp_path,
+            log_dir=tmp_path / f"logs-{group_read}",
+            group_read=group_read,
+            prefix=("agents", f"perm-{group_read}"),
+        )
+        try:
+            dir_mode_actual = stat.S_IMODE(Path(log.log_dir).stat().st_mode)
+            file_mode_actual = stat.S_IMODE(Path(log.log_file).stat().st_mode)
+            assert dir_mode_actual == dir_mode
+            assert file_mode_actual == file_mode
+        finally:
+            log.close()
