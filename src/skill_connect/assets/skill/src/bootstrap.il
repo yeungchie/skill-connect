@@ -88,36 +88,36 @@ procedure(_HandleLine(t_line "t")  ; -> t
     ; **返回**
     ;   (t) - 处理完成
     let((t_body l_parts t_kind t_request t_deadline)
-        t_body = pcreReplace(pcreCompile("[\r\n]+$") t_line "" 0)
+        t_body = pcreReplace(#.pcreCompile("[\r\n]+$") t_line "" 0)
         l_parts = parseString(t_body " ")
         t_kind = car(l_parts)
-        cond(
-            (t_kind == "HELLO"
+        case(t_kind
+            ("HELLO"
                 _OnHello(_AfterSpaces(t_body 1))
             )
-            (t_kind == "EXEC"
+            ("EXEC"
                 t_request = nth(1 l_parts)
                 t_deadline = nth(2 l_parts)
                 _Exec(t_request t_deadline _AfterSpaces(t_body 3))
             )
-            (t_kind == "OP"
+            ("OP"
                 t_request = nth(1 l_parts)
                 t_deadline = nth(2 l_parts)
                 _Op(t_request t_deadline _AfterSpaces(t_body 3))
             )
-            (t_kind == "PING"
+            ("PING"
                 _SendLine(strcat("PONG " _AfterSpaces(t_body 1)))
             )
-            (t_kind == "INLINE"
+            ("INLINE"
                 _SetInline(nth(1 l_parts) nth(2 l_parts))
             )
-            (t_kind == "XFER_NEXT"
+            ("XFER_NEXT"
                 _XferNext(nth(1 l_parts) nth(2 l_parts))
             )
-            (t_kind == "CANCEL_XFER"
+            ("CANCEL_XFER"
                 _DropXfer(_AfterSpaces(t_body 1))
             )
-            (t_kind == "ARG_BEGIN"
+            ("ARG_BEGIN"
                 _ArgBegin(
                     nth(1 l_parts)
                     nth(2 l_parts)
@@ -125,7 +125,7 @@ procedure(_HandleLine(t_line "t")  ; -> t
                     nth(4 l_parts)
                 )
             )
-            (t_kind == "ARG_CHUNK"
+            ("ARG_CHUNK"
                 _ArgChunk(
                     nth(1 l_parts)
                     nth(2 l_parts)
@@ -133,13 +133,13 @@ procedure(_HandleLine(t_line "t")  ; -> t
                     nth(3 l_parts)
                 )
             )
-            (t_kind == "ARG_END"
+            ("ARG_END"
                 _ArgEnd(nth(1 l_parts) nth(2 l_parts))
             )
-            (t_kind == "RELEASE"
+            ("RELEASE"
                 _ReleaseRef(nth(1 l_parts) nth(2 l_parts))
             )
-            (t_kind == "RELEASE_SESSION"
+            ("RELEASE_SESSION"
                 _ReleaseSession(_AfterSpaces(t_body 1))
             )
             (t nil)
@@ -211,7 +211,7 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
         unless(script_path && script_path != "" && isFile(script_path)
             error("ycSkillConnect::Start: run-agent.sh not found at %A" script_path)
         )
-        when(transport && !member(transport list("unix" "tcp"))
+        when(transport && transport != "unix" && transport != "tcp"
             error("ycSkillConnect::Start: transport must be \"unix\" or \"tcp\"")
         )
         when(code

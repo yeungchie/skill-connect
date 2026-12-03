@@ -3,6 +3,44 @@ useNamespace("ycSkillConnect")
 
 _ycSkillConnectObj = nil
 _ycSkillConnectArgs = nil
+_ycSkillConnectArgsTail = nil
+
+
+procedure(_ArgsReset(l_values "l")  ; -> t
+    ; 用 tconc 头重建本次 OP 的实参列表，并保留尾指针供后续 O(1) 追加。
+    ;
+    ; **参数**
+    ;   l_values  (list) - 已转换的实参列表
+    ;
+    ; **返回**
+    ;   (t) - 重建完成
+    let((h_args)
+        h_args = cons(nil nil)
+        foreach(g_value l_values
+            h_args = tconc(h_args g_value)
+        )
+        _ycSkillConnectArgsTail = h_args
+        _ycSkillConnectArgs = car(h_args)
+        t
+    )
+)
+
+
+procedure(_ArgsAppend(g_value "g")  ; -> t
+    ; 向本次 OP 的实参列表追加一个值。
+    ;
+    ; **参数**
+    ;   g_value  (any) - 待追加值
+    ;
+    ; **返回**
+    ;   (t) - 追加完成
+    unless(_ycSkillConnectArgsTail
+        _ArgsReset(_ycSkillConnectArgs)
+    )
+    _ycSkillConnectArgsTail = tconc(_ycSkillConnectArgsTail g_value)
+    _ycSkillConnectArgs = car(_ycSkillConnectArgsTail)
+    t
+)
 
 
 procedure(_OpNameOk(t_name "t")  ; -> t | nil
@@ -13,7 +51,7 @@ procedure(_OpNameOk(t_name "t")  ; -> t | nil
     ;
     ; **返回**
     ;   (t|nil) - 合法为 t
-    pcreMatchp("^[A-Za-z_][A-Za-z0-9_]*$" t_name)
+    pcreExecute(#.pcreCompile("^[A-Za-z_][A-Za-z0-9_]*$") t_name)
 )
 
 
@@ -33,29 +71,135 @@ procedure(_Field(g_table t_key "gt")  ; -> any
 )
 
 
-procedure(_CallArgs(g_args g_kw "gg")  ; -> str
-    ; 生成调用参数代码；实参统一从 `_ycSkillConnectArgs` 按下标读取。
+procedure(_OpNeedsName(t_op "t")  ; -> t | nil
+    ; 判断该 OP 是否要求 name 字段是合法标识符。
     ;
     ; **参数**
-    ;   g_args  (list|nil) - 位置参数（只取长度）
-    ;   g_kw    (list|nil) - 关键字名快照
+    ;   t_op  (str) - OP 名称
     ;
     ; **返回**
-    ;   (str) - 参数代码，空格分隔
-    let((l_parts n_idx t_name)
-        n_idx = 0
-        foreach(g_ignored g_args
-            l_parts = tconc(l_parts lsprintf("nth(%d _ycSkillConnectArgs)" n_idx))
-            n_idx++
-        )
-        foreach(t_name g_kw
-            l_parts = tconc(
-                l_parts
-                lsprintf("%s nth(%d _ycSkillConnectArgs)" t_name n_idx)
+    ;   (t|nil) - 需要 name 时为 t
+    let((tbl)
+        tbl = #.makeTable("" nil)
+        unless(tbl~>?
+            foreach(t_name list(
+                "call"
+                "attr_get"
+                "attr_set"
+                "db_get"
+                "db_set"
+                "get_var"
+                "set_var"
+                "unset_var"
+                "is_bound"
+                "namespace_get"
             )
-            n_idx++
+                tbl[t_name] = t
+            )
         )
-        _Join(car(l_parts) " ")
+        tbl[t_op]
+    )
+)
+
+
+procedure(_OpNeedsRef(t_op "t")  ; -> t | nil
+    ; 判断该 OP 是否必须携带引用。
+    ;
+    ; **参数**
+    ;   t_op  (str) - OP 名称
+    ;
+    ; **返回**
+    ;   (t|nil) - 需要引用时为 t
+    let((tbl)
+        tbl = #.makeTable("" nil)
+        unless(tbl~>?
+            foreach(t_name list(
+                "get_var"
+                "set_var"
+                "unset_var"
+                "is_bound"
+                "namespace_get"
+                "call_func"
+                "funcall"
+                "plist_get"
+                "plist_set"
+                "plist_del"
+                "dpl_check"
+                "dpl_get"
+                "dpl_set"
+                "dpl_del"
+                "dpl_has"
+                "dpl_len"
+                "dpl_keys"
+                "dpl_items"
+                "dpl_head"
+                "dpl_list"
+                "list_functions"
+                "list_variables"
+            )
+                tbl[t_name] = t
+            )
+        )
+        if(tbl[t_op] nil t)
+    )
+)
+
+
+procedure(_OpNeedsNamespace(t_op "t")  ; -> t | nil
+    ; 判断该 OP 是否要求命名空间已经存在。
+    ;
+    ; **参数**
+    ;   t_op  (str) - OP 名称
+    ;
+    ; **返回**
+    ;   (t|nil) - 需要命名空间时为 t
+    let((tbl)
+        tbl = #.makeTable("" nil)
+        unless(tbl~>?
+            foreach(t_name list(
+                "call_func"
+                "get_var"
+                "set_var"
+                "unset_var"
+                "is_bound"
+                "plist_get"
+                "plist_set"
+                "plist_del"
+                "dpl_check"
+                "dpl_get"
+                "dpl_set"
+                "dpl_del"
+                "dpl_has"
+                "dpl_len"
+                "dpl_keys"
+                "dpl_items"
+                "dpl_head"
+                "dpl_list"
+            )
+                tbl[t_name] = t
+            )
+        )
+        tbl[t_op]
+    )
+)
+
+
+procedure(_OpIsCompletion(t_op "t")  ; -> t | nil
+    ; 判断该 OP 是否属于命名空间补全查询。
+    ;
+    ; **参数**
+    ;   t_op  (str) - OP 名称
+    ;
+    ; **返回**
+    ;   (t|nil) - 是补全查询时为 t
+    let((tbl)
+        tbl = #.makeTable("" nil)
+        unless(tbl~>?
+            foreach(t_name list("list_functions" "list_variables")
+                tbl[t_name] = t
+            )
+        )
+        tbl[t_op]
     )
 )
 
@@ -96,18 +240,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                     )
                 )
                 when(stringp(t_name) && t_name != ""
-                    && member(t_op list(
-                        "call"
-                        "attr_get"
-                        "attr_set"
-                        "db_get"
-                        "db_set"
-                        "get_var"
-                        "set_var"
-                        "unset_var"
-                        "is_bound"
-                        "namespace_get"
-                    ))
+                    && _OpNeedsName(t_op)
                     && !_OpNameOk(t_name)
                     _SendErr(t_request "INVALID_NAME" "invalid attribute or function name" "error")
                     return(t)
@@ -116,30 +249,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                     _SendErr(t_request "timeout" "deadline expired before execution" "timeout")
                     return(t)
                 )
-                unless(member(t_op list(
-                    "get_var"
-                    "set_var"
-                    "unset_var"
-                    "is_bound"
-                    "namespace_get"
-                    "call_func"
-                    "funcall"
-                    "plist_get"
-                    "plist_set"
-                    "plist_del"
-                    "dpl_check"
-                    "dpl_get"
-                    "dpl_set"
-                    "dpl_del"
-                    "dpl_has"
-                    "dpl_len"
-                    "dpl_keys"
-                    "dpl_items"
-                    "dpl_head"
-                    "dpl_list"
-                    "list_functions"
-                    "list_variables"
-                ))
+                when(_OpNeedsRef(t_op)
                     unless(t_ref
                         _SendErr(t_request "PROTOCOL_ERROR" "OP requires a reference" "error")
                         return(t)
@@ -151,27 +261,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                     )
                     _ycSkillConnectObj = cadr(g_ref)
                 )
-                when(t_namespace
-                    && member(t_op list(
-                        "call_func"
-                        "get_var"
-                        "set_var"
-                        "unset_var"
-                        "is_bound"
-                        "plist_get"
-                        "plist_set"
-                        "plist_del"
-                        "dpl_check"
-                        "dpl_get"
-                        "dpl_set"
-                        "dpl_del"
-                        "dpl_has"
-                        "dpl_len"
-                        "dpl_keys"
-                        "dpl_items"
-                        "dpl_head"
-                        "dpl_list"
-                    ))
+                when(t_namespace && _OpNeedsNamespace(t_op)
                     unless(findNamespace(t_namespace)
                         _SendErr(
                             t_request
@@ -182,8 +272,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         return(t)
                     )
                 )
-                when(t_namespace
-                    && member(t_op list("list_functions" "list_variables"))
+                when(t_namespace && _OpIsCompletion(t_op)
                     _SendErr(
                         t_request
                         "COMPLETION_UNAVAILABLE"
@@ -193,11 +282,11 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                     return(t)
                 )
                 g_ok = errset({
-                    _ycSkillConnectArgs = _ToSkillList(_Field(g_req "args") t_session)
+                    _ArgsReset(_ToSkillList(_Field(g_req "args") t_session))
                     g_kwargs = _ToSkill(_Field(g_req "kwargs") t_session)
                     l_kw = _TableKeys(g_kwargs)
                     foreach(t_key l_kw
-                        _ycSkillConnectArgs = append1(_ycSkillConnectArgs g_kwargs[t_key])
+                        _ArgsAppend(g_kwargs[t_key])
                     )
                     l_call = nil
                     foreach(g_item _ToSkillList(_Field(g_req "args") t_session)
@@ -219,15 +308,11 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                     return(t)
                 )
                 l_call = car(l_call)
-                cond(
-                    (t_op == "call"
-                        t_code = lsprintf(
-                            "_ycSkillConnectObj->%s(%s)"
-                            t_name
-                            _CallArgs(_Field(g_req "args") l_kw)
-                        )
+                case(t_op
+                    ("call"
+                        b_direct = t
                     )
-                    (t_op == "funcall"
+                    ("funcall"
                         if(t_ref
                         then
                             g_ref = _RefGet(t_ref t_session t)
@@ -247,12 +332,9 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                                 t_session
                             )
                         )
-                        t_code = lsprintf(
-                            "funcall(_ycSkillConnectObj %s)"
-                            _CallArgs(_Field(g_req "args") l_kw)
-                        )
+                        b_direct = t
                     )
-                    (t_op == "call_func"
+                    ("call_func"
                         t_symbol = if(
                             t_namespace
                             findSymbol(t_name ?namespace t_namespace)
@@ -268,39 +350,33 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         )
                         b_direct = t
                     )
-                    (t_op == "list_functions"
+                    ("list_functions"
                         b_direct = t
                     )
-                    (t_op == "list_variables"
+                    ("list_variables"
                         b_direct = t
                     )
-                    (t_op == "attr_get"
+                    ("attr_get"
                         t_code = lsprintf("_ycSkillConnectObj->%s" t_name)
                     )
-                    (t_op == "attr_set"
-                        _ycSkillConnectArgs = append1(
-                            _ycSkillConnectArgs
-                            _ToSkill(_Field(g_req "value") t_session)
-                        )
+                    ("attr_set"
+                        _ArgsAppend(_ToSkill(_Field(g_req "value") t_session))
                         t_code = lsprintf("_ycSkillConnectObj->%s = nth(0 _ycSkillConnectArgs)" t_name)
                     )
-                    (t_op == "db_get"
+                    ("db_get"
                         t_code = lsprintf("_ycSkillConnectObj~>%s" t_name)
                     )
-                    (t_op == "db_set"
-                        _ycSkillConnectArgs = append1(
-                            _ycSkillConnectArgs
-                            _ToSkill(_Field(g_req "value") t_session)
-                        )
+                    ("db_set"
+                        _ArgsAppend(_ToSkill(_Field(g_req "value") t_session))
                         t_code = lsprintf("_ycSkillConnectObj~>%s = nth(0 _ycSkillConnectArgs)" t_name)
                     )
-                    (t_op == "attrs"
+                    ("attrs"
                         t_code = "_ycSkillConnectObj->?"
                     )
-                    (t_op == "items"
+                    ("items"
                         t_code = "_ycSkillConnectObj->??"
                     )
-                    (t_op == "get_var"
+                    ("get_var"
                         t_symbol = if(
                             t_namespace
                             findSymbol(t_name ?namespace t_namespace)
@@ -316,11 +392,8 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         )
                         b_direct = t
                     )
-                    (t_op == "set_var"
-                        _ycSkillConnectArgs = append1(
-                            _ycSkillConnectArgs
-                            _ToSkill(_Field(g_req "value") t_session)
-                        )
+                    ("set_var"
+                        _ArgsAppend(_ToSkill(_Field(g_req "value") t_session))
                         t_code = if(
                             t_namespace
                             lsprintf(
@@ -331,7 +404,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                             lsprintf("%s = nth(0 _ycSkillConnectArgs)" t_name)
                         )
                     )
-                    (t_op == "unset_var"
+                    ("unset_var"
                         t_symbol = if(
                             t_namespace
                             findSymbol(t_name ?namespace t_namespace)
@@ -345,7 +418,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         g_value = t
                         b_done = t
                     )
-                    (t_op == "is_bound"
+                    ("is_bound"
                         t_symbol = if(
                             t_namespace
                             findSymbol(t_name ?namespace t_namespace)
@@ -353,7 +426,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         )
                         b_direct = t
                     )
-                    (t_op == "plist_get"
+                    ("plist_get"
                         if(t_namespace
                         then
                             t_symbol = findSymbol(t_name ?namespace t_namespace)
@@ -369,7 +442,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                             t_code = "plist(_ycSkillConnectObj)"
                         )
                     )
-                    (t_op == "plist_set"
+                    ("plist_set"
                         t_symbol = if(
                             t_namespace
                             findSymbol(t_name ?namespace t_namespace)
@@ -389,7 +462,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         g_value = t
                         b_done = t
                     )
-                    (t_op == "plist_del"
+                    ("plist_del"
                         t_symbol = if(
                             t_namespace
                             findSymbol(t_name ?namespace t_namespace)
@@ -405,7 +478,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         g_value = t
                         b_done = t
                     )
-                    (t_op == "dpl_check"
+                    ("dpl_check"
                         unless(_DplExists(t_name t_namespace)
                             _SendErr(
                                 t_request
@@ -428,7 +501,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         g_value = t
                         b_done = t
                     )
-                    (t_op == "dpl_get"
+                    ("dpl_get"
                         g_value = _DplValue(t_name t_namespace)
                         unless(g_value
                             _SendErr(t_request "DPL_FORMAT_ERROR" "variable is not a DPL" "error")
@@ -445,7 +518,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         )
                         b_done = t
                     )
-                    (t_op == "dpl_set"
+                    ("dpl_set"
                         g_value = _DplValue(t_name t_namespace)
                         unless(g_value
                             _SendErr(t_request "DPL_FORMAT_ERROR" "variable is not a DPL" "error")
@@ -459,7 +532,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         g_value = t
                         b_done = t
                     )
-                    (t_op == "dpl_del"
+                    ("dpl_del"
                         g_value = _DplValue(t_name t_namespace)
                         unless(g_value
                             _SendErr(t_request "DPL_FORMAT_ERROR" "variable is not a DPL" "error")
@@ -469,7 +542,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         g_value = t
                         b_done = t
                     )
-                    (t_op == "dpl_has"
+                    ("dpl_has"
                         g_value = _DplValue(t_name t_namespace)
                         unless(g_value
                             _SendErr(t_request "DPL_FORMAT_ERROR" "variable is not a DPL" "error")
@@ -482,7 +555,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         )
                         b_done = t
                     )
-                    (t_op == "dpl_len"
+                    ("dpl_len"
                         g_value = _DplValue(t_name t_namespace)
                         unless(g_value
                             _SendErr(t_request "DPL_FORMAT_ERROR" "variable is not a DPL" "error")
@@ -491,7 +564,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         g_value = fix((length(g_value) - 1) / 2)
                         b_done = t
                     )
-                    (t_op == "dpl_keys"
+                    ("dpl_keys"
                         g_value = _DplValue(t_name t_namespace)
                         unless(g_value
                             _SendErr(t_request "DPL_FORMAT_ERROR" "variable is not a DPL" "error")
@@ -500,7 +573,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         g_value = _DplKeys(g_value)
                         b_done = t
                     )
-                    (t_op == "dpl_items"
+                    ("dpl_items"
                         g_value = _DplValue(t_name t_namespace)
                         unless(g_value
                             _SendErr(t_request "DPL_FORMAT_ERROR" "variable is not a DPL" "error")
@@ -512,7 +585,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         )
                         b_done = t
                     )
-                    (t_op == "dpl_head"
+                    ("dpl_head"
                         g_value = _DplValue(t_name t_namespace)
                         unless(g_value
                             _SendErr(t_request "DPL_FORMAT_ERROR" "variable is not a DPL" "error")
@@ -521,7 +594,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         g_value = car(g_value)
                         b_done = t
                     )
-                    (t_op == "dpl_list"
+                    ("dpl_list"
                         g_value = _DplValue(t_name t_namespace)
                         unless(g_value
                             _SendErr(t_request "DPL_FORMAT_ERROR" "variable is not a DPL" "error")
@@ -529,24 +602,24 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         )
                         b_done = t
                     )
-                    (t_op == "table_get"
+                    ("table_get"
                         g_value = list(
                             _TableHas(_ycSkillConnectObj nth(0 _ycSkillConnectArgs))
                             _TableValue(_ycSkillConnectObj nth(0 _ycSkillConnectArgs))
                         )
                         b_done = t
                     )
-                    (t_op == "table_set"
+                    ("table_set"
                         _ycSkillConnectObj[nth(0 _ycSkillConnectArgs)] = nth(1 _ycSkillConnectArgs)
                         g_value = t
                         b_done = t
                     )
-                    (t_op == "table_del"
+                    ("table_del"
                         remove(nth(0 _ycSkillConnectArgs) _ycSkillConnectObj)
                         g_value = t
                         b_done = t
                     )
-                    (t_op == "table_has"
+                    ("table_has"
                         g_value = if(
                             _TableHas(_ycSkillConnectObj nth(0 _ycSkillConnectArgs))
                             t
@@ -554,15 +627,15 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         )
                         b_done = t
                     )
-                    (t_op == "table_len"
+                    ("table_len"
                         g_value = length(_ycSkillConnectObj)
                         b_done = t
                     )
-                    (t_op == "table_keys"
+                    ("table_keys"
                         g_value = _TableKeys(_ycSkillConnectObj)
                         b_done = t
                     )
-                    (t_op == "table_items"
+                    ("table_items"
                         g_value = mapcar(
                             lambda((g_key)
                                 list(g_key _ycSkillConnectObj[g_key])
@@ -571,7 +644,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         )
                         b_done = t
                     )
-                    (t_op == "namespace_get"
+                    ("namespace_get"
                         b_direct = t
                     )
                     (t
@@ -591,12 +664,21 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                     if(b_direct
                     then
                         ycTry(
-                            g_value = cond(
-                                (t_op == "call_func" apply(t_symbol l_call))
-                                (t_op == "get_var" symeval(t_symbol))
-                                (t_op == "list_functions" listFunctions(t_name t))
-                                (t_op == "is_bound" if(t_symbol boundp(t_symbol) nil))
-                                (t_op == "namespace_get" if(findNamespace(t_name) t nil))
+                            g_value = case(t_op
+                                ("call"
+                                    apply(
+                                        evalstring(
+                                            lsprintf("_ycSkillConnectObj->%s" t_name)
+                                        )
+                                        l_call
+                                    )
+                                )
+                                ("funcall" apply(_ycSkillConnectObj l_call))
+                                ("call_func" apply(t_symbol l_call))
+                                ("get_var" symeval(t_symbol))
+                                ("list_functions" listFunctions(t_name t))
+                                ("is_bound" if(t_symbol boundp(t_symbol) nil))
+                                ("namespace_get" if(findNamespace(t_name) t nil))
                                 (t listVariables(t_name))
                             )
                             ?except(g_exc)

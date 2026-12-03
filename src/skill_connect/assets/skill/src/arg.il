@@ -62,9 +62,9 @@ procedure(_ArgGet(t_id t_session "tt")  ; -> any
             error("ycSkillConnect::_ArgGet: argument upload is not finished")
         )
         _ycSkillConnectUsedArgs = tconc(_ycSkillConnectUsedArgs t_id)
-        cond(
-            (g_entry["kind"] == "list" car(g_entry["items"]))
-            (g_entry["kind"] == "string" g_entry["text"])
+        case(g_entry["kind"]
+            ("list" car(g_entry["items"]))
+            ("string" g_entry["text"])
             (t g_entry["table"])
         )
     )
@@ -109,33 +109,37 @@ procedure(_ToSkill(g_value t_session "gt")  ; -> any
             (listp(g_value) _ToSkillList(g_value t_session))
             (tablep(g_value)
                 t_tag = g_value["$t"]
-                cond(
-                    (t_tag == "t" t)
-                    (t_tag == "sym" stringToSymbol(g_value["v"]))
-                    (t_tag == "list" _ToSkillList(g_value["v"] t_session))
-                    (t_tag == "table" _ToSkillTable(g_value["v"] t_session))
-                    (t_tag == "b64"
+                case(t_tag
+                    ("t" t)
+                    ("sym" stringToSymbol(g_value["v"]))
+                    ("list" _ToSkillList(g_value["v"] t_session))
+                    ("table" _ToSkillTable(g_value["v"] t_session))
+                    ("b64"
                         error("ycSkillConnect::_ToSkill: base64 values are not supported yet")
                     )
-                    (g_value["$ref"] != ycCodec:::Missing
-                        g_ref = _RefGet(g_value["$ref"] t_session t)
-                        unless(g_ref
-                            error("ycSkillConnect::_ToSkill: invalid or expired reference")
-                        )
-                        cadr(g_ref)
-                    )
-                    (g_value["$arg"] != ycCodec:::Missing
-                        _ArgGet(g_value["$arg"] t_session)
-                    )
-                    (t _ToSkillTable(
-                        mapcar(
-                            lambda((g_key)
-                                list(g_key g_value[g_key])
+                    (t
+                        cond(
+                            (g_value["$ref"] != ycCodec:::Missing
+                                g_ref = _RefGet(g_value["$ref"] t_session t)
+                                unless(g_ref
+                                    error("ycSkillConnect::_ToSkill: invalid or expired reference")
+                                )
+                                cadr(g_ref)
                             )
-                            _TableKeys(g_value)
+                            (g_value["$arg"] != ycCodec:::Missing
+                                _ArgGet(g_value["$arg"] t_session)
+                            )
+                            (t _ToSkillTable(
+                                mapcar(
+                                    lambda((g_key)
+                                        list(g_key g_value[g_key])
+                                    )
+                                    _TableKeys(g_value)
+                                )
+                                t_session
+                            ))
                         )
-                        t_session
-                    ))
+                    )
                 )
             )
             (t
@@ -169,11 +173,11 @@ procedure(_ArgBegin(t_id t_kind t_total t_session "tttt")  ; -> t
         g_entry["next"] = 0
         g_entry["done"] = nil
         g_entry["created"] = _Now()
-        cond(
-            (t_kind == "list"
+        case(t_kind
+            ("list"
                 g_entry["items"] = nil
             )
-            (t_kind == "string"
+            ("string"
                 g_entry["text"] = ""
             )
             (t
@@ -224,8 +228,8 @@ procedure(_ArgChunk(t_id t_seq t_json \@optional t_session(nil) "tttt")  ; -> t
                     return(t)
                 )
                 g_payload = ycJson::Decode(t_json)
-                cond(
-                    (g_entry["kind"] == "list"
+                case(g_entry["kind"]
+                    ("list"
                         foreach(g_item g_payload["items"]
                             g_entry["items"] = tconc(
                                 g_entry["items"]
@@ -233,7 +237,7 @@ procedure(_ArgChunk(t_id t_seq t_json \@optional t_session(nil) "tttt")  ; -> t
                             )
                         )
                     )
-                    (g_entry["kind"] == "string"
+                    ("string"
                         g_entry["text"] = strcat(g_entry["text"] g_payload["text"])
                     )
                     (t

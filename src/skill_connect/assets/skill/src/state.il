@@ -22,7 +22,7 @@ _StringXfers = makeTable("ycSkillConnectStringXfers" nil)
 _TableXfers = makeTable("ycSkillConnectTableXfers" nil)
 _ArgTemps = makeTable("ycSkillConnectArgTemps" nil)
 _ycSkillConnectInlineBySession = makeTable("ycSkillConnectInlineBySession" nil)
-_RefLog = nil
+_RefTableList = list(_DbRefs _PortRefs _WinRefs _TableRefs _OtherRefs)
 
 
 procedure(_Now()  ; -> int
@@ -92,12 +92,31 @@ procedure(_RefKind(g_value "g")  ; -> str
     let((t_type)
         t_type = symbolToString(type(g_value))
         cond(
-            (pcreMatchp("^db" t_type) "db")
-            (pcreMatchp("Port$" t_type) "port")
-            (pcreMatchp("Window$" t_type) "window")
+            (pcreExecute(#.pcreCompile("^db") t_type) "db")
+            (pcreExecute(#.pcreCompile("Port$") t_type) "port")
+            (pcreExecute(#.pcreCompile("Window$") t_type) "window")
             (tablep(g_value) "table")
             (t "other")
         )
+    )
+)
+
+
+procedure(_RefFind(t_id "t")  ; -> list | nil
+    ; 在分类引用表里查找条目；不做 TTL 与会话校验。
+    ;
+    ; **参数**
+    ;   t_id  (str) - 引用 ID
+    ;
+    ; **返回**
+    ;   (list|nil) - (session 对象 创建时间)
+    let((g_entry)
+        unless(g_entry g_entry = _DbRefs[t_id])
+        unless(g_entry g_entry = _PortRefs[t_id])
+        unless(g_entry g_entry = _WinRefs[t_id])
+        unless(g_entry g_entry = _TableRefs[t_id])
+        unless(g_entry g_entry = _OtherRefs[t_id])
+        g_entry
     )
 )
 
@@ -153,15 +172,19 @@ procedure(_CleanRefs()  ; -> t
     ;
     ; **返回**
     ;   (t) - 清理完成
-    let((n_cutoff l_keep g_entry)
+    let((n_cutoff l_ids g_entry)
         n_cutoff = _Now() - _ycSkillConnectRefTTL
-        foreach(t_id _RefLog
-            g_entry = _RefGet(t_id nil nil)
-            when(g_entry && caddr(g_entry) >= n_cutoff
-                l_keep = tconc(l_keep t_id)
+        foreach(g_tbl _RefTableList
+            foreach(t_id g_tbl
+                g_entry = g_tbl[t_id]
+                when(g_entry && caddr(g_entry) < n_cutoff
+                    l_ids = tconc(l_ids t_id)
+                )
             )
         )
-        _RefLog = car(l_keep)
+        foreach(t_id car(l_ids)
+            _ReleaseRef(t_id)
+        )
         t
     )
 )
@@ -176,13 +199,15 @@ procedure(_ReleaseRef(t_id \@optional t_session(nil) "tg")  ; -> t
     ;
     ; **返回**
     ;   (t) - 删除完成
-    when(!t_session || _RefGet(t_id t_session nil)
-        _DbRefs[t_id] = nil
-        _PortRefs[t_id] = nil
-        _WinRefs[t_id] = nil
-        _TableRefs[t_id] = nil
-        _OtherRefs[t_id] = nil
-        _RefLog = setof(t_item _RefLog t_item != t_id)
+    let((g_entry)
+        g_entry = _RefFind(t_id)
+        when(g_entry && (!t_session || car(g_entry) == t_session)
+            _DbRefs[t_id] = nil
+            _PortRefs[t_id] = nil
+            _WinRefs[t_id] = nil
+            _TableRefs[t_id] = nil
+            _OtherRefs[t_id] = nil
+        )
     )
     t
 )
@@ -196,10 +221,13 @@ procedure(_RefCount(t_session "t")  ; -> int
     ;
     ; **返回**
     ;   (int) - 引用数
-    let((n_count)
+    let((n_count g_entry)
         n_count = 0
-        foreach(t_id copy(_RefLog)
-            when(_RefGet(t_id t_session nil) n_count++)
+        foreach(g_tbl _RefTableList
+            foreach(t_id g_tbl
+                g_entry = g_tbl[t_id]
+                when(g_entry && car(g_entry) == t_session n_count++)
+            )
         )
         n_count
     )
@@ -214,15 +242,19 @@ procedure(_RefDropOldest(t_session "t")  ; -> t
     ;
     ; **返回**
     ;   (t) - 处理完成
-    let((b_done)
-        foreach(t_id copy(_RefLog)
-            unless(b_done
-                when(_RefGet(t_id t_session nil)
-                    _ReleaseRef(t_id)
-                    b_done = t
+    let((t_oldest n_oldest g_entry)
+        foreach(g_tbl _RefTableList
+            foreach(t_id g_tbl
+                g_entry = g_tbl[t_id]
+                when(g_entry && car(g_entry) == t_session
+                    when(!t_oldest || caddr(g_entry) < n_oldest
+                        t_oldest = t_id
+                        n_oldest = caddr(g_entry)
+                    )
                 )
             )
         )
+        when(t_oldest _ReleaseRef(t_oldest))
         t
     )
 )
@@ -249,7 +281,6 @@ procedure(_NewRef(g_value t_session "gt")  ; -> str
         t_id = _NextId("r")
         tbl = _RefTable(t_kind)
         tbl[t_id] = list(t_session g_value _Now())
-        _RefLog = append1(_RefLog t_id)
         t_repr = sprintf(nil "%A" g_value)
         t_plain = errset(sprintf(nil "%N" g_value) nil)
         b_live = if(t_plain && car(t_plain) == t_repr nil t)
@@ -275,11 +306,7 @@ procedure(_RefGet(t_id t_session g_touch "tgg")  ; -> list | nil
     ; **返回**
     ;   (list|nil) - (session 对象 创建时间)
     let((g_entry)
-        unless(g_entry g_entry = _DbRefs[t_id])
-        unless(g_entry g_entry = _PortRefs[t_id])
-        unless(g_entry g_entry = _WinRefs[t_id])
-        unless(g_entry g_entry = _TableRefs[t_id])
-        unless(g_entry g_entry = _OtherRefs[t_id])
+        g_entry = _RefFind(t_id)
         when(g_entry
             when(t_session && car(g_entry) != t_session
                 g_entry = nil
@@ -453,12 +480,12 @@ procedure(_NewXfer(t_kind g_value t_session "tgt")  ; -> str
         g_entry["session"] = t_session
         g_entry["seq"] = 0
         g_entry["created"] = _Now()
-        cond(
-            (t_kind == "list"
+        case(t_kind
+            ("list"
                 g_entry["rest"] = g_value
                 g_entry["total"] = length(g_value)
             )
-            (t_kind == "string"
+            ("string"
                 g_entry["text"] = g_value
                 g_entry["pos"] = 1
                 g_entry["total"] = length(g_value)
@@ -894,9 +921,9 @@ procedure(_XferNext(t_id \@optional t_session(nil) "tt")  ; -> t
                     ))
                     return(t)
                 )
-                t_chunk = cond(
-                    (t_kind == "list" _ListChunk(g_entry))
-                    (t_kind == "string" _StringChunk(g_entry))
+                t_chunk = case(t_kind
+                    ("list" _ListChunk(g_entry))
+                    ("string" _StringChunk(g_entry))
                     (t _TableChunk(g_entry))
                 )
                 if(t_chunk

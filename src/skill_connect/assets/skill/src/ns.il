@@ -15,6 +15,7 @@ addToNamespace("ycSkillConnect"
         _RefCount
         _RefDropOldest
         _NewRef
+        _RefFind
         _RefGet
         _ValueKind
         _NewXfer
@@ -64,7 +65,7 @@ addToNamespace("ycSkillConnect"
         _TableXfers
         _ArgTemps
         _ycSkillConnectInlineBySession
-        _RefLog
+        _RefTableList
 
         ; value.il
         _Wire
@@ -91,10 +92,16 @@ addToNamespace("ycSkillConnect"
         ; op.il
         _Op
         _OpNameOk
+        _OpNeedsName
+        _OpNeedsRef
+        _OpNeedsNamespace
+        _OpIsCompletion
+        _ArgsReset
+        _ArgsAppend
         _Field
-        _CallArgs
         _ycSkillConnectObj
         _ycSkillConnectArgs
+        _ycSkillConnectArgsTail
 
         ; bootstrap.il
         Start
