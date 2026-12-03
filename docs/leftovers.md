@@ -14,7 +14,8 @@
 ## 待实现
 
 - **OP `call`/`funcall` 参数直传**：目前调用参数会生成 `nth(n _ycSkillConnectArgs)` 后再 `evalstring`；参数多时是 O(n²)。已实测可直接用 `apply(_ycSkillConnectObj->foo l_call)` / `apply(_ycSkillConnectObj l_call)`，`call` 只需一次 `evalstring` 取 funobj。作为独立性能优化项，暂不与日志实现混做。
-- **SKILL 热路径清理**：`cond` 对单一值的 `==` 分派改 `case`，重点检查 `op.il` 的 `t_op`、`bootstrap.il` 的 `t_kind`、`arg.il`/`state.il` 的 `kind` 分支。`append1` 重点检查 `_RefLog`（每次建引用追加，且清理/计数/淘汰都会扫全表，存在 O(n²) 风险）和 `op.il` 的 `_ycSkillConnectArgs` 追加；`bootstrap.il::Start` 的 args 追加已统一改 `tconc`。
+- **SKILL `cond`→`case`**：把对单一值做 `==` 的分派改成 `case`，重点检查 `op.il` 的 `t_op`、`bootstrap.il::_HandleLine` 的 `t_kind`、`arg.il` 的 `kind`/`t_tag`、`state.il` 的传输 `kind`。类型判断类 `cond` 不在此列。
+- **SKILL `append1` 热点**：`_RefLog` 每次建引用追加，且清理/计数/淘汰/删除都会扫全表，存在 O(n²) 风险，改 `tconc`/`lconc` 并考虑计数表；`op.il` 的 `_ycSkillConnectArgs` kwargs/attr_set/db_set/set_var 追加也改用 `tconc`/`lconc`。`bootstrap.il::Start` 的 args 已改 `tconc`。
 - **chunk 大小配置**：内联预算已可按会话配置；单块大小 `_ycSkillConnectChunk` 仍是固定 64 KiB。
 - **二进制字符串回退**：NUL / 非法 UTF-8 仍没有 Base64 回退；`bytes` 在客户端明确拒绝。
 - **耗时字段**：`Result.queue_ms` / `exec_ms` / `transfer_ms` 尚未赋值。
