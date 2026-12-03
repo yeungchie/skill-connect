@@ -13,6 +13,7 @@
 
 ## 待实现
 
+- **OP `call`/`funcall` 参数直传**：目前调用参数会生成 `nth(n _ycSkillConnectArgs)` 后再 `evalstring`；参数多时是 O(n²)。已实测可直接用 `apply(_ycSkillConnectObj->foo l_call)` / `apply(_ycSkillConnectObj l_call)`，`call` 只需一次 `evalstring` 取 funobj。作为独立性能优化项，暂不与日志实现混做。
 - **chunk 大小配置**：内联预算已可按会话配置；单块大小 `_ycSkillConnectChunk` 仍是固定 64 KiB。
 - **二进制字符串回退**：NUL / 非法 UTF-8 仍没有 Base64 回退；`bytes` 在客户端明确拒绝。
 - **耗时字段**：`Result.queue_ms` / `exec_ms` / `transfer_ms` 尚未赋值。
