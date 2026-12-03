@@ -177,6 +177,40 @@ def test_exec_assembles_list_chunks() -> None:
     assert isinstance(result.value[2], BoundSymbol)
 
 
+def test_result_carries_server_timings() -> None:
+    client, _ = _client(
+        {
+            "type": protocol.RES_DATA,
+            "_req": 0,
+            "status": "ok",
+            "value": 1,
+            "queue_ms": 2,
+            "exec_ms": 3,
+            "transfer_ms": 4,
+            "duration_ms": 9,
+        },
+        {
+            "type": protocol.RES_END,
+            "_req": 1,
+            "status": "ok",
+            "queue_ms": 5,
+            "exec_ms": 6,
+            "transfer_ms": 7,
+            "duration_ms": 18,
+        },
+    )
+    client._injected_ready = True
+    inst = client.instance("ABCD2345")
+
+    inline = inst.exec("a")
+    assert (inline.queue_ms, inline.exec_ms, inline.transfer_ms) == (2, 3, 4)
+    assert inline.duration_ms == 9
+
+    chunked = inst.exec("b")
+    assert (chunked.queue_ms, chunked.exec_ms, chunked.transfer_ms) == (5, 6, 7)
+    assert chunked.duration_ms == 18
+
+
 def test_string_chunks_and_table_chunks() -> None:
     client, transport = _client(
         {

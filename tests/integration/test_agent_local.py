@@ -183,6 +183,57 @@ def test_chunked_result_and_query_receipt(stack) -> None:
         client.close()
 
 
+def test_result_timing_fields_inline_and_chunked(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        ciw.slow_delay = 0.2
+        inline = inst.exec("slow", timeout=5.0)
+        assert inline.ok
+        assert inline.exec_ms >= 150
+        assert inline.transfer_ms >= 0
+        assert inline.duration_ms == (inline.queue_ms + inline.exec_ms + inline.transfer_ms)
+
+        ciw.chunk_delay = 0.08
+        chunked = inst.exec("chunked", timeout=5.0)
+        assert chunked.ok
+        assert chunked.chunked is True
+        # 两个数据块加一次结束确认，每步 80ms。
+        assert chunked.transfer_ms >= 150
+        assert chunked.duration_ms == (chunked.queue_ms + chunked.exec_ms + chunked.transfer_ms)
+    finally:
+        client.close()
+
+
+def test_result_queue_ms_reflects_waiting(stack) -> None:
+    agent, ciw = stack
+    first = Client.local(runtime=agent.runtime)
+    second = Client.local(runtime=agent.runtime)
+    results = []
+    try:
+        ciw.slow_delay = 0.25
+        worker = threading.Thread(
+            target=lambda: results.append(first.instance("ABCD2345").exec("slow", timeout=5.0)),
+        )
+        worker.start()
+        deadline = time.monotonic() + 2.0
+        while agent.running is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert agent.running is not None
+
+        queued = second.instance("ABCD2345").exec("1 + 2", timeout=5.0)
+        worker.join(timeout=5.0)
+
+        assert results and results[0].ok
+        assert queued.ok
+        assert queued.queue_ms >= 150
+        assert queued.duration_ms == (queued.queue_ms + queued.exec_ms + queued.transfer_ms)
+    finally:
+        first.close()
+        second.close()
+
+
 def test_namespace_call_over_local_transport(stack) -> None:
     agent, _ = stack
     client = Client.local(runtime=agent.runtime)

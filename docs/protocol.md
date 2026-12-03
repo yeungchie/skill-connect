@@ -52,8 +52,19 @@ Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
 
 ```json
 {"type":"RES_DATA","request_id":"r_...","status":"ok","value":3,
- "duration_ms":4,"executed":true}
+ "queue_ms":1,"exec_ms":3,"transfer_ms":0,"duration_ms":4,"executed":true}
 ```
+
+结果帧的耗时字段都由 Agent 用单调时钟测量，`duration_ms = queue_ms + exec_ms + transfer_ms`：
+
+| 字段 | 起点 | 终点 |
+| --- | --- | --- |
+| `queue_ms` | 请求到达 Agent | 开始执行 |
+| `exec_ms` | 开始执行 | CIW 返回结果根（`RES_DATA` 或首个 `XFER_BEGIN`） |
+| `transfer_ms` | 结果根就绪 | 最后一个结果帧交给客户端 |
+
+内联结果只有一帧，`transfer_ms` 度量 Agent 组帧成本，通常为 0；分块结果度量
+`XFER_BEGIN` 到 `XFER_END` 的整段传输。
 
 `ERROR`：
 
@@ -117,7 +128,8 @@ list/string 改为：
 RES_BEGIN {"request_id":"r_...","kind":"list","total":100000}
 RES_CHUNK {"seq":0,"items":[...]}
 RES_CHUNK {"seq":1,"items":[...]}
-RES_END   {"request_id":"r_...","status":"ok","chunks":2,"duration_ms":123}
+RES_END   {"request_id":"r_...","status":"ok","chunks":2,
+           "queue_ms":1,"exec_ms":40,"transfer_ms":82,"duration_ms":123}
 ```
 
 | kind | `RES_CHUNK.data` | 客户端拼接 |

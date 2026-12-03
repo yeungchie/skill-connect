@@ -261,6 +261,8 @@ class Job:
     received_at: float
     received_mono: float
     reply: Callable[[dict[str, Any]], None]
+    queue_ms: int = 0
+    started_mono: float = 0.0
 
 
 class CiwChannel:
@@ -953,13 +955,17 @@ class Agent:
             self.ciw.send_line(f"CANCEL_XFER {xfer_id}")
             return
         with self._state_lock:
+            now = time.monotonic()
             self._transfers[xfer_id] = {
                 "session": job.session,
                 "request_id": request_id,
                 "kind": kind,
                 "total": total,
                 "chunks": 0,
-                "started": time.monotonic(),
+                "started": now,
+                # 结果根帧到达即视为执行结束；exec_ms 不再包含后续分块传输。
+                "queue_ms": job.queue_ms,
+                "exec_ms": int((now - job.started_mono) * 1000) if job.started_mono else 0,
                 "nested": False,
             }
         job.session.queue_xfer(
@@ -1032,12 +1038,17 @@ class Agent:
                 status="error" if error else "ok",
             )
         if error is None:
+            queue_ms = int(transfer.get("queue_ms", 0))
+            exec_ms = int(transfer.get("exec_ms", 0))
             frame = {
                 "type": protocol.RES_END,
                 "request_id": request_id,
                 "status": protocol.STATUS_OK,
                 "chunks": transfer["chunks"],
-                "duration_ms": elapsed,
+                "queue_ms": queue_ms,
+                "exec_ms": exec_ms,
+                "transfer_ms": elapsed,
+                "duration_ms": queue_ms + exec_ms + elapsed,
                 "executed": True,
                 "chunked": True,
             }
@@ -1050,6 +1061,8 @@ class Agent:
                 }
             )
         else:
+            queue_ms = int(transfer.get("queue_ms", 0))
+            exec_ms = int(transfer.get("exec_ms", 0))
             frame = {
                 "type": protocol.ERROR,
                 "request_id": request_id,
@@ -1058,7 +1071,10 @@ class Agent:
                     "code": "TRANSFER_ERROR",
                     "message": _error_text(error),
                 },
-                "duration_ms": elapsed,
+                "queue_ms": queue_ms,
+                "exec_ms": exec_ms,
+                "transfer_ms": elapsed,
+                "duration_ms": queue_ms + exec_ms + elapsed,
                 "executed": True,
             }
             session.queue_xfer(
@@ -1084,7 +1100,10 @@ class Agent:
                     "chunked": True,
                     "result_kind": "chunked",
                     "chunks": frame.get("chunks"),
-                    "exec_ms": int((time.monotonic() - transfer["started"]) * 1000),
+                    "queue_ms": frame.get("queue_ms"),
+                    "exec_ms": frame.get("exec_ms"),
+                    "transfer_ms": frame.get("transfer_ms"),
+                    "duration_ms": frame.get("duration_ms"),
                 }
             )
             self.log.event("event_request_finish", **fields)
@@ -1121,6 +1140,8 @@ class Agent:
         deadline = job.received_at + timeout
         started = time.monotonic()
         queue_ms = max(0, int((started - job.received_mono) * 1000))
+        job.queue_ms = queue_ms
+        job.started_mono = started
         if self.log:
             self.log.event(
                 "event_request_started",
@@ -1181,7 +1202,7 @@ class Agent:
                 keep_waiter = True
                 threading.Thread(
                     target=self._await_late,
-                    args=(request_id, waiter, started),
+                    args=(request_id, waiter, started, queue_ms),
                     name="late-result",
                     daemon=True,
                 ).start()
@@ -1195,7 +1216,13 @@ class Agent:
                 return
             if response.get("_stream_end"):
                 return
-            frame = self._response_frame(request_id, response, started)
+            frame_started = time.monotonic()
+            frame = self._response_frame(request_id, response, started, queue_ms)
+            # 内联结果只有一帧，transfer_ms 度量 Agent 组帧成本；
+            # 分块结果的传输耗时在 _xfer_end 里按 XFER_BEGIN→XFER_END 计算。
+            transfer_ms = int((time.monotonic() - frame_started) * 1000)
+            frame["transfer_ms"] = transfer_ms
+            frame["duration_ms"] = queue_ms + int(frame.get("exec_ms", 0)) + transfer_ms
             job.reply(frame)
             self._remember(request_id, frame)
             self._log_result(job, frame, started, queue_ms)
@@ -1212,6 +1239,7 @@ class Agent:
         request_id: str,
         response: dict[str, Any],
         started: float,
+        queue_ms: int,
     ) -> dict[str, Any]:
         elapsed = int((time.monotonic() - started) * 1000)
         status = response.get("status", "error")
@@ -1221,6 +1249,8 @@ class Agent:
                 "request_id": request_id,
                 "status": protocol.STATUS_OK,
                 "value": response.get("value"),
+                "queue_ms": queue_ms,
+                "exec_ms": elapsed,
                 "duration_ms": elapsed,
                 "executed": True,
             }
@@ -1239,6 +1269,8 @@ class Agent:
             else protocol.STATUS_ERROR,
             "error": response.get("error")
             or {"message": "SKILL evaluation error", "code": "SKILL_EVAL_ERROR"},
+            "queue_ms": queue_ms,
+            "exec_ms": elapsed,
             "duration_ms": elapsed,
             "executed": bool(response.get("executed", status != protocol.STATUS_TIMEOUT)),
         }
@@ -1265,6 +1297,8 @@ class Agent:
             "status": frame.get("status"),
             "queue_ms": queue_ms,
             "exec_ms": server_log.elapsed_ms(started),
+            "transfer_ms": frame.get("transfer_ms"),
+            "duration_ms": frame.get("duration_ms"),
             "executed": frame.get("executed"),
         }
         if kind == protocol.EXEC:
@@ -1325,6 +1359,7 @@ class Agent:
         request_id: str,
         waiter: queue.Queue[dict[str, Any]],
         started: float,
+        queue_ms: int,
     ) -> None:
         try:
             response = waiter.get(timeout=RECEIPT_TTL)
@@ -1333,7 +1368,9 @@ class Agent:
         try:
             if response is None or response.get("_closed") or response.get("_stream_end"):
                 return
-            frame = self._response_frame(request_id, response, started)
+            frame = self._response_frame(request_id, response, started, queue_ms)
+            frame["transfer_ms"] = 0
+            frame["duration_ms"] = queue_ms + int(frame.get("exec_ms", 0))
             self._remember(request_id, frame)
             if self.log:
                 self.log.event(

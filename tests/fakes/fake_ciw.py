@@ -25,6 +25,7 @@ class FakeCiw:
         self.pending: dict[str, dict[str, Any]] = {}
         self.xfers: dict[str, dict[str, Any]] = {}
         self.slow_delay = 0.4
+        self.chunk_delay = 0.0
         self._stop = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
 
@@ -134,6 +135,8 @@ class FakeCiw:
         entry = self.xfers[xfer_id]
         index = int(entry["next"])
         chunks = entry["chunks"]
+        if self.chunk_delay:
+            time.sleep(self.chunk_delay)
         if index < len(chunks):
             payload = json.dumps(chunks[index], separators=(",", ":"))
             self._send(f"XFER_DATA {xfer_id} {index} {payload}")
