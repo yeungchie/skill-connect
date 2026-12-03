@@ -99,6 +99,7 @@ addToNamespace("ycSkillConnect"
         _OpIsCompletion
         _ArgsReset
         _ArgsAppend
+        _Apply
         _Field
         _ycSkillConnectObj
         _ycSkillConnectArgs

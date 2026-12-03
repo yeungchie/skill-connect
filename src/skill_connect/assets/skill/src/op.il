@@ -43,6 +43,36 @@ procedure(_ArgsAppend(g_value "g")  ; -> t
 )
 
 
+procedure(_Apply(g_target l_args "gl")  ; -> any
+    ; 调用函数名、函数对象或 alias。
+    ;
+    ; alias 在 SKILL 里是宏绑定（`getd` 返回 `binary`），运行期 `apply` 会把
+    ; `evalalias` 当普通函数执行并报 “too few arguments”。这里先把 alias 展开成
+    ; `(函数名 (quote 实参) ...)` 再求值：实参已是值，加 quote 避免二次求值。
+    ;
+    ; **参数**
+    ;   g_target  (any)  - 函数名、函数对象或 alias 符号
+    ;   l_args    (list) - 实参列表
+    ;
+    ; **返回**
+    ;   (any) - 调用结果
+    let((g_fun)
+        g_fun = if(symbolp(g_target) getd(g_target) nil)
+        if(g_fun && fboundp('evalalias) && g_fun == getd('evalalias)
+        then
+            eval(
+                cons(
+                    g_target
+                    mapcar(lambda((g_arg) list('quote g_arg)) l_args)
+                )
+            )
+        else
+            apply(g_target l_args)
+        )
+    )
+)
+
+
 procedure(_LogCode(
     t_request
     t_expr
@@ -732,8 +762,8 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                                         l_call
                                     )
                                 )
-                                ("funcall" apply(_ycSkillConnectObj l_call))
-                                ("call_func" apply(t_symbol l_call))
+                                ("funcall" _Apply(_ycSkillConnectObj l_call))
+                                ("call_func" _Apply(t_symbol l_call))
                                 ("get_var" symeval(t_symbol))
                                 ("list_functions" listFunctions(t_name t))
                                 ("is_bound" if(t_symbol boundp(t_symbol) nil))

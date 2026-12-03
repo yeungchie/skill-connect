@@ -182,6 +182,8 @@ variables._refresh()
 - 控制流和局部状态在 Python 侧完成：循环、条件、局部变量不需要 `exec`；`exec` 只作为
   原始 SKILL 代码的逃生口，不是常规变量/控制流接口。
 - 函数名原样保留，不做驼峰/蛇形转换；
+- SKILL `alias(f ff)` 定义的名字可以直接调用：服务端会先把 alias 展开到目标函数再调用，
+  位置参数与关键字参数都按原语义传递；Python 侧名字保持 `f`；
 - Python 关键字、非标识符或与代理方法冲突的名字用下标；
 - 代理自身的辅助接口统一以下划线开头：`functions._names()` / `_refresh()`，
   `variables._get()` / `_set()` / `_is_bound()` / `_names()` / `_refresh()`；
