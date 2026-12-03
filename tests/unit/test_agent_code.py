@@ -83,6 +83,16 @@ def test_pid_reuse_with_different_start_ticks_is_stale(tmp_path: Path) -> None:
     assert agent.code == "ABCD2345"
 
 
+def test_ciw_pid_reuse_is_detected(tmp_path: Path) -> None:
+    agent = Agent(runtime=tmp_path, transport="tcp", ciw_pid=os.getpid())
+    assert agent._ciw_alive() is True
+    ticks = process_start_ticks(os.getpid())
+    if ticks is None:
+        pytest.skip("process start ticks are not available on this host")
+    agent._ciw_start_ticks = ticks + 1
+    assert agent._ciw_alive() is False
+
+
 def test_cleanup_leaves_registry_owned_by_another_process(tmp_path: Path) -> None:
     agent = Agent(runtime=tmp_path, transport="tcp", code="ABCD2345")
     agent._set_code("ABCD2345")
@@ -97,9 +107,11 @@ def test_open_instance_publishes_active_state(tmp_path: Path) -> None:
     agent = Agent(runtime=tmp_path, transport="tcp", code="ABCD2345")
     agent._open_instance()
     try:
+        assert agent._instance_file is not None
         data = json.loads(agent._instance_file.read_text(encoding="utf-8"))
         assert data["state"] == "active"
         assert data["instance_id"] == "ABCD2345"
         assert data["socket"].startswith("tcp:")
+        assert "ciw_start_ticks" in data
     finally:
         agent._cleanup()

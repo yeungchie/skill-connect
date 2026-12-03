@@ -20,6 +20,8 @@
 ## 已知限制
 
 - 一个 `Client` 连接不是线程安全的；并发请求请每个线程使用独立 `Client`。
+- Virtuoso 进程仍然存活、但 CIW 卡在模态对话框/死锁/超长操作时，没有可靠的“死亡”信号；
+  这类情况仍返回 `timeout` / `uncertain`，不会强行判死。
 - 服务端要求 Python 3.12+；旧环境需用 `uv python find 3.12` 或安装 3.12。
 - 服务端只支持 Linux 部署；Windows 不作为部署目标。
 - 不可序列化对象的属性缺失可能返回 nil 也可能报错；判断存在性请用 `obj.__skill__.has(name)`，不要依赖 `hasattr`。

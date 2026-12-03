@@ -25,6 +25,23 @@ else:  # pragma: no cover - installed script mode
     server_log = import_module("server_log")
 
 VERSION = "0.1.0"
+WATCHDOG_INTERVAL = 1.0
+PENDING_REQUEST_KINDS = {
+    protocol.EXEC,
+    protocol.OP,
+    protocol.XFER_GET,
+    protocol.QUERY,
+    protocol.BUSY,
+}
+PENDING_ARGUMENT_KINDS = {protocol.ARG_CHUNK, protocol.ARG_END}
+TERMINAL_FRAME_KINDS = {
+    protocol.RES_DATA,
+    protocol.RES_END,
+    protocol.ERROR,
+    protocol.BUSY,
+    protocol.ACK,
+    "ARG_ABORT",
+}
 
 
 def default_runtime_dir() -> Path:
@@ -45,22 +62,71 @@ def normalize_code(code: str) -> str:
     return code.replace("-", "").replace(" ", "").upper()
 
 
-def pid_alive(pid: int | None) -> bool:
-    if pid is None:
-        return False
+def process_start_ticks(pid: int) -> int | None:
+    """Read /proc/<pid>/stat field 22 so a recycled PID is not mistaken for a live one."""
+    try:
+        text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    end = text.rfind(")")
+    if end < 0:
+        return None
+    fields = text[end + 2 :].split()
+    try:
+        return int(fields[19])
+    except (IndexError, ValueError):
+        return None
+
+
+def process_alive(pid: int | None, start_ticks: int | None = None) -> bool | None:
+    """Return True/False, or None when the OS does not let us decide.
+
+    ``None`` must be treated as "still alive": a permission or /proc access
+    problem is not evidence that the instance exited.
+    """
+    if pid is None or pid <= 0:
+        return None
     if os.name == "nt":
         import ctypes
 
         handle = ctypes.windll.kernel32.OpenProcess(0x1000, 0, pid)
         if not handle:
+            # ERROR_ACCESS_DENIED: the process exists but we may not query it.
+            if ctypes.windll.kernel32.GetLastError() == 5:
+                return None
             return False
         ctypes.windll.kernel32.CloseHandle(handle)
         return True
     try:
         os.kill(pid, 0)
-    except OSError:
+    except ProcessLookupError:
         return False
+    except PermissionError:
+        return None
+    except OSError:
+        return None
+    if start_ticks is not None:
+        current = process_start_ticks(pid)
+        if current is not None and current != start_ticks:
+            return False
     return True
+
+
+def pid_alive(pid: int | None) -> bool:
+    return process_alive(pid) is True
+
+
+def entry_alive(entry: dict[str, Any]) -> tuple[bool, bool]:
+    """Return (agent_alive, ciw_alive); unknown states count as alive."""
+    agent = process_alive(
+        _as_int(entry.get("pid")),
+        _as_int(entry.get("agent_start_ticks")),
+    )
+    ciw = process_alive(
+        _as_int(entry.get("ciw_pid")),
+        _as_int(entry.get("ciw_start_ticks")),
+    )
+    return agent is not False, ciw is not False
 
 
 def read_instances(runtime: Path) -> list[dict[str, Any]]:
@@ -123,7 +189,14 @@ class AgentLink:
         self.closed = threading.Event()
         self.agent_log = ""
         self.agent_log_dir = ""
-        self.agent_pid: Any = None
+        self.agent_pid = _as_int(entry.get("pid"))
+        self.agent_start_ticks = _as_int(entry.get("agent_start_ticks"))
+        self.ciw_pid = _as_int(entry.get("ciw_pid"))
+        self.ciw_start_ticks = _as_int(entry.get("ciw_start_ticks"))
+        self.pending: dict[str, str] = {}
+        self._pending_lock = threading.Lock()
+        self._close_lock = threading.Lock()
+        self._closed_once = False
         self.writer.write(
             {
                 "type": protocol.HELLO,
@@ -141,7 +214,9 @@ class AgentLink:
             raise OSError(f"agent {self.code} refused the handshake")
         self.agent_log = str(reply.get("agent_log") or "")
         self.agent_log_dir = str(reply.get("agent_log_dir") or "")
-        self.agent_pid = reply.get("agent_pid")
+        reply_pid = _as_int(reply.get("agent_pid"))
+        if reply_pid is not None:
+            self.agent_pid = reply_pid
         self.thread = threading.Thread(target=self._read_loop, name="agent-reader", daemon=True)
         self.thread.start()
 
@@ -151,21 +226,115 @@ class AgentLink:
                 message = self.reader.read()
                 if message is None:
                     break
+                self._forget_pending(message)
                 self.emit(message)
         except (OSError, protocol.WireError):
             pass
         finally:
-            self.closed.set()
+            self.close(notify=True, say_bye=False, reason="agent connection closed")
 
     def send(self, message: dict[str, Any]) -> None:
+        key = self._pending_key(message)
+        if key:
+            with self._pending_lock:
+                self.pending[key] = str(message.get("type") or "")
         self.writer.write(message)
 
-    def close(self) -> None:
+    def _pending_key(self, message: dict[str, Any]) -> str:
+        kind = str(message.get("type") or "")
+        if kind in PENDING_REQUEST_KINDS:
+            return str(message.get("request_id") or "")
+        if kind in PENDING_ARGUMENT_KINDS:
+            return str(message.get("arg_id") or "")
+        return ""
+
+    def _forget_pending(self, message: dict[str, Any]) -> None:
+        kind = str(message.get("type") or "")
+        if kind == "ARG_ACK":
+            key = str(message.get("arg_id") or "")
+        elif kind in TERMINAL_FRAME_KINDS:
+            key = str(message.get("request_id") or "")
+        else:
+            return
+        if not key:
+            return
+        with self._pending_lock:
+            self.pending.pop(key, None)
+
+    def pending_count(self) -> int:
+        with self._pending_lock:
+            return len(self.pending)
+
+    def _fail_pending(self, reason: str, *, notify: bool) -> None:
+        with self._pending_lock:
+            pending = list(self.pending.items())
+            self.pending.clear()
+        if not notify:
+            return
+        display = protocol.display_code(self.code)
+        for key, kind in pending:
+            is_argument = kind in PENDING_ARGUMENT_KINDS
+            executed = kind in {protocol.EXEC, protocol.OP}
+            message = (
+                f"argument upload interrupted: instance {display} is gone ({reason})"
+                if is_argument
+                else f"instance {display} is gone before replying ({reason})"
+            )
+            frame = {
+                "type": protocol.ERROR,
+                "request_id": key,
+                "status": protocol.STATUS_ERROR,
+                "error": {
+                    "code": "INSTANCE_GONE",
+                    "message": message,
+                    "repr": message,
+                    "retryable": False,
+                    "details": {
+                        "instance": display,
+                        "reason": reason,
+                    },
+                },
+                "executed": executed,
+            }
+            # 客户端可能已经退出；不能因为补错误帧失败而影响 Bridge 清理。
+            with contextlib.suppress(Exception):
+                self.emit(frame)
+
+    def dead_reason(self) -> str | None:
+        if self.closed.is_set():
+            return "agent link is closed"
+        agent = process_alive(self.agent_pid, self.agent_start_ticks)
+        if agent is False:
+            return f"agent pid {self.agent_pid} exited"
+        ciw = process_alive(self.ciw_pid, self.ciw_start_ticks)
+        if ciw is False:
+            return f"CIW pid {self.ciw_pid} exited"
+        return None
+
+    def close(
+        self,
+        *,
+        notify: bool = True,
+        say_bye: bool = False,
+        reason: str = "agent connection closed",
+    ) -> None:
+        with self._close_lock:
+            if self._closed_once:
+                return
+            self._closed_once = True
         self.closed.set()
-        with contextlib.suppress(Exception):
-            self.writer.write({"type": protocol.BYE})
+        if say_bye:
+            # BYE 只是礼貌通知；对端不读时不能让它阻塞清理。
+            with contextlib.suppress(Exception):
+                self.sock.settimeout(0.2)
+                self.writer.write({"type": protocol.BYE})
+        with contextlib.suppress(OSError):
+            self.sock.shutdown(socket.SHUT_RDWR)
         with contextlib.suppress(OSError):
             self.sock.close()
+        # 先断开 Agent 侧，再向客户端补错误；即使客户端暂时不读，
+        # Agent 的 socket 也已经释放。
+        self._fail_pending(reason, notify=notify)
 
 
 class Bridge:
@@ -191,6 +360,12 @@ class Bridge:
         self.links: dict[str, AgentLink] = {}
         self.link_locks: dict[str, threading.Lock] = {}
         self.links_lock = threading.Lock()
+        self._watchdog_stop = threading.Event()
+        self._watchdog = threading.Thread(
+            target=self._watchdog_loop,
+            name="agent-watchdog",
+            daemon=True,
+        )
         self.log = server_log.Logger(
             "bridge",
             self.runtime,
@@ -212,6 +387,7 @@ class Bridge:
         )
         self.stdout.write(protocol.MAGIC)
         self.stdout.flush()
+        self._watchdog.start()
         reader = protocol.FrameReader(self.stdin)
         try:
             while True:
@@ -223,6 +399,8 @@ class Bridge:
         except (OSError, protocol.WireError):
             pass
         finally:
+            self._watchdog_stop.set()
+            self._watchdog.join(timeout=2.0)
             self._close_links()
             self.log.event(
                 "event_bridge_stop",
@@ -275,18 +453,21 @@ class Bridge:
         if link is None:
             self._error(
                 message.get("request_id"),
-                "SESSION_GONE",
+                "INSTANCE_GONE",
                 f"instance {code or '?'} is not available",
+                status=protocol.STATUS_ERROR,
             )
             return True
         try:
             link.send(message)
         except OSError:
-            self._drop(code)
-            self._error(
-                message.get("request_id"),
-                "SESSION_GONE",
-                f"instance {code} closed",
+            # send() 已经把这个请求记入 pending；_drop 会统一补错误，
+            # 不再额外发一帧，避免同一个 request_id 收到两条冲突结果。
+            self._drop(
+                code,
+                reason=f"send to instance {code} failed",
+                notify=True,
+                say_bye=False,
             )
         return True
 
@@ -295,8 +476,7 @@ class Bridge:
         result = []
         for entry in read_instances(self.runtime):
             code = normalize_code(str(entry.get("instance_id") or ""))
-            agent_alive = pid_alive(_as_int(entry.get("pid")))
-            ciw_alive = pid_alive(_as_int(entry.get("ciw_pid")))
+            agent_alive, ciw_alive = entry_alive(entry)
             if not (agent_alive and ciw_alive):
                 continue
             result.append(
@@ -322,6 +502,14 @@ class Bridge:
             link = self.links.get(code)
         if link is not None and not link.closed.is_set():
             return link
+        if link is not None:
+            # 已失效的 Link 不应继续留在表里；先摘掉，避免后续请求复用。
+            self._drop(
+                code,
+                reason="agent link closed",
+                notify=True,
+                say_bye=False,
+            )
         lock = self._lock_for(code)
         with lock:
             link = self.links.get(code)
@@ -330,8 +518,7 @@ class Bridge:
             entry = find_instance(self.runtime, code)
             if entry is None:
                 return None
-            agent_alive = pid_alive(_as_int(entry.get("pid")))
-            ciw_alive = pid_alive(_as_int(entry.get("ciw_pid")))
+            agent_alive, ciw_alive = entry_alive(entry)
             if not (agent_alive and ciw_alive):
                 return None
             try:
@@ -361,6 +548,7 @@ class Bridge:
                 session_id=self.session_id,
                 code=code,
                 agent_pid=link.agent_pid,
+                ciw_pid=link.ciw_pid,
                 agent_log=link.agent_log,
                 agent_log_dir=link.agent_log_dir,
             )
@@ -374,24 +562,58 @@ class Bridge:
                 self.link_locks[code] = lock
             return lock
 
-    def _drop(self, code: str) -> None:
+    def _drop(
+        self,
+        code: str,
+        *,
+        reason: str = "agent link closed",
+        notify: bool = True,
+        say_bye: bool = True,
+    ) -> None:
         with self.links_lock:
             link = self.links.pop(code, None)
         if link is not None:
-            link.close()
+            pending = link.pending_count()
+            link.close(notify=notify, say_bye=say_bye, reason=reason)
             self.log.event(
                 "event_bridge_link_stop",
                 bridge_id=self.bridge_id,
                 session_id=self.session_id,
                 code=code,
+                reason=reason,
+                pending=pending,
             )
 
-    def _error(self, request_id: str | None, code: str, message: str) -> None:
+    def _watchdog_loop(self) -> None:
+        while not self._watchdog_stop.wait(WATCHDOG_INTERVAL):
+            self._watchdog_once()
+
+    def _watchdog_once(self) -> None:
+        with self.links_lock:
+            links = list(self.links.items())
+        for code, link in links:
+            reason = link.dead_reason()
+            if reason is not None:
+                self._drop(
+                    code,
+                    reason=reason,
+                    notify=True,
+                    say_bye=False,
+                )
+
+    def _error(
+        self,
+        request_id: str | None,
+        code: str,
+        message: str,
+        *,
+        status: str = protocol.STATUS_REJECTED,
+    ) -> None:
         self.out.write(
             {
                 "type": protocol.ERROR,
                 "request_id": request_id,
-                "status": protocol.STATUS_REJECTED,
+                "status": status,
                 "error": {"code": code, "message": message, "repr": message},
             }
         )
@@ -401,12 +623,15 @@ class Bridge:
             links = list(self.links.values())
             self.links.clear()
         for link in links:
-            link.close()
+            pending = link.pending_count()
+            link.close(notify=False, say_bye=True, reason="bridge closing")
             self.log.event(
                 "event_bridge_link_stop",
                 bridge_id=self.bridge_id,
                 session_id=self.session_id,
                 code=link.code,
+                reason="bridge closing",
+                pending=pending,
             )
 
 

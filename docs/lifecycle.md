@@ -24,9 +24,24 @@
 ## 断线与会话
 
 - SSH 断开或 Bridge 退出 → 该会话的引用、传输游标与大参数由 Agent/CIW 释放。
-- 已开始的请求返回 `SESSION_GONE` / 传输异常；不会静默重试。
+- 整个 SSH/Bridge 会话断开 → 客户端得到 `SESSION_GONE` / 传输异常。
+- 单个实例在回包前消失 → Bridge 为每个未完成请求补 `INSTANCE_GONE`，不会静默重试。
 - 仍在队列中、尚未开始的请求随会话一起取消，不会在 CIW 上继续执行。
 - 引用、传输游标与大参数的访问权限属于会话，不跨 Bridge 续用。
+- `inst.exec()` 返回 `Result`，错误码为 `INSTANCE_GONE`；`raise_for_status()` 抛
+  `InstanceGone`。结构化接口（`inst.namespace().function` /
+  `inst.namespace().variable` / `SkillObject` 操作）在内部直接抛该异常。
+
+## 实例失联
+
+- Bridge 为每个 AgentLink 记录已转发但未收到终止帧的 `request_id` / `arg_id`。
+  Agent socket 断开时，这些请求立即收到 `INSTANCE_GONE`，而不是等到客户端超时。
+- Bridge 每秒检查一次 Agent/CIW 的 PID 与 `/proc/<pid>/stat` start ticks；发现进程
+  死亡或被 PID 复用，就关闭对应 AgentLink 并走同一失败路径。
+- Agent 在 CIW 管道断开时由自身看门狗退出；本地模式由 Agent socket EOF 结束等待。
+- 这些检查只读 OS 进程状态，不向 CIW 发周期 `PING`，不会干扰用户正在操作的 Virtuoso。
+- Virtuoso 进程还活着但 CIW 卡在模态对话框、死锁或超长操作时，没有可靠“死亡”信号，
+  仍按 `timeout` / `uncertain` 处理。进程存活不等于响应正常。
 
 ## 结果传输与背压
 

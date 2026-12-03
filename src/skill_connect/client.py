@@ -382,6 +382,15 @@ class Client:
                 raise SessionGone("connection closed while waiting for a reply")
             if message.get("request_id") != request_id:
                 continue
+            if message.get("type") == protocol.ERROR:
+                error = message.get("error") or {}
+                raise exception_for(
+                    str(error.get("code", "SKILL_ERROR")),
+                    str(error.get("message", "request failed")),
+                    details=dict(error.get("details") or {}),
+                    request_id=request_id,
+                    retryable=bool(error.get("retryable", False)),
+                )
             if message.get("type") in types:
                 return message
 

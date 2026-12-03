@@ -1,10 +1,14 @@
 import contextlib
 import json
+import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
+
+from fakes.fake_agent import FakeAgentServer
 
 from skill_connect import protocol
 from skill_connect.client import Client
@@ -76,3 +80,64 @@ def test_bridge_lists_and_forwards(stack, tmp_path: Path) -> None:
     names = [event["event"] for event in events]
     assert "event_bridge_start" in names
     assert "event_bridge_link_start" in names
+
+
+def test_bridge_fails_inflight_request_when_agent_disappears(tmp_path: Path) -> None:
+    server = FakeAgentServer()
+    runtime = tmp_path / "runtime"
+    registry = runtime / "instances" / "ABCD2345.json"
+    registry.parent.mkdir(parents=True)
+    registry.write_text(
+        json.dumps(
+            {
+                "instance_id": "ABCD2345",
+                "display": "ABCD-2345",
+                "pid": os.getpid(),
+                "ciw_pid": os.getpid(),
+                "socket": server.address,
+                "state": "active",
+                "start_time": time.time(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "skill_connect.bridge",
+            "--runtime-dir",
+            str(runtime),
+            "--log-dir",
+            str(tmp_path / "bridge-logs"),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    transport = PipeTransport(proc)
+    client = Client._for_transport(transport)
+    try:
+        instance = client.instance("ABCD2345")
+        started = time.monotonic()
+        result = instance._request(
+            {
+                "type": protocol.EXEC,
+                "request_id": protocol.new_request_id(),
+                "instance": instance.display,
+                "code": "1",
+                "expr": "1",
+                "wrap": False,
+                "timeout": 1.0,
+                "queue": True,
+            },
+            timeout=2.0,
+        )
+        elapsed = time.monotonic() - started
+        assert result.error is not None
+        assert result.error.code == "INSTANCE_GONE"
+        assert result.executed is True
+        assert elapsed < 1.5, transport.stderr
+    finally:
+        client.close()
+        server.close()

@@ -36,7 +36,7 @@
 - 嵌套超大 list/string 在父结果中表现为 `$xfer` 占位符；客户端自动 `XFER_GET` 并替换。
 - 大参数由客户端自动分块上传；嵌套的超大 list/string/table 元素会先单独上传，
   父参数里只放 `$arg` 占位符，不会因为单个元素过大而失败。
-- 断线、`SESSION_GONE` 或传输 TTL 到期后不能续传；重新执行即可。
+- 断线、`SESSION_GONE`、`INSTANCE_GONE` 或传输 TTL 到期后不能续传；重新执行即可。
 
 ## SkillTable
 

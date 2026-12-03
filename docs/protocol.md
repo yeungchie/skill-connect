@@ -63,6 +63,21 @@ Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
  "executed":true}
 ```
 
+如果实例在请求回包前消失（Virtuoso/Agent 退出、被杀或连接断开），Bridge 会为每个
+仍未完成的 `request_id` / `arg_id` 补一条 `INSTANCE_GONE`：
+
+```json
+{"type":"ERROR","request_id":"r_...","status":"error",
+ "error":{"code":"INSTANCE_GONE","message":"instance ... is gone before replying",
+          "details":{"instance":"ABCD-2345","reason":"CIW pid 1234 exited"},
+          "retryable":false},
+ "executed":true}
+```
+
+已经转发到 Agent 的 `EXEC` / `OP` 请求 `executed=true`，表示可能已经执行；
+`BUSY` / `QUERY` / `XFER_GET` 与大参数上传中断的 `arg_id` 为 `executed=false`。
+客户端不会自动重试。
+
 ## 结构化值
 
 下图展示值在 CIW、Agent/Bridge、客户端之间的转换分工：SKILL 侧负责编码、引用登记和分块，
@@ -282,14 +297,18 @@ Agent 的 `HELLO`；因此客户端 `HELLO` 不会直接到达 Agent。
 | --- | --- | --- |
 | `ok` | 成功 | 是 |
 | `error` | SKILL 求值错误 | 是 |
+| `error` + `INSTANCE_GONE` | 实例在回包前消失 | 可能 |
 | `busy` | 队列忙，未执行 | 否 |
 | `timeout` | deadline 到期，未执行 | 否 |
 | `uncertain` | 已投递但未按时收到回执 | 可能 |
 | `rejected` | 协议/授权/参数问题 | 否 |
 
+`INSTANCE_GONE` 使用 `status=error`。它表示实例在结果返回前已经不可用，不是
+`uncertain` 的“稍后可以查询”：实例已经消失，`query()` 也不会再有结果。
+
 ## 当前范围
 
 已实现：内联与分块结果、`$ref` / `$xfer` / `$arg`、`ARG_*` 上传、`OP`、`RELEASE`、
-`SkillObject`、`inst.namespace`、`inst.namespace().function` / `inst.namespace().variable`、`SkillPlist`、`DPL`、队列/busy/uncertain 回执。
+`SkillObject`、`inst.namespace`、`inst.namespace().function` / `inst.namespace().variable`、`SkillPlist`、`DPL`、队列/busy/uncertain 回执、实例失联快速失败。
 真实 GUI CIW 等遗留项见 `docs/leftovers.md`。
 

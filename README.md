@@ -226,6 +226,25 @@ print(point.distanceTo(point))
 断开或超时失败时回退到创建时的 `%A` 快照，并带 `*` 标记。
 `point.__skill__.printself()` 可主动获取实时值；结果与快照不同时会更新快照并将对象转为动态。
 
+## 实例失联
+
+如果实例在结果返回前退出、被杀或连接断开，客户端会尽快得到 `INSTANCE_GONE`，
+不会一直等到请求超时：
+
+```python
+result = inst.exec("exit", timeout=5.0)
+result.ok  # False
+result.error.code  # "INSTANCE_GONE"
+result.executed  # True，表示代码可能已经执行
+result.raise_for_status()  # 抛 InstanceGone
+```
+
+`inst.exec()` 仍返回 `Result`，不主动抛异常；`inst.namespace().function...` /
+`inst.namespace().variable...` / `SkillObject` 操作在内部直接抛 `InstanceGone`。
+实例消失后的结果不可恢复，也不会自动重试。
+如果 Virtuoso 进程还活着、只是 CIW 卡住或操作耗时很长，仍按 `timeout` / `uncertain`
+处理，因为这类情况无法和正常长操作可靠区分。
+
 ## CLI
 
 ```bash

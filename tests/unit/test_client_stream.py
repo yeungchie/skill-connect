@@ -5,7 +5,7 @@ import pytest
 
 from skill_connect import protocol
 from skill_connect.client import Client, RemoteRef
-from skill_connect.errors import ProtocolError
+from skill_connect.errors import InstanceGone, ProtocolError, SessionGone, exception_for
 from skill_connect.refs import BoundSymbol, SkillTable, Symbol
 
 
@@ -71,6 +71,54 @@ def test_client_named_remote_constructors() -> None:
     assert alias_client.is_local is False
     assert hostname_client.hostname == "192.0.2.10"
     assert hostname_client.is_local is False
+
+
+def test_instance_gone_is_a_session_gone_subtype() -> None:
+    error = exception_for("INSTANCE_GONE", "instance exited")
+    assert isinstance(error, InstanceGone)
+    assert isinstance(error, SessionGone)
+
+
+def test_wait_for_raises_on_instance_gone_error() -> None:
+    client, _ = _client(
+        {
+            "type": protocol.ERROR,
+            "_req": 0,
+            "status": "error",
+            "error": {
+                "code": "INSTANCE_GONE",
+                "message": "instance exited",
+            },
+        }
+    )
+    client._injected_ready = True
+
+    with pytest.raises(InstanceGone):
+        client.instance("ABCD2345").busy(timeout=0.2)
+
+
+def test_exec_returns_instance_gone_result_without_raising() -> None:
+    client, _ = _client(
+        {
+            "type": protocol.ERROR,
+            "_req": 0,
+            "status": "error",
+            "executed": True,
+            "error": {
+                "code": "INSTANCE_GONE",
+                "message": "instance exited before replying",
+            },
+        }
+    )
+    client._injected_ready = True
+
+    result = client.instance("ABCD2345").exec("exit")
+    assert result.ok is False
+    assert result.error is not None
+    assert result.error.code == "INSTANCE_GONE"
+    assert result.executed is True
+    with pytest.raises(InstanceGone):
+        result.raise_for_status()
 
 
 def test_handshake_records_server_version() -> None:

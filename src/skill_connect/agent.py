@@ -226,6 +226,7 @@ def runtime_dir() -> Path:
 
 
 def pid_alive(pid: int) -> bool:
+    """Best-effort liveness check; permission errors mean "unknown, assume alive"."""
     if pid <= 0:
         return False
     if os.name == "nt":
@@ -233,13 +234,17 @@ def pid_alive(pid: int) -> bool:
 
         handle = ctypes.windll.kernel32.OpenProcess(0x1000, 0, pid)
         if not handle:
-            return False
+            return ctypes.windll.kernel32.GetLastError() == 5
         ctypes.windll.kernel32.CloseHandle(handle)
         return True
     try:
         os.kill(pid, 0)
-    except OSError:
+    except ProcessLookupError:
         return False
+    except PermissionError:
+        return True
+    except OSError:
+        return True
     return True
 
 
@@ -568,6 +573,7 @@ class Agent:
         self._agent_start_ticks = process_start_ticks(self.pid)
         self._created_at = time.time()
         self.ciw_pid = ciw_pid or os.getppid()
+        self._ciw_start_ticks = process_start_ticks(self.ciw_pid)
         self.workdir = os.getcwd()
         self.label = label or f"{Path(self.workdir).name or 'ciw'}#{self.ciw_pid}"
         self.runtime = runtime or runtime_dir()
@@ -620,6 +626,7 @@ class Agent:
                     "label": self.label,
                     "pid": self.pid,
                     "ciw_pid": self.ciw_pid,
+                    "ciw_start_ticks": self._ciw_start_ticks,
                     "workdir": self.workdir,
                     "socket": self.socket_path,
                     "runtime": str(self.runtime),
@@ -832,6 +839,7 @@ class Agent:
             "agent_pid": self.pid,
             "agent_start_ticks": self._agent_start_ticks,
             "ciw_pid": self.ciw_pid,
+            "ciw_start_ticks": self._ciw_start_ticks,
             "state": state,
             "created_at": self._created_at,
             "start_time": time.time(),
@@ -853,7 +861,7 @@ class Agent:
         with contextlib.suppress(FileNotFoundError):
             (self.runtime / "sockets" / f"{code}.sock").unlink()
 
-    def _cleanup(self) -> None:
+    def _cleanup(self, *, reason: str = "shutdown") -> None:
         if self.stopping.is_set():
             return
         self.stopping.set()
@@ -862,7 +870,7 @@ class Agent:
                 "event_agent_stop",
                 code=self.code,
                 display=self.display,
-                reason="shutdown",
+                reason=reason,
             )
             self.log.close()
             self.log = None
@@ -904,12 +912,20 @@ class Agent:
                 self.server.shutdown(socket.SHUT_RDWR)
         self._cleanup()
 
+    def _ciw_alive(self) -> bool:
+        if not pid_alive(self.ciw_pid):
+            return False
+        if self._ciw_start_ticks is None:
+            return True
+        current = process_start_ticks(self.ciw_pid)
+        return current is None or current == self._ciw_start_ticks
+
     def _watch_ciw(self) -> None:
         # Virtuoso 退出时内核会关闭 CIW 管道；PID 检查是管道未及时断开的兜底。
         # 任一命中就清理注册表/socket 并退出，避免留下孤儿 Agent。
         while not self.stopping.wait(2.0):
-            if self.ciw._closed.is_set() or not pid_alive(self.ciw_pid):
-                self._cleanup()
+            if self.ciw._closed.is_set() or not self._ciw_alive():
+                self._cleanup(reason="ciw_gone")
                 os._exit(0)
 
     def _serve(self) -> None:

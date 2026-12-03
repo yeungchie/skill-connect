@@ -61,6 +61,12 @@ class SessionGone(SkillConnectError):
     code = "SESSION_GONE"
 
 
+class InstanceGone(SessionGone):
+    """The instance disappeared before the request could produce a result."""
+
+    code = "INSTANCE_GONE"
+
+
 class InstanceNotFound(SkillConnectError):
     code = "INSTANCE_NOT_FOUND"
 
@@ -145,6 +151,7 @@ _BY_CODE: dict[str, type[SkillConnectError]] = {
         TransportError,
         ConnectionClosed,
         SessionGone,
+        InstanceGone,
         InstanceNotFound,
         AmbiguousInstance,
         NamespaceNotFound,
