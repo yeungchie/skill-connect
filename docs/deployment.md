@@ -77,8 +77,9 @@ ycSkillConnect::Start()
 
 `load.il` 只加载定义，不会自动启动 Agent；需要时再调用 `Start`，可用
 `?script`、`?label`、`?code`、`?transport`、`?runtime` 自定义，停止用 `Stop()`。
-省略 `?code` 时复用本 Virtuoso 上一次成功启动的 code，首次由 `DefaultCode()`/`Start()` 生成。
-只想先获取 code、暂不启动时用 `ycSkillConnect::DefaultCode()`。
+省略 `?code` 时由 Agent 生成 8 位 code，并在启动后随 HELLO 打印；再次 `Start()`
+会得到新的 code。显式指定的 code 在同一服务端用户的存活实例之间必须唯一，
+冲突时 Agent 报 `CODE_IN_USE`。
 
 `Start` 成功后 CIW 会打印：
 

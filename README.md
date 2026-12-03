@@ -59,16 +59,9 @@ ycSkillConnect::Start(?label "proj_a" ?code "ABCD2345" ?transport "unix")
 ycSkillConnect::Stop()
 ```
 
-需要先拿到 code、稍后再启动时：
-
-```lisp
-code = ycSkillConnect::DefaultCode()  ; 只获取/分配，不启动 Agent
-ycSkillConnect::Start()        ; 复用同一个 code
-```
-
-省略 `?code` 时，同一个 Virtuoso/CIW 会复用上一次成功启动的 code；首次由
-`DefaultCode()` 或 `Start()` 生成。不同 Virtuoso 各自维护自己的默认 code。显式指定时用 4–16 位
-字母或数字（可带连字符）。
+省略 `?code` 时由 Agent 生成 8 位 code，并在启动后随 HELLO 打印；同一个 CIW
+再次 `Start()` 会得到新的 code。显式指定时用 4–16 位字母或数字（可带连字符）；
+同一个服务端用户下已存活的 code 不能重复使用，冲突时 Agent 报 `CODE_IN_USE`。
 
 常用安装参数：
 

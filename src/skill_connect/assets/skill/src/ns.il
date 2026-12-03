@@ -97,11 +97,9 @@ addToNamespace("ycSkillConnect"
         _ycSkillConnectArgs
 
         ; bootstrap.il
-        DefaultCode
         Start
         Stop
         _CiwPid
-        _NewDefaultCode
         _Start
         _HandleLine
         _AfterSpaces
@@ -109,7 +107,6 @@ addToNamespace("ycSkillConnect"
         _SendLine
         _ycSkillConnectJob
         _ycSkillConnectHello
-        _ycSkillConnectDefaultCode
         _ycSkillConnectScript
     ))
 )

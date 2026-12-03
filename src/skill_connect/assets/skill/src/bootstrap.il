@@ -7,9 +7,6 @@ unless(boundp('_ycSkillConnectJob)
 unless(boundp('_ycSkillConnectHello)
     _ycSkillConnectHello = nil
 )
-unless(boundp('_ycSkillConnectDefaultCode)
-    _ycSkillConnectDefaultCode = nil
-)
 _ycSkillConnectScript = nil
 
 
@@ -72,10 +69,6 @@ procedure(_OnHello(t_json "t")  ; -> t
             error("skill-connect: cannot decode agent HELLO")
         )
         _ycSkillConnectHello = car(g_hello)
-        ; 记住本 Virtuoso 的默认 code：首次由 Agent 随机生成，后续 Start 复用。
-        when(_ycSkillConnectHello["code"]
-            _ycSkillConnectDefaultCode = _ycSkillConnectHello["code"]
-        )
         printf("[skill-connect] instance ready\n")
         printf("  code  : %s\n" _ycSkillConnectHello["instance"])
         printf("  label : %s\n" _ycSkillConnectHello["label"])
@@ -171,40 +164,6 @@ procedure(_CiwPid()  ; -> str
 )
 
 
-procedure(_NewDefaultCode()  ; -> str
-    ; 生成 8 位实例 code；字符集避开 I/O/0/1，降低人工抄写歧义。
-    ;
-    ; **返回**
-    ;   (str) - 8 位 code
-    let((alphabet code seed value)
-        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        code = ""
-        seed = remainder(_Now() + atoi(_CiwPid()) 1000003)
-        for(i 1 8
-            value = car(errset(random() nil))
-            unless(fixp(value) value = 0)
-            when(value < 0 value = 0 - value)
-            value = remainder(value + seed + i 32)
-            code = strcat(code substring(alphabet value + 1 1))
-        )
-        code
-    )
-)
-
-
-procedure(DefaultCode()  ; -> str
-    ; 返回本 CIW 的默认实例 code；尚未生成时生成但不启动 Agent。
-    ; 需要自定义时把它传给 Start(?code "...")，并会成为新的默认值。
-    ;
-    ; **返回**
-    ;   (str) - 8 位实例 code
-    unless(_ycSkillConnectDefaultCode
-        _ycSkillConnectDefaultCode = _NewDefaultCode()
-    )
-    _ycSkillConnectDefaultCode
-)
-
-
 procedure(_Start(l_args "l")  ; -> AsyncJob
     ; 启动 Agent；已有活动任务时先终止旧 Agent。
     ;
@@ -238,7 +197,7 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
     ; **参数**
     ;   ?script     (str|nil) - run-agent.sh 路径；默认取 SKILL_CONNECT_AGENT_SCRIPT 或安装目录
     ;   ?label      (str|nil) - 实例标签；默认 <cwd>#<ciw-pid>
-    ;   ?code       (str|nil) - 实例 code；省略时用 DefaultCode() 的默认值
+    ;   ?code       (str|nil) - 实例 code；省略时由 Agent 生成并随 HELLO 返回
     ;   ?transport  (str|nil) - unix 或 tcp；默认 unix
     ;   ?runtime    (str|nil) - runtime 目录绝对路径；默认由 Agent 决定
     ;
@@ -260,10 +219,6 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
             unless(pcreMatchp("^[A-Za-z0-9]{4,16}$" bare)
                 error("ycSkillConnect::Start: code must be 4-16 letters or digits (hyphens allowed)")
             )
-            _ycSkillConnectDefaultCode = code
-        )
-        unless(code
-            code = _ycSkillConnectDefaultCode
         )
         args = tconc(nil "sh")
         args = tconc(args script_path)

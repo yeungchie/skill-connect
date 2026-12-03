@@ -88,7 +88,7 @@
   <text class="box-title" x="1180" y="160">CIW / SKILL</text>
   <text class="body" x="1180" y="187">ycSkillConnect</text>
   <text class="body" x="1180" y="209">load.il：只加载定义</text>
-  <text class="body" x="1180" y="231">Start / Stop / DefaultCode</text>
+  <text class="body" x="1180" y="231">Start / Stop</text>
   <text class="body" x="1180" y="253">exec / op / 引用表</text>
   <text class="small" x="1180" y="283">子进程 stdin/stdout 行协议</text>
 
@@ -167,8 +167,8 @@
   <text class="body" x="78" y="1078">只加载定义，不启动</text>
 
   <rect class="box step" x="330" y="1025" width="200" height="75" rx="10"/>
-  <text class="box-title" x="348" y="1053">DefaultCode()</text>
-  <text class="body" x="348" y="1078">获取 / 分配默认 code</text>
+  <text class="box-title" x="348" y="1053">Agent 生成 code</text>
+  <text class="body" x="348" y="1078">HELLO 返回最终 code</text>
 
   <rect class="box step" x="600" y="1025" width="200" height="75" rx="10"/>
   <text class="box-title" x="618" y="1053">Start()</text>

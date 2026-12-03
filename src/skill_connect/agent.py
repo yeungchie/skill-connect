@@ -12,6 +12,7 @@ import contextlib
 import json
 import os
 import queue
+import re
 import secrets
 import signal
 import socket
@@ -33,10 +34,28 @@ else:  # pragma: no cover - exercised by installed script mode
 
 VERSION = "0.1.0"
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+CODE_PATTERN = re.compile(r"^[A-Z0-9]{4,16}$")
+CODE_ATTEMPTS = 16
+STARTING_GRACE = 10.0
+LEGACY_MAX_AGE = 7 * 24 * 60 * 60
 RECEIPT_LIMIT = 100
 RECEIPT_TTL = 600.0
 CIW_GRACE = 2.0
 MAX_JOBS = 256
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows test hosts
+    fcntl = None
+
+try:
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX hosts
+    msvcrt = None
+
+_FLOCK = getattr(fcntl, "flock", None) if fcntl is not None else None
+_LOCK_EX = getattr(fcntl, "LOCK_EX", 0) if fcntl is not None else 0
+_LOCK_UN = getattr(fcntl, "LOCK_UN", 0) if fcntl is not None else 0
 
 
 def make_code() -> str:
@@ -45,6 +64,85 @@ def make_code() -> str:
 
 def normalize_code(code: str) -> str:
     return code.replace("-", "").replace(" ", "").upper()
+
+
+class AgentStartError(RuntimeError):
+    """Startup failure that should be reported without a traceback."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _lock_fd(fd: int) -> None:
+    # 服务端只部署 Linux，但测试会在 Windows 上跑；两边都提供进程级互斥。
+    if _FLOCK is not None:
+        _FLOCK(fd, _LOCK_EX)
+        return
+    if msvcrt is not None:  # pragma: no cover - Windows test hosts
+        if os.fstat(fd).st_size == 0:
+            os.write(fd, b"\0")
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+
+
+def _unlock_fd(fd: int) -> None:
+    if _FLOCK is not None:
+        _FLOCK(fd, _LOCK_UN)
+        return
+    if msvcrt is not None:  # pragma: no cover - Windows test hosts
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+
+def process_start_ticks(pid: int) -> int | None:
+    """Read /proc/<pid>/stat field 22 so a recycled PID is not mistaken for the Agent."""
+    try:
+        text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    end = text.rfind(")")
+    if end < 0:
+        return None
+    fields = text[end + 2 :].split()
+    try:
+        return int(fields[19])
+    except (IndexError, ValueError):
+        return None
+
+
+def _read_registry(path: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _registry_is_stale(data: dict[str, Any]) -> bool:
+    """Decide whether an existing registry entry can be replaced safely."""
+    try:
+        pid = int(data.get("pid") or 0)
+    except (TypeError, ValueError):
+        return True
+    if pid <= 0 or not pid_alive(pid):
+        return True
+    recorded = data.get("agent_start_ticks")
+    if recorded is not None:
+        current = process_start_ticks(pid)
+        try:
+            if current is not None and int(recorded) != current:
+                return True
+        except (TypeError, ValueError):
+            return True
+    try:
+        created = float(data.get("created_at") or data.get("start_time") or 0)
+    except (TypeError, ValueError):
+        created = 0.0
+    if data.get("state") == "starting" and time.time() - created < STARTING_GRACE:
+        # 启动中的实例有短 grace，避免并发启动互相把占位当 stale 删除。
+        return False
+    return bool(recorded is None and time.time() - created > LEGACY_MAX_AGE)
 
 
 def _total_or_none(total: object) -> int | None:
@@ -401,9 +499,14 @@ class Agent:
         code: str | None = None,
         ciw_pid: int | None = None,
     ) -> None:
-        self.code = normalize_code(code or make_code())
-        self.display = protocol.display_code(self.code)
+        requested = normalize_code(code) if code else None
+        # 显式 code 先记住，真正的唯一性裁决要等 start() 在 flock 内完成。
+        self.requested_code = requested
+        self.code = requested or ""
+        self.display = protocol.display_code(self.code) if self.code else ""
         self.pid = os.getpid()
+        self._agent_start_ticks = process_start_ticks(self.pid)
+        self._created_at = time.time()
         self.ciw_pid = ciw_pid or os.getppid()
         self.workdir = os.getcwd()
         self.label = label or f"{Path(self.workdir).name or 'ciw'}#{self.ciw_pid}"
@@ -422,20 +525,19 @@ class Agent:
         self._transfers: dict[str, dict[str, Any]] = {}
         self.socket_path = ""
         self.server: socket.socket | None = None
-        self._instance_file = self.runtime / "instances" / f"{self.code}.json"
+        self._instance_file: Path | None = None
 
     # ---------- lifecycle ----------
 
     def start(self) -> None:
         _mkdir(self.runtime / "instances")
         _mkdir(self.runtime / "sockets")
+        self._open_instance()
         self.ciw.on_shutdown = self._shutdown
         self.ciw.on_xfer_begin = self._xfer_begin
         self.ciw.on_xfer_data = self._xfer_data
         self.ciw.on_xfer_end = self._xfer_end
         self.ciw.start()
-        self.server = self._listen()
-        self._write_registry()
         self.ciw.send_line(
             "HELLO "
             + json.dumps(
@@ -459,6 +561,77 @@ class Agent:
         threading.Thread(target=self._watch_ciw, name="ciw-watch", daemon=True).start()
         self._serve()
 
+    def _open_instance(self) -> None:
+        """Reserve the CODE, bind the socket and publish state=active under one lock."""
+        _mkdir(self.runtime / "instances")
+        _mkdir(self.runtime / "sockets")
+        lock_path = self.runtime / "instances" / ".lock"
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            with contextlib.suppress(OSError):
+                os.chmod(lock_path, 0o600)
+            _lock_fd(fd)
+            try:
+                self._resolve_code_locked()
+                # state=starting 占位先落盘，其他 Agent 在 grace 内不会把它当 stale。
+                self._write_registry("starting")
+                try:
+                    self.server = self._listen()
+                except Exception:
+                    self._remove_instance_files(self.code)
+                    raise
+                self._write_registry("active")
+            finally:
+                _unlock_fd(fd)
+        finally:
+            os.close(fd)
+
+    def _resolve_code_locked(self) -> None:
+        if self.requested_code is not None:
+            if not CODE_PATTERN.match(self.requested_code):
+                raise AgentStartError(
+                    "INVALID_CODE",
+                    "code must be 4-16 letters or digits (hyphens allowed): "
+                    f"{self.requested_code!r}",
+                )
+            self._claim_code(self.requested_code, explicit=True)
+            return
+        for _ in range(CODE_ATTEMPTS):
+            candidate = make_code()
+            if self._claim_code(candidate, explicit=False):
+                return
+        raise AgentStartError(
+            "CODE_CONFLICT",
+            f"could not allocate a unique instance code after {CODE_ATTEMPTS} attempts",
+        )
+
+    def _claim_code(self, code: str, *, explicit: bool) -> bool:
+        path = self.runtime / "instances" / f"{code}.json"
+        data = _read_registry(path)
+        if data is None:
+            self._set_code(code)
+            return True
+        if not _registry_is_stale(data):
+            if explicit:
+                raise AgentStartError(
+                    "CODE_IN_USE",
+                    f"code {protocol.display_code(code)} is already in use "
+                    f"by pid {data.get('pid')}",
+                )
+            return False
+        # 显式 code 或随机候选命中 stale 文件时，先清掉旧注册表和 socket 再复用。
+        self._remove_instance_files(code)
+        self._set_code(code)
+        return True
+
+    def _set_code(self, code: str) -> None:
+        self.code = code
+        self.display = protocol.display_code(code)
+        self._instance_file = self.runtime / "instances" / f"{code}.json"
+        if self.transport != "tcp":
+            # unix socket 路径在 bind 前就能确定，starting 占位里直接写上真实地址。
+            self.socket_path = str(self.runtime / "sockets" / f"{code}.sock")
+
     def _listen(self) -> socket.socket:
         if self.transport == "tcp":
             server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -478,13 +651,18 @@ class Agent:
         server.listen(16)
         return server
 
-    def _write_registry(self) -> None:
+    def _write_registry(self, state: str) -> None:
+        assert self._instance_file is not None
         data = {
             "instance_id": self.code,
             "display": self.display,
             "label": self.label,
             "pid": self.pid,
+            "agent_pid": self.pid,
+            "agent_start_ticks": self._agent_start_ticks,
             "ciw_pid": self.ciw_pid,
+            "state": state,
+            "created_at": self._created_at,
             "start_time": time.time(),
             "workdir": self.workdir,
             "socket": self.socket_path,
@@ -498,19 +676,46 @@ class Agent:
             tmp.chmod(0o600)
         os.replace(tmp, self._instance_file)
 
+    def _remove_instance_files(self, code: str) -> None:
+        with contextlib.suppress(FileNotFoundError):
+            (self.runtime / "instances" / f"{code}.json").unlink()
+        with contextlib.suppress(FileNotFoundError):
+            (self.runtime / "sockets" / f"{code}.sock").unlink()
+
     def _cleanup(self) -> None:
         if self.stopping.is_set():
             return
         self.stopping.set()
         # 先摘掉实例注册，Bridge/CLI 之后就不会再发现这个 Agent。
-        with contextlib.suppress(FileNotFoundError):
-            self._instance_file.unlink()
+        # 只删属于自己的条目：极端情况下同一路径可能已被新一轮启动接管。
+        if self._instance_file is not None and self._owns_registry():
+            with contextlib.suppress(FileNotFoundError):
+                self._instance_file.unlink()
         if self.transport == "unix":
             with contextlib.suppress(FileNotFoundError):
                 Path(self.socket_path).unlink()
         if self.server is not None:
             with contextlib.suppress(OSError):
                 self.server.close()
+
+    def _owns_registry(self) -> bool:
+        assert self._instance_file is not None
+        data = _read_registry(self._instance_file)
+        if data is None:
+            return False
+        try:
+            pid = int(data.get("pid") or 0)
+        except (TypeError, ValueError):
+            return False
+        if pid != self.pid:
+            return False
+        recorded = data.get("agent_start_ticks")
+        if recorded is None or self._agent_start_ticks is None:
+            return True
+        try:
+            return int(recorded) == self._agent_start_ticks
+        except (TypeError, ValueError):
+            return False
 
     def _shutdown(self) -> None:
         # CIW 主动 Stop：先唤醒阻塞在 accept() 的 _serve，再统一清理。
@@ -1107,6 +1312,9 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGINT, _graceful)
     try:
         agent.start()
+    except AgentStartError as exc:
+        print(f"skill-connect agent: {exc.code}: {exc}", file=sys.stderr)
+        return 2
     except KeyboardInterrupt:
         pass
     finally:
