@@ -1,4 +1,5 @@
 import contextlib
+import json
 import subprocess
 import sys
 import threading
@@ -51,6 +52,8 @@ def test_bridge_lists_and_forwards(stack, tmp_path: Path) -> None:
             "skill_connect.bridge",
             "--runtime-dir",
             str(agent.runtime),
+            "--log-dir",
+            str(tmp_path / "bridge-logs"),
         ],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -66,3 +69,10 @@ def test_bridge_lists_and_forwards(stack, tmp_path: Path) -> None:
         assert result.value == 3
     finally:
         client.close()
+
+    logs = list((tmp_path / "bridge-logs").rglob("bridge-*.jsonl"))
+    assert logs
+    events = [json.loads(line) for line in logs[0].read_text(encoding="utf-8").splitlines()]
+    names = [event["event"] for event in events]
+    assert "event_bridge_start" in names
+    assert "event_bridge_link_start" in names

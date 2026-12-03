@@ -8,6 +8,7 @@ import argparse
 import contextlib
 import json
 import os
+import secrets
 import socket
 import sys
 import threading
@@ -16,11 +17,12 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 if __package__:
-    from . import protocol
+    from . import protocol, server_log
 else:  # pragma: no cover - installed script mode
     from importlib import import_module
 
     protocol = import_module("protocol")
+    server_log = import_module("server_log")
 
 VERSION = "0.1.0"
 
@@ -104,6 +106,10 @@ class AgentLink:
         session_id: str,
         inline: int,
         emit: Callable[[dict[str, Any]], None],
+        *,
+        bridge_id: str = "",
+        bridge_log: str = "",
+        bridge_log_dir: str = "",
     ) -> None:
         address = str(entry.get("socket") or "")
         if not address:
@@ -115,17 +121,27 @@ class AgentLink:
         self.writer = protocol.FrameWriter(self.sock.makefile("wb"), lock=threading.Lock())
         self.emit = emit
         self.closed = threading.Event()
+        self.agent_log = ""
+        self.agent_log_dir = ""
+        self.agent_pid: Any = None
         self.writer.write(
             {
                 "type": protocol.HELLO,
                 "protocol": protocol.PROTOCOL_VERSION,
                 "session_id": session_id,
                 "inline": inline,
+                "bridge_id": bridge_id,
+                "bridge_pid": os.getpid(),
+                "bridge_log": bridge_log,
+                "bridge_log_dir": bridge_log_dir,
             }
         )
         reply = self.reader.read()
         if reply is None or reply.get("type") != protocol.HELLO_ACK:
             raise OSError(f"agent {self.code} refused the handshake")
+        self.agent_log = str(reply.get("agent_log") or "")
+        self.agent_log_dir = str(reply.get("agent_log_dir") or "")
+        self.agent_pid = reply.get("agent_pid")
         self.thread = threading.Thread(target=self._read_loop, name="agent-reader", daemon=True)
         self.thread.start()
 
@@ -159,19 +175,41 @@ class Bridge:
         stdout: BinaryIO,
         *,
         runtime: Path | None = None,
+        log_dir: str | None = None,
+        log_level: str | None = None,
+        log_max_bytes: int | None = None,
+        group_read: bool | None = None,
     ) -> None:
         self.stdin = stdin
         self.stdout = stdout
         self.runtime = runtime or default_runtime_dir()
         self.session_id = protocol.new_session_id()
+        self.bridge_id = "b_" + secrets.token_hex(6)
         self.inline = protocol.DEFAULT_INLINE_BUDGET
         self._write_lock = threading.Lock()
         self.out = protocol.FrameWriter(stdout, lock=self._write_lock)
         self.links: dict[str, AgentLink] = {}
         self.link_locks: dict[str, threading.Lock] = {}
         self.links_lock = threading.Lock()
+        self.log = server_log.Logger(
+            "bridge",
+            self.runtime,
+            log_dir=log_dir,
+            level=log_level,
+            max_bytes=log_max_bytes,
+            group_read=group_read,
+            prefix=("bridges", f"bridge-{os.getpid()}"),
+            version=VERSION,
+            protocol=protocol.PROTOCOL_VERSION,
+        )
 
     def run(self) -> None:
+        self.log.event(
+            "event_bridge_start",
+            bridge_id=self.bridge_id,
+            session_id=self.session_id,
+            runtime=str(self.runtime),
+        )
         self.stdout.write(protocol.MAGIC)
         self.stdout.flush()
         reader = protocol.FrameReader(self.stdin)
@@ -186,6 +224,12 @@ class Bridge:
             pass
         finally:
             self._close_links()
+            self.log.event(
+                "event_bridge_stop",
+                bridge_id=self.bridge_id,
+                session_id=self.session_id,
+            )
+            self.log.close()
 
     def _handle(self, message: dict[str, Any]) -> bool:
         kind = message.get("type")
@@ -203,10 +247,19 @@ class Bridge:
                     "session_id": self.session_id,
                     "max_frame": protocol.DEFAULT_MAX_FRAME,
                     "inline": self.inline,
+                    "bridge_id": self.bridge_id,
+                    "bridge_log": self.log.log_file,
+                    "bridge_log_dir": self.log.log_dir,
                 }
             )
             return True
         if kind == protocol.LIST:
+            self.log.event(
+                "event_bridge_list",
+                level="debug",
+                bridge_id=self.bridge_id,
+                session_id=self.session_id,
+            )
             self.out.write(
                 {
                     "type": protocol.LIST_RESULT,
@@ -282,11 +335,35 @@ class Bridge:
             if not (agent_alive and ciw_alive):
                 return None
             try:
-                link = AgentLink(entry, self.session_id, self.inline, self.out.write)
+                link = AgentLink(
+                    entry,
+                    self.session_id,
+                    self.inline,
+                    self.out.write,
+                    bridge_id=self.bridge_id,
+                    bridge_log=self.log.log_file,
+                    bridge_log_dir=self.log.log_dir,
+                )
             except OSError:
+                self.log.event(
+                    "event_bridge_link_failed",
+                    level="warning",
+                    bridge_id=self.bridge_id,
+                    session_id=self.session_id,
+                    code=code,
+                )
                 return None
             with self.links_lock:
                 self.links[code] = link
+            self.log.event(
+                "event_bridge_link_start",
+                bridge_id=self.bridge_id,
+                session_id=self.session_id,
+                code=code,
+                agent_pid=link.agent_pid,
+                agent_log=link.agent_log,
+                agent_log_dir=link.agent_log_dir,
+            )
             return link
 
     def _lock_for(self, code: str) -> threading.Lock:
@@ -302,6 +379,12 @@ class Bridge:
             link = self.links.pop(code, None)
         if link is not None:
             link.close()
+            self.log.event(
+                "event_bridge_link_stop",
+                bridge_id=self.bridge_id,
+                session_id=self.session_id,
+                code=code,
+            )
 
     def _error(self, request_id: str | None, code: str, message: str) -> None:
         self.out.write(
@@ -319,6 +402,12 @@ class Bridge:
             self.links.clear()
         for link in links:
             link.close()
+            self.log.event(
+                "event_bridge_link_stop",
+                bridge_id=self.bridge_id,
+                session_id=self.session_id,
+                code=link.code,
+            )
 
 
 def _as_int(value: Any) -> int | None:
@@ -331,11 +420,24 @@ def _as_int(value: Any) -> int | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="skill-connect Bridge")
     parser.add_argument("--runtime-dir", default=None)
+    parser.add_argument("--log-dir", default=None)
+    parser.add_argument("--log-level", default=None)
+    parser.add_argument("--log-max-bytes", type=int, default=None)
+    parser.add_argument(
+        "--no-group-read",
+        dest="group_read",
+        action="store_false",
+        default=None,
+    )
     args = parser.parse_args(argv)
     Bridge(
         sys.stdin.buffer,
         sys.stdout.buffer,
         runtime=Path(args.runtime_dir) if args.runtime_dir else None,
+        log_dir=args.log_dir,
+        log_level=args.log_level,
+        log_max_bytes=args.log_max_bytes,
+        group_read=args.group_read,
     ).run()
     return 0
 

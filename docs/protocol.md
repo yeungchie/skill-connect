@@ -39,10 +39,14 @@ Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
   "request_id": "r_...",
   "instance": "7K4M-2XQ9",
   "code": "progn(\n1 + 2\n)",
+  "expr": "1 + 2",
   "timeout": 5.0,
   "queue": true
 }
 ```
+
+`code` 是实际交给 CIW `evalstring` 的正文，`expr` 是客户端原始表达式（日志里的
+`skill_expr` 用它）；旧客户端没有 `expr` 时，Agent 退回记录 `code`。
 
 `RES_DATA`：
 
@@ -232,6 +236,7 @@ ARG_CHUNK <arg_id> <seq> <session_id> <json>
 ARG_END <arg_id> <session_id>
 RELEASE <ref_id> <session_id>
 RELEASE_SESSION <session_id>
+STATUS <request_id>
 ```
 
 CIW → Agent：
@@ -246,9 +251,21 @@ XFER_END <xfer_id>
 XFER_ERR <xfer_id> <json>
 ARG_ACK <arg_id> <seq>
 ARG_ERR <arg_id> <json>
+STATUS_RESULT <request_id> <json>
+CODE <request_id> <json>
 ```
 
 `EXEC` 的 JSON 是 `{"code":"...","wrap":false,"session":"s_..."}`。CIW 端用 `ycDateTime::Current()->epoch()` 做秒级 deadline 粗检。
+
+`CODE` 是 OP 日志附加信息：`{"expr":"...","code":"...","source":"generated",
+"execution":"evalstring|direct","lookup":"...","op":"..."}`；`log_code` 关闭时 SKILL
+不发该行，Agent 也按自身开关丢弃。`STATUS_RESULT` 返回 `queueDepth`、`runningRequest`
+与 `state`。
+
+Agent 的 HELLO 额外带 `runtime`、`transport`、`state`、`started_at`、`log_code`、
+`log_dir`、`log_file`、`log_level`；Bridge 发给 Agent 的 HELLO 带
+`bridge_id`/`bridge_pid`/`bridge_log`/`bridge_log_dir`。HELLO_ACK 返回
+`agent_log`/`agent_log_dir`/`agent_pid`/`log_code`。
 
 `INLINE` 由 Agent 在 `HELLO` 后按会话下发，设置该会话的结果内联预算（4 KiB–4 MiB）；
 未下发时用默认 256 KiB。预算只决定结果走 `RES_DATA` 还是 `RES_BEGIN` 分块，不影响正确性。

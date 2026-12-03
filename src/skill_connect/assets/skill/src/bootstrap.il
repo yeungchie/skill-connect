@@ -7,6 +7,15 @@ unless(boundp('_ycSkillConnectJob)
 unless(boundp('_ycSkillConnectHello)
     _ycSkillConnectHello = nil
 )
+unless(boundp('_ycSkillConnectLogCode)
+    _ycSkillConnectLogCode = nil
+)
+unless(boundp('_ycSkillConnectStatusId)
+    _ycSkillConnectStatusId = nil
+)
+unless(boundp('_ycSkillConnectStatusReply)
+    _ycSkillConnectStatusReply = nil
+)
 _ycSkillConnectScript = nil
 
 
@@ -55,6 +64,23 @@ procedure(_AfterSpaces(t_line n_count "tx")  ; -> str
 )
 
 
+procedure(_JsonBool(g_value "g")  ; -> t | nil
+    ; 把 JSON 解码的布尔/空值哨兵折算为 SKILL 的 t/nil。
+    ;
+    ; **参数**
+    ;   g_value  (any) - JSON 解码值
+    ;
+    ; **返回**
+    ;   (t|nil) - 折算结果
+    cond(
+        (g_value == ycCodec:::True t)
+        (g_value == ycCodec:::False nil)
+        (g_value == ycCodec:::Null nil)
+        (t g_value)
+    )
+)
+
+
 procedure(_OnHello(t_json "t")  ; -> t
     ; 处理 Agent 的 HELLO 并打印实例信息。
     ;
@@ -69,6 +95,11 @@ procedure(_OnHello(t_json "t")  ; -> t
             error("skill-connect: cannot decode agent HELLO")
         )
         _ycSkillConnectHello = car(g_hello)
+        _ycSkillConnectLogCode = _JsonBool(if(
+            _ycSkillConnectHello["log_code"] == ycCodec:::Missing
+            nil
+            _ycSkillConnectHello["log_code"]
+        ))
         printf("[skill-connect] instance ready\n")
         printf("  code  : %s\n" _ycSkillConnectHello["instance"])
         printf("  label : %s\n" _ycSkillConnectHello["label"])
@@ -142,6 +173,13 @@ procedure(_HandleLine(t_line "t")  ; -> t
             ("RELEASE_SESSION"
                 _ReleaseSession(_AfterSpaces(t_body 1))
             )
+            ("STATUS_RESULT"
+                _ycSkillConnectStatusId = nth(1 l_parts)
+                _ycSkillConnectStatusReply = car(errset(
+                    ycJson::Decode(_AfterSpaces(t_body 2))
+                    nil
+                ))
+            )
             (t nil)
         )
         t
@@ -190,7 +228,7 @@ procedure(_Start(l_args "l")  ; -> AsyncJob
 )
 
 
-procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runtime nil) "ggggg")  ; -> AsyncJob
+procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runtime nil) (logDir nil) (logLevel nil) (logMaxBytes nil) (logCode t) "ggggggggg")  ; -> AsyncJob
     ; 显式启动当前 CIW 的 Agent。
     ; 重复调用不会自动重启；需要换参数时先调用 Stop()。
     ;
@@ -200,6 +238,10 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
     ;   ?code       (str|nil) - 实例 code；省略时由 Agent 生成并随 HELLO 返回
     ;   ?transport  (str|nil) - unix 或 tcp；默认 unix
     ;   ?runtime    (str|nil) - runtime 目录绝对路径；默认由 Agent 决定
+    ;   ?logDir      (str|nil) - 日志根目录；默认 ~/.skill-connect/logs
+    ;   ?logLevel    (str|nil) - debug / info / warning / error；默认 info
+    ;   ?logMaxBytes (int|nil) - 单段日志上限；Agent 默认 50 MiB
+    ;   ?logCode     (t|nil) - 是否记录生成的 SKILL 代码；默认 t
     ;
     ; **返回**
     ;   (AsyncJob) - 已启动的 Agent 任务
@@ -236,6 +278,21 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
             args = tconc(args "--label")
             args = tconc(args label)
         )
+        when(logDir
+            args = tconc(args "--log-dir")
+            args = tconc(args logDir)
+        )
+        when(logLevel
+            args = tconc(args "--log-level")
+            args = tconc(args logLevel)
+        )
+        when(logMaxBytes
+            args = tconc(args "--log-max-bytes")
+            args = tconc(args sprintf(nil "%d" logMaxBytes))
+        )
+        unless(logCode
+            args = tconc(args "--no-log-code")
+        )
         when(code
             args = tconc(args "--code")
             args = tconc(args code)
@@ -261,6 +318,94 @@ procedure(Stop()  ; -> t
     _ycSkillConnectJob = nil
     _ycSkillConnectHello = nil
     t
+)
+
+
+procedure(Status(\@key (live nil) "g")  ; -> table
+    ; 返回当前实例状态；默认只读 HELLO 缓存。
+    ;
+    ; **参数**
+    ;   ?live  (t|nil) - 向 Agent 发 200 ms 超时的实时状态请求
+    ;
+    ; **返回**
+    ;   (table) - 状态字段表
+    let((tbl t_id count ready t_state)
+        tbl = makeTable("ycSkillConnectStatus" nil)
+        t_state = if(
+            _ycSkillConnectHello
+            "active"
+            if(_ycSkillConnectJob "allocated" "stopped")
+        )
+        tbl["state"] = t_state
+        when(_ycSkillConnectHello
+            tbl["code"] = _Field(_ycSkillConnectHello "code")
+            tbl["display"] = _Field(_ycSkillConnectHello "instance")
+            tbl["label"] = _Field(_ycSkillConnectHello "label")
+            tbl["pid"] = _Field(_ycSkillConnectHello "pid")
+            tbl["ciwPid"] = _Field(_ycSkillConnectHello "ciw_pid")
+            tbl["workdir"] = _Field(_ycSkillConnectHello "workdir")
+            tbl["transport"] = _Field(_ycSkillConnectHello "transport")
+            tbl["runtime"] = _Field(_ycSkillConnectHello "runtime")
+            tbl["logDir"] = _Field(_ycSkillConnectHello "log_dir")
+            tbl["logFile"] = _Field(_ycSkillConnectHello "log_file")
+            tbl["logLevel"] = _Field(_ycSkillConnectHello "log_level")
+            tbl["logCode"] = _JsonBool(_Field(_ycSkillConnectHello "log_code"))
+            tbl["version"] = _Field(_ycSkillConnectHello "version")
+            tbl["protocol"] = _Field(_ycSkillConnectHello "protocol")
+            tbl["startedAt"] = _Field(_ycSkillConnectHello "started_at")
+        )
+        when(live
+            t_id = _NextId("st")
+            _ycSkillConnectStatusId = t_id
+            _ycSkillConnectStatusReply = nil
+            errset(_SendLine(lsprintf("STATUS %s" t_id)) nil)
+            count = 0
+            while(!_ycSkillConnectStatusReply && count < 20
+                ipcSleepMilli(10)
+                count++
+            )
+            ready = _ycSkillConnectStatusReply && _ycSkillConnectStatusId == t_id
+            if(ready
+            then
+                tbl["live"] = t
+                tbl["queueDepth"] = _ycSkillConnectStatusReply["queueDepth"]
+                tbl["runningRequest"] = _JsonBool(
+                    _ycSkillConnectStatusReply["runningRequest"]
+                )
+                when(_ycSkillConnectStatusReply["state"]
+                    tbl["state"] = _ycSkillConnectStatusReply["state"]
+                )
+            else
+                tbl["live"] = nil
+                tbl["liveError"] = "timeout"
+            )
+        )
+        tbl
+    )
+)
+
+
+procedure(LogDir()  ; -> str
+    ; 返回本次运行的日志目录；日志不可用时为空串。
+    ;
+    ; **返回**
+    ;   (str) - 日志目录
+    let((t_dir)
+        t_dir = if(_ycSkillConnectHello _Field(_ycSkillConnectHello "log_dir") nil)
+        if(t_dir t_dir "")
+    )
+)
+
+
+procedure(LogFile()  ; -> str
+    ; 返回本次运行当前正在写的日志分段；日志不可用时为空串。
+    ;
+    ; **返回**
+    ;   (str) - 日志文件
+    let((t_file)
+        t_file = if(_ycSkillConnectHello _Field(_ycSkillConnectHello "log_file") nil)
+        if(t_file t_file "")
+    )
 )
 
 

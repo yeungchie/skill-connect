@@ -101,6 +101,11 @@ def test_install_records_group_read(
         (prefix / "versions" / install_module.VERSION / "manifest.json").read_text(encoding="utf-8")
     )
     assert manifest["group_read"] is group_read
+    assert manifest["log"]["group_read"] is group_read
+    assert "server_log.py" in manifest["files"]
+    version_dir = prefix / "versions" / install_module.VERSION
+    wrapper = (version_dir / "run-agent.sh").read_text(encoding="utf-8")
+    assert f"SKILL_CONNECT_LOG_GROUP_READ={'1' if group_read else '0'}" in wrapper
 
 
 def test_switch_current_points_into_versions(tmp_path: Path) -> None:

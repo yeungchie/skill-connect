@@ -43,6 +43,45 @@ procedure(_ArgsAppend(g_value "g")  ; -> t
 )
 
 
+procedure(_LogCode(
+    t_request
+    t_expr
+    t_code
+    t_source
+    t_execution
+    t_lookup
+    t_op
+    "tggttgt"
+)  ; -> t
+    ; 向 Agent 发送本次 OP 的可读表达式与真实执行代码。
+    ;
+    ; **参数**
+    ;   t_request   (str) - 请求 ID
+    ;   t_expr      (str) - 可读动作描述
+    ;   t_code      (str|nil) - 真正 evalstring 的代码
+    ;   t_source    (str) - client / generated
+    ;   t_execution (str) - evalstring / direct
+    ;   t_lookup    (str|nil) - call 的 funobj 查找表达式
+    ;   t_op        (str) - OP 名称
+    ;
+    ; **返回**
+    ;   (t) - 处理完成
+    when(_ycSkillConnectLogCode
+        let((g_tbl)
+            g_tbl = makeTable("ycSkillConnectCode" nil)
+            when(t_expr g_tbl["expr"] = t_expr)
+            when(t_code g_tbl["code"] = t_code)
+            when(t_source g_tbl["source"] = t_source)
+            when(t_execution g_tbl["execution"] = t_execution)
+            when(t_lookup g_tbl["lookup"] = t_lookup)
+            when(t_op g_tbl["op"] = t_op)
+            _SendLine(lsprintf("CODE %s %s" t_request ycJson::Encode(g_tbl)))
+        )
+    )
+    t
+)
+
+
 procedure(_OpNameOk(t_name "t")  ; -> t | nil
     ; 判断属性/函数名是否可以安全嵌入生成代码。
     ;
@@ -216,7 +255,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
     ;   (t) - 处理完成
     prog(nil
         return(
-            let((g_req t_session t_op t_name t_namespace t_symbol t_ref t_prop g_ref g_value g_error g_ok t_code l_kw g_kwargs b_direct b_done l_call)
+            let((g_req t_session t_op t_name t_namespace t_symbol t_ref t_prop g_ref g_value g_error g_ok t_code t_expr t_lookup t_execution l_kw g_kwargs b_direct b_done l_call)
                 g_req = errset(ycJson::Decode(t_json) nil)
                 unless(g_req && car(g_req) && tablep(car(g_req))
                     _SendErr(t_request "PROTOCOL_ERROR" "cannot decode OP payload" "rejected")
@@ -311,6 +350,9 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                 case(t_op
                     ("call"
                         b_direct = t
+                        t_expr = lsprintf("_ycSkillConnectObj->%s(...)" t_name)
+                        t_lookup = lsprintf("_ycSkillConnectObj->%s" t_name)
+                        t_execution = "evalstring"
                     )
                     ("funcall"
                         if(t_ref
@@ -333,6 +375,8 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                             )
                         )
                         b_direct = t
+                        t_expr = "funcall(_ycSkillConnectObj ...)"
+                        t_execution = "direct"
                     )
                     ("call_func"
                         t_symbol = if(
@@ -659,6 +703,21 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         )
                         return(t)
                     )
+                )
+                unless(t_expr
+                    t_expr = if(t_code t_code lsprintf("%s %s" t_op if(t_name t_name "")))
+                )
+                unless(t_execution
+                    t_execution = if(t_code "evalstring" "direct")
+                )
+                _LogCode(
+                    t_request
+                    t_expr
+                    t_code
+                    "generated"
+                    t_execution
+                    t_lookup
+                    t_op
                 )
                 unless(b_done
                     if(b_direct

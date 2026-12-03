@@ -18,7 +18,7 @@ from typing import Any
 VERSION = "0.1.0"
 PROTOCOL_VERSION = 1
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
-SERVER_FILES = ("agent.py", "bridge.py", "protocol.py", "errors.py")
+SERVER_FILES = ("agent.py", "bridge.py", "protocol.py", "errors.py", "server_log.py")
 MIN_PYTHON = (3, 12)
 
 
@@ -65,11 +65,16 @@ def _write_wrapper(
     script: str,
     *,
     mode: int = 0o750,
+    extra_env: dict[str, str] | None = None,
 ) -> None:
     prefix = " ".join(shlex.quote(part) for part in interpreter.argv)
+    env_lines = "".join(
+        f"export {key}={shlex.quote(value)}\n" for key, value in (extra_env or {}).items()
+    )
     text = (
         "#!/bin/sh\n"
         "set -eu\n"
+        f"{env_lines}"
         'DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
         f'exec {prefix} "$DIR/{script}" "$@"\n'
     )
@@ -279,8 +284,21 @@ def install(
         if source.exists():
             shutil.copy2(source, version_dir / name)
     (version_dir / "VERSION").write_text(f"{VERSION}\n", encoding="utf-8")
-    _write_wrapper(version_dir / "run-agent.sh", interpreter, "agent.py", mode=exec_mode)
-    _write_wrapper(version_dir / "run-bridge.sh", interpreter, "bridge.py", mode=exec_mode)
+    log_env = {"SKILL_CONNECT_LOG_GROUP_READ": "1" if group_read else "0"}
+    _write_wrapper(
+        version_dir / "run-agent.sh",
+        interpreter,
+        "agent.py",
+        mode=exec_mode,
+        extra_env=log_env,
+    )
+    _write_wrapper(
+        version_dir / "run-bridge.sh",
+        interpreter,
+        "bridge.py",
+        mode=exec_mode,
+        extra_env=log_env,
+    )
 
     for path in version_dir.rglob("*"):
         if path.is_dir():
@@ -303,6 +321,13 @@ def install(
         "skill_oo_found": skill_oo.expanduser().is_file(),
         "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "group_read": group_read,
+        "log": {
+            "default_dir": str(Path.home() / ".skill-connect" / "logs"),
+            "default_level": "info",
+            "agent_max_bytes": 50 * 1024 * 1024,
+            "bridge_max_bytes": 10 * 1024 * 1024,
+            "group_read": group_read,
+        },
         "files": files,
     }
     (version_dir / "manifest.json").write_text(

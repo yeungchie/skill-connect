@@ -26,11 +26,12 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 if __package__:
-    from . import protocol
+    from . import protocol, server_log
 else:  # pragma: no cover - exercised by installed script mode
     from importlib import import_module
 
     protocol = import_module("protocol")
+    server_log = import_module("server_log")
 
 VERSION = "0.1.0"
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
@@ -64,6 +65,13 @@ def make_code() -> str:
 
 def normalize_code(code: str) -> str:
     return code.replace("-", "").replace(" ", "").upper()
+
+
+def _log_code_enabled(value: Any) -> bool:
+    if value is not None:
+        return bool(value)
+    env = os.environ.get("SKILL_CONNECT_LOG_CODE", "1").strip().lower()
+    return env not in {"0", "false", "no", "off"}
 
 
 class AgentStartError(RuntimeError):
@@ -165,6 +173,44 @@ def _error_text(raw: str) -> str:
     return raw
 
 
+def _text_fields(name: str, value: Any) -> dict[str, Any]:
+    if value is None:
+        return {}
+    clipped = server_log.clip_text(value)
+    fields = {
+        name: clipped["text"],
+        f"{name}_len": clipped["len"],
+        f"{name}_sha256": clipped["sha256"],
+        f"{name}_truncated": clipped["truncated"],
+    }
+    if clipped["truncated"]:
+        fields["truncated"] = True
+    return fields
+
+
+def _value_kind(value: Any) -> str:
+    if value is None:
+        return "nil"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, list):
+        return "list"
+    if isinstance(value, dict):
+        return "table"
+    return type(value).__name__
+
+
+def _value_bytes(value: Any) -> int:
+    try:
+        return len(json.dumps(value, ensure_ascii=False, default=str).encode("utf-8"))
+    except (TypeError, ValueError):
+        return 0
+
+
 def runtime_dir() -> Path:
     override = os.environ.get("SKILL_CONNECT_RUNTIME_DIR")
     if override:
@@ -208,6 +254,7 @@ class Job:
     session: "Session"
     message: dict[str, Any]
     received_at: float
+    received_mono: float
     reply: Callable[[dict[str, Any]], None]
 
 
@@ -226,6 +273,8 @@ class CiwChannel:
         self.on_xfer_begin: Callable[[str, str, str, str], None] = lambda *a: None
         self.on_xfer_data: Callable[[str, int, str], None] = lambda *a: None
         self.on_xfer_end: Callable[[str, str | None], None] = lambda *a: None
+        self.on_code: Callable[[str, dict[str, Any]], None] = lambda *a: None
+        self.on_status: Callable[[str], None] = lambda *a: None
         self.on_shutdown: Callable[[], None] = lambda: None
 
     def start(self) -> None:
@@ -267,6 +316,11 @@ class CiwChannel:
                     waiter = self._probes.get(probe_id)
                 if waiter is not None:
                     waiter.put(True)
+            elif kind == "CODE":
+                request_id, _, payload = rest.partition(" ")
+                self.on_code(request_id, json.loads(payload) if payload else {})
+            elif kind == "STATUS":
+                self.on_status(rest.strip())
             elif kind == "SHUTDOWN":
                 self.on_shutdown()
             elif kind == "XFER_BEGIN":
@@ -449,6 +503,7 @@ class Session:
             hello = self.reader.read()
             if hello is not None and hello.get("type") == protocol.HELLO:
                 inline = self.agent._apply_inline(self, hello)
+                self.agent._log_session_start(hello, self.session_id)
                 self.send(
                     {
                         "type": protocol.HELLO_ACK,
@@ -458,6 +513,7 @@ class Session:
                         "max_frame": protocol.DEFAULT_MAX_FRAME,
                         "inline": inline,
                         "version": VERSION,
+                        **self.agent._hello_log_fields(),
                     }
                 )
             while not self.closed.is_set():
@@ -498,6 +554,10 @@ class Agent:
         label: str | None = None,
         code: str | None = None,
         ciw_pid: int | None = None,
+        log_dir: str | None = None,
+        log_level: str | None = None,
+        log_max_bytes: int | None = None,
+        log_code: bool | None = None,
     ) -> None:
         requested = normalize_code(code) if code else None
         # 显式 code 先记住，真正的唯一性裁决要等 start() 在 flock 内完成。
@@ -512,6 +572,13 @@ class Agent:
         self.label = label or f"{Path(self.workdir).name or 'ciw'}#{self.ciw_pid}"
         self.runtime = runtime or runtime_dir()
         self.transport = transport or os.environ.get("SKILL_CONNECT_AGENT_TRANSPORT", "unix")
+        self._log_dir_arg = log_dir
+        self._log_level_arg = log_level
+        self._log_max_bytes_arg = log_max_bytes
+        self.log_code = _log_code_enabled(log_code)
+        self._started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        self.log: server_log.Logger | None = None
+        self._code_logs: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.stdin = stdin if stdin is not None else sys.stdin.buffer
         self.stdout = stdout if stdout is not None else sys.stdout.buffer
         self.ciw = CiwChannel(self.stdin, self.stdout)
@@ -533,10 +600,13 @@ class Agent:
         _mkdir(self.runtime / "instances")
         _mkdir(self.runtime / "sockets")
         self._open_instance()
+        self._start_logger()
         self.ciw.on_shutdown = self._shutdown
         self.ciw.on_xfer_begin = self._xfer_begin
         self.ciw.on_xfer_data = self._xfer_data
         self.ciw.on_xfer_end = self._xfer_end
+        self.ciw.on_code = self._on_code
+        self.ciw.on_status = self._on_status
         self.ciw.start()
         self.ciw.send_line(
             "HELLO "
@@ -552,6 +622,14 @@ class Agent:
                     "ciw_pid": self.ciw_pid,
                     "workdir": self.workdir,
                     "socket": self.socket_path,
+                    "runtime": str(self.runtime),
+                    "transport": self.transport,
+                    "state": "active",
+                    "started_at": self._started_at,
+                    "log_code": self.log_code,
+                    "log_dir": self.log.log_dir if self.log else "",
+                    "log_file": self.log.log_file if self.log else "",
+                    "log_level": self.log.level if self.log else "off",
                 },
                 ensure_ascii=False,
                 separators=(",", ":"),
@@ -560,6 +638,99 @@ class Agent:
         threading.Thread(target=self._worker, name="worker", daemon=True).start()
         threading.Thread(target=self._watch_ciw, name="ciw-watch", daemon=True).start()
         self._serve()
+
+    def _start_logger(self) -> None:
+        self.log = server_log.Logger(
+            "agent",
+            self.runtime,
+            log_dir=self._log_dir_arg,
+            level=self._log_level_arg,
+            max_bytes=self._log_max_bytes_arg,
+            prefix=(
+                "agents",
+                f"{self.code}-ciw{self.ciw_pid}-agent{self.pid}",
+            ),
+            meta={
+                "code": self.code,
+                "display": self.display,
+                "label": self.label,
+                "ciw_pid": self.ciw_pid,
+                "agent_pid": self.pid,
+                "workdir": self.workdir,
+                "version": VERSION,
+                "protocol": protocol.PROTOCOL_VERSION,
+                "transport": self.transport,
+            },
+            version=VERSION,
+            protocol=protocol.PROTOCOL_VERSION,
+        )
+        self.log.event(
+            "event_agent_start",
+            code=self.code,
+            display=self.display,
+            label=self.label,
+            ciw_pid=self.ciw_pid,
+            workdir=self.workdir,
+            transport=self.transport,
+            runtime=str(self.runtime),
+        )
+
+    def _on_code(self, request_id: str, payload: dict[str, Any]) -> None:
+        if not self.log_code or not request_id:
+            return
+        fields: dict[str, Any] = {}
+        for source, target in (
+            ("expr", "skill_expr"),
+            ("code", "skill_code"),
+            ("lookup", "skill_lookup"),
+        ):
+            fields.update(_text_fields(target, payload.get(source)))
+        for source, target in (("source", "skill_source"), ("execution", "skill_execution")):
+            value = payload.get(source)
+            if value is not None:
+                fields[target] = server_log.preview(value)
+        if payload.get("op") is not None:
+            fields["op"] = server_log.preview(payload.get("op"))
+        if fields:
+            self._code_logs[request_id] = fields
+            while len(self._code_logs) > 256:
+                self._code_logs.popitem(last=False)
+
+    def _on_status(self, request_id: str) -> None:
+        with self.lock:
+            running = self.running.message.get("request_id") if self.running is not None else None
+        payload = {
+            "state": "busy" if running or not self.jobs.empty() else "idle",
+            "queueDepth": self.jobs.qsize(),
+            "runningRequest": running,
+        }
+        self.ciw.send_line(
+            f"STATUS_RESULT {request_id} "
+            + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        )
+
+    def _hello_log_fields(self) -> dict[str, Any]:
+        return {
+            "agent_log": self.log.log_file if self.log else "",
+            "agent_log_dir": self.log.log_dir if self.log else "",
+            "agent_pid": self.pid,
+            "log_code": self.log_code,
+        }
+
+    def _log_session_start(self, hello: dict[str, Any], session_id: str) -> None:
+        if self.log is None:
+            return
+        self.log.event(
+            "event_session_start",
+            session_id=session_id,
+            code=self.code,
+            display=self.display,
+            bridge_id=hello.get("bridge_id"),
+            bridge_pid=hello.get("bridge_pid"),
+            bridge_log=hello.get("bridge_log"),
+            bridge_log_dir=hello.get("bridge_log_dir"),
+        )
+        self.log.event("event_agent_ready", level="debug", session_id=session_id)
 
     def _open_instance(self) -> None:
         """Reserve the CODE, bind the socket and publish state=active under one lock."""
@@ -686,6 +857,15 @@ class Agent:
         if self.stopping.is_set():
             return
         self.stopping.set()
+        if self.log is not None:
+            self.log.event(
+                "event_agent_stop",
+                code=self.code,
+                display=self.display,
+                reason="shutdown",
+            )
+            self.log.close()
+            self.log = None
         # 先摘掉实例注册，Bridge/CLI 之后就不会再发现这个 Agent。
         # 只删属于自己的条目：极端情况下同一路径可能已被新一轮启动接管。
         if self._instance_file is not None and self._owns_registry():
@@ -826,6 +1006,15 @@ class Agent:
         elapsed = int((time.monotonic() - float(transfer["started"])) * 1000)
         session: Session = transfer["session"]
         request_id = str(transfer["request_id"])
+        if self.log:
+            self.log.event(
+                "event_transfer_end",
+                request_id=request_id,
+                kind=transfer.get("kind"),
+                chunks=transfer.get("chunks"),
+                duration_ms=elapsed,
+                status="error" if error else "ok",
+            )
         if error is None:
             frame = {
                 "type": protocol.RES_END,
@@ -870,6 +1059,19 @@ class Agent:
         if transfer["nested"]:
             return
         self._remember(request_id, frame)
+        if self.log:
+            fields = self._code_logs.pop(request_id, {})
+            fields.update(
+                {
+                    "request_id": request_id,
+                    "status": frame.get("status"),
+                    "chunked": True,
+                    "result_kind": "chunked",
+                    "chunks": frame.get("chunks"),
+                    "exec_ms": int((time.monotonic() - transfer["started"]) * 1000),
+                }
+            )
+            self.log.event("event_request_finish", **fields)
         with self._state_lock:
             waiter = self._waiters.get(request_id)
         if waiter is not None:
@@ -902,10 +1104,23 @@ class Agent:
         timeout = float(message.get("timeout", 30.0))
         deadline = job.received_at + timeout
         started = time.monotonic()
-        if time.time() >= deadline:
-            job.reply(
-                self._error_frame(request_id, "timeout", "deadline expired before execution", False)
+        queue_ms = max(0, int((started - job.received_mono) * 1000))
+        if self.log:
+            self.log.event(
+                "event_request_started",
+                level="debug",
+                request_id=request_id,
+                session=job.session.session_id,
+                kind=message.get("type"),
+                op=message.get("op"),
+                queue_ms=queue_ms,
             )
+        if time.time() >= deadline:
+            frame = self._error_frame(
+                request_id, "timeout", "deadline expired before execution", False
+            )
+            job.reply(frame)
+            self._log_result(job, frame, started, queue_ms)
             return
 
         with self.lock:
@@ -946,6 +1161,7 @@ class Agent:
                 )
                 job.reply(frame)
                 self._remember(request_id, frame)
+                self._log_result(job, frame, started, queue_ms)
                 keep_waiter = True
                 threading.Thread(
                     target=self._await_late,
@@ -955,17 +1171,18 @@ class Agent:
                 ).start()
                 return
             if response.get("_closed"):
-                job.reply(
-                    self._error_frame(
-                        request_id, "SESSION_GONE", "Agent lost the CIW channel", False
-                    )
+                frame = self._error_frame(
+                    request_id, "SESSION_GONE", "Agent lost the CIW channel", False
                 )
+                job.reply(frame)
+                self._log_result(job, frame, started, queue_ms)
                 return
             if response.get("_stream_end"):
                 return
             frame = self._response_frame(request_id, response, started)
             job.reply(frame)
             self._remember(request_id, frame)
+            self._log_result(job, frame, started, queue_ms)
         finally:
             if not keep_waiter:
                 with self._state_lock:
@@ -1010,6 +1227,83 @@ class Agent:
             "executed": bool(response.get("executed", status != protocol.STATUS_TIMEOUT)),
         }
 
+    def _log_result(
+        self,
+        job: Job,
+        frame: dict[str, Any],
+        started: float,
+        queue_ms: int,
+    ) -> None:
+        if self.log is None:
+            return
+        message = job.message
+        request_id = str(message.get("request_id") or frame.get("request_id") or "")
+        kind = message.get("type")
+        fields: dict[str, Any] = {
+            "request_id": request_id,
+            "session": job.session.session_id,
+            "kind": kind,
+            "op": message.get("op"),
+            "name": message.get("name"),
+            "namespace": message.get("namespace"),
+            "status": frame.get("status"),
+            "queue_ms": queue_ms,
+            "exec_ms": server_log.elapsed_ms(started),
+            "executed": frame.get("executed"),
+        }
+        if kind == protocol.EXEC:
+            actual = str(message.get("code") or "")
+            if message.get("wrap"):
+                actual = f"progn(\n{actual}\n)"
+            raw = message.get("expr")
+            raw = actual if raw is None else str(raw)
+            fields.update(_text_fields("skill_expr", raw))
+            fields.update(_text_fields("skill_code", actual))
+            fields["skill_source"] = "client"
+            fields["skill_execution"] = "evalstring"
+        else:
+            fields.update(self._code_logs.pop(request_id, {}))
+        args = message.get("args")
+        if isinstance(args, list):
+            fields["arg_count"] = len(args)
+        kwargs = message.get("kwargs")
+        if isinstance(kwargs, dict):
+            fields["kw_names"] = list(kwargs)
+        if "value" in message:
+            value = message.get("value")
+            fields["value_kind"] = _value_kind(value)
+            fields["value_bytes"] = _value_bytes(value)
+        if frame.get("type") == protocol.RES_DATA:
+            value = frame.get("value")
+            fields["result_kind"] = _value_kind(value)
+            fields["result_bytes"] = _value_bytes(value)
+            if self.log.level == "debug":
+                fields["result_preview"] = server_log.preview(value)
+        elif frame.get("type") == protocol.RES_END:
+            fields["result_kind"] = "chunked"
+            fields["chunked"] = True
+            fields["chunks"] = frame.get("chunks")
+        elif frame.get("type") == protocol.ERROR:
+            error = frame.get("error") or {}
+            fields["error.code"] = error.get("code")
+            message_text = server_log.clip_text(error.get("message"), server_log.ERROR_LIMIT)
+            fields["error.message"] = message_text["text"]
+        if self.log.level == "debug" and kind == protocol.OP:
+            fields["arg_preview"] = server_log.preview(
+                {
+                    "args": message.get("args"),
+                    "kwargs": message.get("kwargs"),
+                    "value": message.get("value"),
+                }
+            )
+        status = str(frame.get("status") or "")
+        if status == protocol.STATUS_UNCERTAIN or status == protocol.STATUS_TIMEOUT:
+            self.log.event("event_request_uncertain", level="warning", **fields)
+        elif frame.get("type") == protocol.ERROR:
+            self.log.event("event_skill_error", level="warning", **fields)
+        else:
+            self.log.event("event_request_finish", **fields)
+
     def _await_late(
         self,
         request_id: str,
@@ -1023,7 +1317,16 @@ class Agent:
         try:
             if response is None or response.get("_closed") or response.get("_stream_end"):
                 return
-            self._remember(request_id, self._response_frame(request_id, response, started))
+            frame = self._response_frame(request_id, response, started)
+            self._remember(request_id, frame)
+            if self.log:
+                self.log.event(
+                    "event_request_late_result",
+                    level="warning",
+                    request_id=request_id,
+                    status=frame.get("status"),
+                    duration_ms=frame.get("duration_ms"),
+                )
         finally:
             with self._state_lock:
                 self._waiters.pop(request_id, None)
@@ -1084,18 +1387,44 @@ class Agent:
         if kind in {protocol.EXEC, protocol.OP}:
             request_id = str(message.get("request_id") or protocol.new_request_id())
             message["request_id"] = request_id
+            if self.log:
+                self.log.event(
+                    "event_request_received",
+                    request_id=request_id,
+                    kind=kind,
+                    op=message.get("op"),
+                    name=message.get("name"),
+                    namespace=message.get("namespace"),
+                    session=session.session_id,
+                    queue=bool(message.get("queue", True)),
+                )
             if not message.get("queue", True):
                 if self._busy():
+                    if self.log:
+                        self.log.event(
+                            "event_request_rejected",
+                            request_id=request_id,
+                            session=session.session_id,
+                            reason="busy",
+                        )
                     session.send(self._busy_frame(request_id, "busy", time.monotonic()))
                     return
                 probe_id = "p_" + secrets.token_hex(6)
                 if not self.ciw.ping(probe_id, 1.0):
+                    if self.log:
+                        self.log.event(
+                            "event_request_rejected",
+                            request_id=request_id,
+                            session=session.session_id,
+                            reason="unknown",
+                        )
                     session.send(self._busy_frame(request_id, "unknown", time.monotonic()))
                     return
             job = Job(
                 session=session,
                 message=message,
                 received_at=time.time(),
+                received_mono=time.monotonic(),
                 reply=session.send,
             )
             rejected = False
@@ -1110,6 +1439,13 @@ class Agent:
                     except queue.Full:
                         rejected = True
             if rejected:
+                if self.log:
+                    self.log.event(
+                        "event_request_rejected",
+                        request_id=request_id,
+                        session=session.session_id,
+                        reason="queue_full",
+                    )
                 session.send(self._busy_frame(request_id, "busy", time.monotonic()))
             return
         if kind == protocol.XFER_GET:
@@ -1175,6 +1511,13 @@ class Agent:
                     reply = {"error": True, "seq": "timeout"}
             finally:
                 self.ciw.forget_arg(arg_id)
+            if self.log:
+                self.log.event(
+                    "event_arg_end",
+                    arg_id=arg_id,
+                    session=session.session_id,
+                    status="error" if reply.get("error") else "ok",
+                )
             if reply.get("error"):
                 session.send(
                     {
@@ -1255,6 +1598,7 @@ class Agent:
             return
         if kind == protocol.HELLO:
             inline = self._apply_inline(session, message)
+            self._log_session_start(message, session.session_id)
             session.send(
                 {
                     "type": protocol.HELLO_ACK,
@@ -1263,6 +1607,7 @@ class Agent:
                     "session_id": session.session_id,
                     "inline": inline,
                     "version": VERSION,
+                    **self._hello_log_fields(),
                 }
             )
             return
@@ -1295,6 +1640,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--label", default=None)
     parser.add_argument("--code", default=None)
     parser.add_argument("--ciw-pid", type=int, default=None)
+    parser.add_argument("--log-dir", default=None)
+    parser.add_argument("--log-level", default=None)
+    parser.add_argument("--log-max-bytes", type=int, default=None)
+    parser.add_argument(
+        "--log-code",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="record generated SKILL code in the server log (default: on)",
+    )
     args = parser.parse_args(argv)
     agent = Agent(
         runtime=Path(args.runtime_dir) if args.runtime_dir else None,
@@ -1302,6 +1656,10 @@ def main(argv: list[str] | None = None) -> int:
         label=args.label,
         code=args.code,
         ciw_pid=args.ciw_pid,
+        log_dir=args.log_dir,
+        log_level=args.log_level,
+        log_max_bytes=args.log_max_bytes,
+        log_code=args.log_code,
     )
 
     def _graceful(signum: int, frame: object) -> None:

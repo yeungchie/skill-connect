@@ -13,11 +13,6 @@
 
 ## 待实现
 
-- **OP `call`/`funcall` 参数直传**：目前调用参数会生成 `nth(n _ycSkillConnectArgs)` 后再 `evalstring`；参数多时是 O(n²)。已实测可直接用 `apply(_ycSkillConnectObj->foo l_call)` / `apply(_ycSkillConnectObj l_call)`，`call` 只需一次 `evalstring` 取 funobj。作为独立性能优化项，暂不与日志实现混做。
-- **SKILL `cond`→`case`**：把对单一值做 `==` 的分派改成 `case`，重点检查 `op.il` 的 `t_op`、`bootstrap.il::_HandleLine` 的 `t_kind`、`arg.il` 的 `kind`/`t_tag`、`state.il` 的传输 `kind`。类型判断类 `cond` 不在此列。
-- **SKILL `append1` 热点**：`_RefLog` 每次建引用追加，且清理/计数/淘汰/删除都会扫全表，存在 O(n²) 风险，改 `tconc`/`lconc` 并考虑计数表；`op.il` 的 `_ycSkillConnectArgs` kwargs/attr_set/db_set/set_var 追加也改用 `tconc`/`lconc`。`bootstrap.il::Start` 的 args 已改 `tconc`。
-- **SKILL `member` 查表**：`op.il` 的 `member(t_op list(...))` 在每次 OP 上线性遍历。改为函数内 `#.makeTable(...)` 读期表，配合 `unless(tbl~>?)` 一次性填充；不重建 table，也不新增模块级变量。`bootstrap.il::Start` 的 transport 校验优先级低。
-- **SKILL 正则预编译**：高频的 `pcreMatchp`/`pcreReplace` 改 `pcreExecute`/`pcreReplace` + `#.pcreCompile` 读期预编译；重点 `op.il::_OpNameOk`、`bootstrap.il::_HandleLine` 行尾清理、`state.il::_RefKind`；`Start` 里的 code/path 正则优先级低。
 - **chunk 大小配置**：内联预算已可按会话配置；单块大小 `_ycSkillConnectChunk` 仍是固定 64 KiB。
 - **二进制字符串回退**：NUL / 非法 UTF-8 仍没有 Base64 回退；`bytes` 在客户端明确拒绝。
 - **耗时字段**：`Result.queue_ms` / `exec_ms` / `transfer_ms` 尚未赋值。

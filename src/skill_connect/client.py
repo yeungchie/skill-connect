@@ -444,6 +444,7 @@ class Instance:
                 "request_id": request_id,
                 "instance": self.display,
                 "code": payload,
+                "expr": code,
                 "wrap": False,
                 "timeout": float(timeout),
                 "queue": bool(queue),

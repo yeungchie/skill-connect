@@ -32,6 +32,7 @@ def stack(tmp_path: Path):
         runtime=tmp_path,
         transport="tcp",
         code="ABCD2345",
+        log_dir=str(tmp_path / "logs"),
     )
     threading.Thread(target=agent.start, daemon=True).start()
     _wait_for_registry(tmp_path)

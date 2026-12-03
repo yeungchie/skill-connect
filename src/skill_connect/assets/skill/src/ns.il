@@ -92,6 +92,7 @@ addToNamespace("ycSkillConnect"
         ; op.il
         _Op
         _OpNameOk
+        _LogCode
         _OpNeedsName
         _OpNeedsRef
         _OpNeedsNamespace
@@ -102,18 +103,25 @@ addToNamespace("ycSkillConnect"
         _ycSkillConnectObj
         _ycSkillConnectArgs
         _ycSkillConnectArgsTail
+        _ycSkillConnectLogCode
 
         ; bootstrap.il
         Start
         Stop
+        Status
+        LogDir
+        LogFile
         _CiwPid
         _Start
         _HandleLine
         _AfterSpaces
+        _JsonBool
         _OnHello
         _SendLine
         _ycSkillConnectJob
         _ycSkillConnectHello
+        _ycSkillConnectStatusId
+        _ycSkillConnectStatusReply
         _ycSkillConnectScript
     ))
 )

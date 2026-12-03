@@ -81,6 +81,15 @@ ycSkillConnect::Start()
 会得到新的 code。显式指定的 code 在同一服务端用户的存活实例之间必须唯一，
 冲突时 Agent 报 `CODE_IN_USE`。
 
+日志默认写到 `~/.skill-connect/logs/<host>/<日期>/<时间>/agents/` 与 `bridges/`；
+`Start` 的 `?logDir`、`?logLevel`、`?logMaxBytes`、`?logCode` 可覆盖默认值，也可用
+`SKILL_CONNECT_LOG_DIR`、`SKILL_CONNECT_LOG_LEVEL`、`SKILL_CONNECT_LOG_MAX_BYTES`、
+`SKILL_CONNECT_LOG_CODE`。Agent 单段默认 50 MiB、Bridge 10 MiB，顺序分段且不自动清理。
+日志目录不可写时只向 stderr 报警，不影响 Agent/Bridge 工作。
+
+运行中可用 `ycSkillConnect::Status()` 查看缓存状态，`Status(?live t)` 在 200 ms 内查询
+Agent 队列；`LogDir()` / `LogFile()` 返回当前运行的日志目录与正在写的分段。
+
 `Start` 成功后 CIW 会打印：
 
 ```text
