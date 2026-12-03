@@ -265,24 +265,27 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
         unless(code
             code = _ycSkillConnectDefaultCode
         )
-        args = list("sh" script_path "--ciw-pid" _CiwPid())
+        args = tconc(nil "sh")
+        args = tconc(args script_path)
+        args = tconc(args "--ciw-pid")
+        args = tconc(args _CiwPid())
         when(transport
-            args = append1(args "--transport")
-            args = append1(args transport)
+            args = tconc(args "--transport")
+            args = tconc(args transport)
         )
         when(runtime
-            args = append1(args "--runtime-dir")
-            args = append1(args runtime)
+            args = tconc(args "--runtime-dir")
+            args = tconc(args runtime)
         )
         when(label
-            args = append1(args "--label")
-            args = append1(args label)
+            args = tconc(args "--label")
+            args = tconc(args label)
         )
         when(code
-            args = append1(args "--code")
-            args = append1(args code)
+            args = tconc(args "--code")
+            args = tconc(args code)
         )
-        _Start(args)
+        _Start(car(args))
     )
 )
 
