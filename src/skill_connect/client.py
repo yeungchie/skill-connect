@@ -410,7 +410,7 @@ class Instance:
     def __init__(self, client: Client, code: str, label: str | None = None) -> None:
         self.client = client
         self.code = normalize_code(code)
-        self.display = f"{self.code[:4]}-{self.code[4:]}"
+        self.display = protocol.display_code(self.code)
         self.label = label
         self._namespace = NamespaceCollection(self)
 

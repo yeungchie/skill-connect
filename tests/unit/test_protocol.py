@@ -8,6 +8,7 @@ from skill_connect.protocol import (
     FrameReader,
     FrameWriter,
     decode_frame,
+    display_code,
     encode_frame,
 )
 
@@ -18,6 +19,12 @@ def test_frame_roundtrip() -> None:
     reader = FrameReader(io.BytesIO(data))
     assert reader.read() == message
     assert reader.read() is None
+
+
+def test_display_code_groups_eight_chars_only() -> None:
+    assert display_code("7K4M2XQ9") == "7K4M-2XQ9"
+    assert display_code("ABCD") == "ABCD"
+    assert display_code("ABCDEFGHIJ") == "ABCDEFGHIJ"
 
 
 def test_frame_rejects_oversize() -> None:

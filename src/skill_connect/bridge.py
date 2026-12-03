@@ -248,7 +248,7 @@ class Bridge:
                 continue
             result.append(
                 {
-                    "code": f"{code[:4]}-{code[4:]}",
+                    "code": protocol.display_code(code),
                     "label": entry.get("label", ""),
                     "pid": entry.get("pid"),
                     "workdir": entry.get("workdir", ""),

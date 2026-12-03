@@ -43,10 +43,6 @@ def make_code() -> str:
     return "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
 
 
-def display_code(code: str) -> str:
-    return f"{code[:4]}-{code[4:]}"
-
-
 def normalize_code(code: str) -> str:
     return code.replace("-", "").replace(" ", "").upper()
 
@@ -359,7 +355,7 @@ class Session:
                     {
                         "type": protocol.HELLO_ACK,
                         "protocol": protocol.PROTOCOL_VERSION,
-                        "instance": display_code(self.agent.code),
+                        "instance": protocol.display_code(self.agent.code),
                         "session_id": self.session_id,
                         "max_frame": protocol.DEFAULT_MAX_FRAME,
                         "inline": inline,
@@ -406,7 +402,7 @@ class Agent:
         ciw_pid: int | None = None,
     ) -> None:
         self.code = normalize_code(code or make_code())
-        self.display = display_code(self.code)
+        self.display = protocol.display_code(self.code)
         self.pid = os.getpid()
         self.ciw_pid = ciw_pid or os.getppid()
         self.workdir = os.getcwd()

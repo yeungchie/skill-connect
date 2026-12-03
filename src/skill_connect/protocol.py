@@ -78,6 +78,14 @@ def new_session_id() -> str:
     return "s_" + secrets.token_hex(8)
 
 
+def display_code(code: str) -> str:
+    """Group an eight-character code for display; leave other lengths as-is."""
+
+    if len(code) == 8:
+        return f"{code[:4]}-{code[4:]}"
+    return code
+
+
 def dumps(message: dict[str, Any]) -> bytes:
     return json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
