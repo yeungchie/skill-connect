@@ -13,7 +13,7 @@ from .. import protocol
 from ..errors import ConnectionClosed, TransportError, WireError
 from ._pump import ReaderPump
 
-DEFAULT_REMOTE_COMMAND = "~/.skill-connect/current/run-bridge.sh"
+DEFAULT_REMOTE_COMMAND = "~/.skill-connect/runtime/current/run-bridge.sh"
 
 
 class SSHTransport:

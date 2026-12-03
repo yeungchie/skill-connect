@@ -1,4 +1,4 @@
-"""Install the server-side files into ``~/.skill-connect/versions/<v>``."""
+"""Install the server-side files into ``~/.skill-connect/runtime/versions/<v>``."""
 
 import argparse
 import contextlib
@@ -229,12 +229,12 @@ def resolve_interpreter(spec: str | None, *, uv_python: str | None = None) -> In
     return fallback
 
 
-def _switch_current(prefix: Path, version_dir: Path) -> str:
-    current = prefix / "current"
-    temporary = prefix / ".current.tmp"
-    # current 是 prefix 下的相对链接；目标必须写 versions/<v>，
-    # 只写版本号会解析成 prefix/<v>。
-    target = version_dir.relative_to(prefix)
+def _switch_current(runtime: Path, version_dir: Path) -> str:
+    current = runtime / "current"
+    temporary = runtime / ".current.tmp"
+    # current 是 runtime 下的相对链接；目标必须写 versions/<v>，
+    # 只写版本号会解析成 runtime/<v>。
+    target = version_dir.relative_to(runtime)
     if temporary.exists() or temporary.is_symlink():
         temporary.unlink()
     if current.exists() and not current.is_symlink():
@@ -266,7 +266,8 @@ def install(
     interpreter = resolve_interpreter(python, uv_python=uv_python)
     dir_mode, file_mode, exec_mode = _modes(group_read)
     prefix = prefix.expanduser().resolve()
-    version_dir = prefix / "versions" / VERSION
+    runtime = prefix / "runtime"
+    version_dir = runtime / "versions" / VERSION
     if version_dir.exists():
         if not force:
             raise SystemExit(
@@ -275,7 +276,8 @@ def install(
         shutil.rmtree(version_dir)
     version_dir.mkdir(parents=True)
     _chmod(prefix, dir_mode)
-    _chmod(prefix / "versions", dir_mode)
+    _chmod(runtime, dir_mode)
+    _chmod(runtime / "versions", dir_mode)
     _chmod(version_dir, dir_mode)
 
     shutil.copytree(ASSETS / "skill", version_dir / "skill")
@@ -335,12 +337,12 @@ def install(
         encoding="utf-8",
     )
     _chmod(version_dir / "manifest.json", file_mode)
-    mode = _switch_current(prefix, version_dir)
+    mode = _switch_current(runtime, version_dir)
     return {"prefix": str(prefix), "version": VERSION, "current": mode, "manifest": manifest}
 
 
 def status(prefix: Path) -> dict[str, Any]:
-    current = prefix.expanduser() / "current"
+    current = prefix.expanduser() / "runtime" / "current"
     manifest_path = current / "manifest.json"
     if not manifest_path.is_file():
         raise SystemExit(f"no installed version at {current}")
@@ -358,10 +360,11 @@ def status(prefix: Path) -> dict[str, Any]:
 
 def rollback(prefix: Path, version: str) -> dict[str, Any]:
     prefix = prefix.expanduser().resolve()
-    version_dir = prefix / "versions" / version
+    runtime = prefix / "runtime"
+    version_dir = runtime / "versions" / version
     if not version_dir.is_dir():
         raise SystemExit(f"version not installed: {version_dir}")
-    mode = _switch_current(prefix, version_dir)
+    mode = _switch_current(runtime, version_dir)
     return {"prefix": str(prefix), "version": version, "current": mode}
 
 
@@ -415,11 +418,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"installed skill-connect {result['version']} at {result['prefix']}")
         print(f"current is a {result['current']}")
-        print(f'CIW: load("{result["prefix"]}/current/skill/load.il")')
+        print(f'CIW: load("{result["prefix"]}/runtime/current/skill/load.il")')
         print(
             'authorized_keys example: command="'
             + result["prefix"]
-            + '/current/run-bridge.sh",no-pty,no-port-forwarding <public-key>'
+            + '/runtime/current/run-bridge.sh",no-pty,no-port-forwarding <public-key>'
         )
         return 0
     if args.command == "status":

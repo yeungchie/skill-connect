@@ -48,7 +48,7 @@ uv run --no-project --with skill-connect --python 3.12 \
 安装完成后在目标 CIW 中加载：
 
 ```lisp
-load("~/.skill-connect/current/skill/load.il")
+load("~/.skill-connect/runtime/current/skill/load.il")
 ycSkillConnect::Start()
 ```
 
@@ -94,11 +94,14 @@ ycSkillConnect::LogFile()
 - `--force`：覆盖安装同版本
 - `--no-group-read`：安装目录与文件仅属主可访问；默认同组可读，方便团队内排障
 
+安装产物在 `~/.skill-connect/runtime/` 下：`runtime/versions/<version>/` 保存各版本，
+`runtime/current` 指向当前版本；日志仍写到 `~/.skill-connect/logs/`。
+
 安装目录默认给同组读取权限：目录 `0750`、普通文件 `0640`、脚本 `0750`。这不是安全边界，
 工具不管理服务器上的组权限；如果 `$HOME` 本身不允许同组进入，组员仍然读不到这些文件，
 需要由系统管理员调整 home 权限或 ACL。运行期的 socket 与实例注册表始终只对属主开放，
 避免组员绕过 SSH 认证直接连接 Agent。该策略只涉及 `~/.skill-connect` 下的版本文件与日志，
-不改动 `$HOME`、runtime 目录或用户的其他文件。
+不改动 `$HOME`、运行期 socket 目录或用户的其他文件。
 
 查看或切换安装版本：
 

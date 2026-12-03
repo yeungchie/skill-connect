@@ -98,25 +98,27 @@ def test_install_records_group_read(
 
     assert result["manifest"]["group_read"] is group_read
     manifest = json.loads(
-        (prefix / "versions" / install_module.VERSION / "manifest.json").read_text(encoding="utf-8")
+        (prefix / "runtime" / "versions" / install_module.VERSION / "manifest.json").read_text(
+            encoding="utf-8"
+        )
     )
     assert manifest["group_read"] is group_read
     assert manifest["log"]["group_read"] is group_read
     assert "server_log.py" in manifest["files"]
-    version_dir = prefix / "versions" / install_module.VERSION
+    version_dir = prefix / "runtime" / "versions" / install_module.VERSION
     wrapper = (version_dir / "run-agent.sh").read_text(encoding="utf-8")
     assert f"SKILL_CONNECT_LOG_GROUP_READ={'1' if group_read else '0'}" in wrapper
 
 
 def test_switch_current_points_into_versions(tmp_path: Path) -> None:
-    prefix = tmp_path / ".skill-connect"
-    version_dir = prefix / "versions" / "0.1.0"
+    runtime = tmp_path / ".skill-connect" / "runtime"
+    version_dir = runtime / "versions" / "0.1.0"
     version_dir.mkdir(parents=True)
     (version_dir / "VERSION").write_text("0.1.0\n", encoding="utf-8")
 
-    mode = _switch_current(prefix, version_dir)
+    mode = _switch_current(runtime, version_dir)
 
-    current = prefix / "current"
+    current = runtime / "current"
     assert (current / "VERSION").read_text(encoding="utf-8") == "0.1.0\n"
     if mode == "symlink":
         assert Path(os.readlink(current)) == Path("versions") / "0.1.0"

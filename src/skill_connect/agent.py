@@ -4,7 +4,7 @@ The Agent owns the request queue and talks to the CIW over stdin/stdout lines.
 Bridge processes (or a local client) connect over a socket.
 
 This module intentionally imports only the standard library so it can run from
-an installed ``~/.skill-connect/versions/<v>/`` directory without extra wheels.
+an installed ``~/.skill-connect/runtime/versions/<v>/`` directory without extra wheels.
 """
 
 import argparse

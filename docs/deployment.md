@@ -53,11 +53,24 @@ exec /home/B/.local/bin/uv run --no-project --python 3.12 python "$DIR/agent.py"
 安装器会：
 
 - 把 `skill/`、`agent.py`、`bridge.py`、`protocol.py`、`errors.py` 复制到
-  `~/.skill-connect/versions/<version>/`；
+  `~/.skill-connect/runtime/versions/<version>/`；
 - 生成 `run-agent.sh` / `run-bridge.sh`，写死解释器绝对路径；
-- 写入 `manifest.json` 并原子切换 `current`；
+- 写入 `manifest.json` 并原子切换 `~/.skill-connect/runtime/current`；
 - 默认把安装目录设为 `0750`、普通文件 `0640`、脚本 `0750`，允许同组读取；
   传入 `--no-group-read` 时改为 `0700` / `0600` / `0700`。
+
+安装根目录布局：
+
+```text
+~/.skill-connect/
+  runtime/
+    versions/<version>/
+    current -> versions/<version>
+  logs/
+```
+
+旧布局（`~/.skill-connect/current` 与 `~/.skill-connect/versions`）不再使用；升级时重新执行
+`install`，确认新目录可用后再手动删除旧目录。
 
 `status` 与 `rollback`：
 
@@ -71,7 +84,7 @@ python -m skill_connect.server rollback --version 0.1.0
 在目标 CIW 中：
 
 ```lisp
-load("~/.skill-connect/current/skill/load.il")
+load("~/.skill-connect/runtime/current/skill/load.il")
 ycSkillConnect::Start()
 ```
 
@@ -118,16 +131,16 @@ ycSkillConnect::Start()
 推荐在 `authorized_keys` 中把该 key 的 forced command 指向 Bridge：
 
 ```text
-command="$HOME/.skill-connect/current/run-bridge.sh",no-pty,no-port-forwarding ssh-ed25519 AAAA...
+command="$HOME/.skill-connect/runtime/current/run-bridge.sh",no-pty,no-port-forwarding ssh-ed25519 AAAA...
 ```
 
 直连命令（开发用）：
 
 ```bash
-ssh -T -q B@host ~/.skill-connect/current/run-bridge.sh
+ssh -T -q B@host ~/.skill-connect/runtime/current/run-bridge.sh
 ```
 
-## runtime 目录
+## 运行期 socket 目录
 
 Agent 的 socket 与实例注册表放在：
 
