@@ -1,45 +1,6 @@
 useNamespace("ycSkillConnect")
 
 
-procedure(_Join(l_items t_sep "lt")  ; -> str
-    ; 用分隔符拼接字符串列表。
-    ;
-    ; **参数**
-    ;   l_items  (list[str]) - 待拼接字符串
-    ;   t_sep    (str)       - 分隔符
-    ;
-    ; **返回**
-    ;   (str) - 拼接结果
-    let((l_blocks l_block n_count n_seen)
-        n_count = 0
-        n_seen = 0
-        cond(
-            (null(l_items) "")
-            (null(cdr(l_items)) car(l_items))
-            (t
-                foreach(t_item l_items
-                    when(n_seen > 0
-                        l_block = tconc(l_block t_sep)
-                    )
-                    l_block = tconc(l_block t_item)
-                    n_count++
-                    n_seen++
-                    when(n_count == 64
-                        l_blocks = tconc(l_blocks apply('strcat car(l_block)))
-                        l_block = nil
-                        n_count = 0
-                    )
-                )
-                when(l_block
-                    l_blocks = tconc(l_blocks apply('strcat car(l_block)))
-                )
-                _Join(car(l_blocks) "")
-            )
-        )
-    )
-)
-
-
 procedure(_WireSym(g_value "g")  ; -> str
     ; 把 symbol 编码为带类型信封的 JSON 片段。
     ;
@@ -95,7 +56,7 @@ procedure(_Wire(g_value t_session n_budget "gtn")  ; -> str | nil
                             l_parts = tconc(l_parts s)
                             n_used = n_used + length(s) + 1
                         )
-                        lsprintf("[%s]" _Join(car(l_parts) ","))
+                        lsprintf("[%s]" buildString(car(l_parts) ","))
                     )
                     (tablep(g_value) _NewRef(g_value t_session))
                     (t

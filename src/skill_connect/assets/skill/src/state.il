@@ -775,7 +775,7 @@ procedure(_ListChunk(g_entry "g")  ; -> str | nil
         when(l_items
             lsprintf("{\"seq\":%d,\"items\":[%s]}"
                 g_entry["seq"]
-                _Join(car(l_items) ",")
+                buildString(car(l_items) ",")
             )
         )
     )
@@ -885,7 +885,7 @@ procedure(_TableChunk(g_entry "g")  ; -> str | nil
         when(l_items
             lsprintf("{\"seq\":%d,\"entries\":[%s]}"
                 g_entry["seq"]
-                _Join(car(l_items) ",")
+                buildString(car(l_items) ",")
             )
         )
     )

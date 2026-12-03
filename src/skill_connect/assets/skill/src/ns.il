@@ -70,7 +70,6 @@ addToNamespace("ycSkillConnect"
         ; value.il
         _Wire
         _WireSym
-        _Join
 
         ; arg.il
         _ToSkill
