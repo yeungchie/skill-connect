@@ -122,8 +122,9 @@ def test_read_operations() -> None:
     assert 3 in values
     assert values.index(3) == 2
     assert values.count(2) == 1
-    assert values.to_list() == [1, 2, 3, 4]
     assert values.copy() == [1, 2, 3, 4]
+    assert list(values) == [1, 2, 3, 4]
+    assert isinstance(values.copy(), list)
 
 
 def test_write_operations_mutate_remote() -> None:

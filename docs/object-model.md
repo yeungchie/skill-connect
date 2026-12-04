@@ -16,7 +16,7 @@
 | 不可序列化对象 | `RemoteRef`（CIW 中的活引用） |
 
 所有 list 都返回活引用；`nil` 与空 list 都是 `SkillList([])`，布尔值为假，与 SKILL 一致。
-客户端不会为了判断真假而静默复制列表，只有切片、`copy()`、`to_list()`、`+`、`*`
+客户端不会为了判断真假而静默复制列表，只有切片、`copy()`、`list(...)`、`+`、`*`
 等显式派生操作才返回原生 `list`。
 
 ## Python → SKILL
@@ -132,13 +132,13 @@ del items[1:3]
 items + [9]  # 返回原生 list
 items * 2  # 返回原生 list
 items.copy()  # 返回原生 list
-items.to_list()  # 返回原生 list
+list(items)  # 返回原生 list
 ```
 
 - `SkillList` 按槽位绑定：变量、table key、plist/DPL 属性、`obj->` / `obj~>` 属性、
   嵌套索引。修改会写回原槽位，不是改本地副本；
 - 从 `EXEC` 直接返回的临时列表没有宿主槽位，修改只作用于该列表自身；
-- 切片、`copy()`、`to_list()`、`+`、`*` 返回原生 `list`；其中的嵌套列表元素仍是
+- 切片、`copy()`、`list(...)`、`+`、`*` 返回原生 `list`；其中的嵌套列表元素仍是
   `SkillList`，可以继续读写；
 - `sort()` 会先把列表取回 Python 排序，再整体写回；排序期间远端列表的变化会被覆盖；
 - `index()` / `count()` / `contains` 使用 SKILL `equal` 比较；`index()` 的

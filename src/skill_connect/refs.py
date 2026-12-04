@@ -334,8 +334,8 @@ class SkillList(MutableSequence[Any]):
 
     The handle keeps a ``$ref`` slot and, when read through a variable, table
     key, or element index, a location used to resolve and write back the slot.
-    Read-only derivations (slices, ``copy``, ``to_list``, ``+``/``*``) return
-    native Python lists; every mutation goes to the remote list.
+    Read-only derivations (slices, ``copy``, ``+``/``*``) return native Python
+    lists; every mutation goes to the remote list.
     """
 
     __slots__ = (
@@ -488,7 +488,7 @@ class SkillList(MutableSequence[Any]):
             cursor += len(chunk)
 
     def __reversed__(self) -> Iterator[Any]:
-        return iter(self.to_list()[::-1])
+        return iter(self.copy()[::-1])
 
     def __contains__(self, value: object) -> bool:
         return bool(self._live_op("list_contains", (value,)))
@@ -509,11 +509,8 @@ class SkillList(MutableSequence[Any]):
     def count(self, value: Any) -> int:
         return int(self._live_op("list_count", (value,)))
 
-    def to_list(self) -> list[Any]:
-        return [value for value in self]
-
     def copy(self) -> list[Any]:
-        return self.to_list()
+        return list(self)
 
     # ---------- write ----------
 
@@ -521,7 +518,7 @@ class SkillList(MutableSequence[Any]):
         length = len(self)
         if isinstance(index, slice):
             start, stop, step = index.indices(length)
-            items = value.to_list() if isinstance(value, SkillList) else list(value)
+            items = list(value)
             if step != 1 and len(items) != len(range(start, stop, step)):
                 raise ValueError(
                     f"attempt to assign sequence of size {len(items)} "
@@ -590,7 +587,7 @@ class SkillList(MutableSequence[Any]):
         self._live_op("list_reverse")
 
     def sort(self, *, key: Any = None, reverse: bool = False) -> None:
-        items = self.to_list()
+        items = self.copy()
         items.sort(key=key, reverse=reverse)
         length = len(self)
         self._live_op("list_setslice", (0, length, 1, items))
@@ -598,34 +595,34 @@ class SkillList(MutableSequence[Any]):
     # ---------- derived values ----------
 
     def __add__(self, other: Any) -> list[Any]:
-        right = other.to_list() if isinstance(other, SkillList) else list(other)
-        return self.to_list() + right
+        right = other.copy() if isinstance(other, SkillList) else list(other)
+        return self.copy() + right
 
     def __radd__(self, other: Any) -> list[Any]:
-        left = other.to_list() if isinstance(other, SkillList) else list(other)
-        return left + self.to_list()
+        left = other.copy() if isinstance(other, SkillList) else list(other)
+        return left + self.copy()
 
     def __mul__(self, count: int) -> list[Any]:
-        return self.to_list() * count
+        return self.copy() * count
 
     def __rmul__(self, count: int) -> list[Any]:
-        return self.to_list() * count
+        return self.copy() * count
 
     def __iadd__(self, other: Any) -> Self:
         self.extend(other)
         return self
 
     def __imul__(self, count: int) -> Self:
-        items = self.to_list() * count
+        items = self.copy() * count
         length = len(self)
         self._live_op("list_setslice", (0, length, 1, items))
         return self
 
     def __eq__(self, other: object) -> bool:
         if isinstance(other, SkillList):
-            return self.to_list() == other.to_list()
+            return self.copy() == other.copy()
         if isinstance(other, Sequence) and not isinstance(other, (str, bytes)):
-            return self.to_list() == list(other)
+            return self.copy() == list(other)
         return NotImplemented
 
     def __ne__(self, other: object) -> bool:

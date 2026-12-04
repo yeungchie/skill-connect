@@ -221,7 +221,7 @@ SKILL 逃生口；常规变量、函数、table、plist、DPL 和对象操作应
 `transfer_ms`（结果传输），`duration_ms` 为三者之和。
 
 大结果对用户透明：列表返回 `SkillList` 活引用，读写直接作用到 SKILL 中的原列表；
-切片、`copy()`、`to_list()` 等显式派生操作才返回原生 `list`。table 返回
+切片、`copy()`、`list(...)` 等显式派生操作才返回原生 `list`。table 返回
 `SkillTable` 活映射，可以直接读写 SKILL 中的原表：
 
 ```python
