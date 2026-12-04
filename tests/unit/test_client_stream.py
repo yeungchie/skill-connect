@@ -4,7 +4,7 @@ from typing import Any
 import pytest
 
 from skill_connect import protocol
-from skill_connect.client import Client, RemoteRef
+from skill_connect.client import Client, RemoteRef, SessionInfo
 from skill_connect.errors import InstanceGone, ProtocolError, SessionGone, exception_for
 from skill_connect.refs import BoundSymbol, SkillTable, Symbol
 
@@ -58,6 +58,32 @@ def test_client_keeps_alias_and_hostname_distinct() -> None:
     assert by_hostname.alias is None
     assert by_hostname.hostname == "192.0.2.10"
     assert by_hostname.is_local is False
+
+
+def test_session_instance_delegates_to_client() -> None:
+    class FakeClient:
+        def __init__(self) -> None:
+            self.codes: list[str] = []
+
+        def instance(self, code: str) -> tuple[str, str]:
+            self.codes.append(code)
+            return ("instance", code)
+
+    fake = FakeClient()
+    session = SessionInfo(code="ABCD-2345", label="main#1", _client=fake)
+
+    assert session.instance() == ("instance", "ABCD-2345")
+    assert fake.codes == ["ABCD-2345"]
+    assert session == SessionInfo(code="ABCD-2345", label="main#1")
+
+    with pytest.raises(TypeError):
+        SessionInfo(code="ABCD-2345").instance()
+
+
+def test_client_context_manager_closes() -> None:
+    with Client.local() as client:
+        assert client._closed is False
+    assert client._closed is True
     assert Client.local().is_local is True
 
 

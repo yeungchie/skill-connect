@@ -104,6 +104,16 @@ class SessionInfo:
     ciw_alive: bool = True
     last_seen: float | None = None
     agent_version: str = ""
+    # sessions() 返回时绑定所属 Client，用于直接取得实例句柄；
+    # 参与比较会破坏两处独立查询的相等性，repr 里也不展示实现细节。
+    _client: "Client | None" = field(default=None, repr=False, compare=False)
+
+    def instance(self) -> "Instance":
+        """返回该会话对应的实例；等价于 ``client.instance(session.code)``。"""
+
+        if self._client is None:
+            raise TypeError("session is not bound to a client")
+        return self._client.instance(self.code)
 
 
 @dataclass
@@ -397,16 +407,20 @@ class Client:
 
     def sessions(self) -> list[SessionInfo]:
         if self.is_local:
-            return [
+            sessions = [
                 _session_from_registry(entry)
                 for entry in list_instances(self._runtime)
                 if _alive(entry)
             ]
-        transport = self._remote()
-        request_id = protocol.new_request_id()
-        transport.send({"type": protocol.LIST, "request_id": request_id})
-        reply = self._wait_for(transport, request_id, {protocol.LIST_RESULT}, timeout=10.0)
-        return [_session_from_registry(item) for item in reply.get("instances", [])]
+        else:
+            transport = self._remote()
+            request_id = protocol.new_request_id()
+            transport.send({"type": protocol.LIST, "request_id": request_id})
+            reply = self._wait_for(transport, request_id, {protocol.LIST_RESULT}, timeout=10.0)
+            sessions = [_session_from_registry(item) for item in reply.get("instances", [])]
+        for session in sessions:
+            session._client = self
+        return sessions
 
     def instance(self, code: str | None = None, *, label: str | None = None) -> "Instance":
         if code is not None:
