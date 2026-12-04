@@ -435,11 +435,11 @@ def main(argv: list[str] | None = None) -> int:
             force=args.force,
             group_read=args.group_read,
         )
-        print(f"installed skill-connect {result['version']} at {result['prefix']}")
         if result["current"] == "symlink":
-            print(f"{result['current_path']} -> {result['current_target']}")
+            target = f"{result['current_path']} -> {result['current_target']}"
         else:
-            print(f"{result['current_path']} (copy of {result['current_target']})")
+            target = f"{result['current_path']} (copy of {result['current_target']})"
+        print(f"installed skill-connect {result['version']} at {target}")
         print(f'CIW: load("{result["prefix"]}/runtime/current/skill/load.il")')
         if args.print_ssh_hardening:
             print(

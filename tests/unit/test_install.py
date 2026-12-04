@@ -84,6 +84,42 @@ def test_ssh_hardening_hint_is_opt_in() -> None:
     assert parser.parse_args(["install", "--print-ssh-hardening"]).print_ssh_hardening is True
 
 
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        (
+            "symlink",
+            "installed skill-connect 0.1.0 at /tmp/sc/runtime/current -> versions/0.1.0",
+        ),
+        (
+            "copy",
+            "installed skill-connect 0.1.0 at /tmp/sc/runtime/current (copy of versions/0.1.0)",
+        ),
+    ],
+)
+def test_install_output_shows_current_target(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    expected: str,
+) -> None:
+    monkeypatch.setattr(
+        install_module,
+        "install",
+        lambda **kwargs: {
+            "prefix": "/tmp/sc",
+            "version": "0.1.0",
+            "current": mode,
+            "current_path": "/tmp/sc/runtime/current",
+            "current_target": "versions/0.1.0",
+        },
+    )
+    assert install_module.main(["install"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == expected
+    assert lines[1] == 'CIW: load("/tmp/sc/runtime/current/skill/load.il")'
+
+
 @pytest.mark.parametrize("group_read", [True, False])
 def test_install_records_group_read(
     tmp_path: Path,
