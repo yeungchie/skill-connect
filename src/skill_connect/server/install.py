@@ -257,7 +257,6 @@ def _switch_current(runtime: Path, version_dir: Path) -> str:
 def install(
     *,
     prefix: Path,
-    skill_oo: Path,
     python: str | None = "auto",
     uv_python: str | None = None,
     force: bool = False,
@@ -319,8 +318,6 @@ def install(
         "protocol": PROTOCOL_VERSION,
         "python": interpreter.label,
         "python_argv": list(interpreter.argv),
-        "skill_oo": str(skill_oo.expanduser()),
-        "skill_oo_found": skill_oo.expanduser().is_file(),
         "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "group_read": group_read,
         "log": {
@@ -352,7 +349,6 @@ def status(prefix: Path) -> dict[str, Any]:
         "version": manifest.get("version"),
         "protocol": manifest.get("protocol"),
         "python": manifest.get("python"),
-        "skill_oo": manifest.get("skill_oo"),
         "installed_at": manifest.get("installed_at"),
         "group_read": manifest.get("group_read"),
     }
@@ -374,7 +370,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     install_parser = sub.add_parser("install", help="install or reinstall a server version")
     install_parser.add_argument("--prefix", default="~/.skill-connect")
-    install_parser.add_argument("--skill-oo", default="~/skill-oo/load.il")
     install_parser.add_argument(
         "--python",
         default="auto",
@@ -410,7 +405,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "install":
         result = install(
             prefix=Path(args.prefix),
-            skill_oo=Path(args.skill_oo),
             python=args.python,
             uv_python=args.uv_python,
             force=args.force,

@@ -4,6 +4,10 @@
 里的 Agent，再由 Agent 交给 SKILL 执行。服务端运行时只依赖 Python 3.12+ 标准库；
 客户端的第三方依赖放在 `full` extra 中。
 
+服务端依赖 Virtuoso 侧已安装并加载 `skill-oo`；skill-connect 不安装、不加载它，
+缺少 `ycJson` / `ycCodec` / `ycSubProcess` / `ycDateTime` / `ycException` 时
+加载 bootstrap 会直接报错。
+
 ![skill-connect 架构图](docs/img/architecture.svg)
 
 ## 服务端安装
@@ -13,8 +17,7 @@
 ```bash
 python -m pip install --user skill-connect
 python -m skill_connect.server install \
-  --prefix ~/.skill-connect \
-  --skill-oo ~/skill-oo/load.il
+  --prefix ~/.skill-connect
 ```
 
 安装后也可以用 `skill-connect-server install ...`，与 `python -m skill_connect.server install ...` 等价。
@@ -41,8 +44,7 @@ python -m skill_connect.server install --uv-python 3.12
 ```bash
 uv run --no-project --with skill-connect --python 3.12 \
   python -m skill_connect.server install \
-  --prefix ~/.skill-connect \
-  --skill-oo ~/skill-oo/load.il
+  --prefix ~/.skill-connect
 ```
 
 安装完成后在目标 CIW 中加载：
@@ -101,7 +103,6 @@ ycSkillConnect::LogFile()
 常用安装参数：
 
 - `--prefix`：安装根目录，默认 `~/.skill-connect`
-- `--skill-oo`：`skill-oo/load.il` 路径，默认 `~/skill-oo/load.il`
 - `--python`：服务端 Python 解释器路径或版本号（例如 `3.12`），不接受 `uv run ...` 命令前缀
 - `--uv-python`：运行期改用 `uv run --no-project --python <版本> python`，不写死解释器路径
 - `--force`：覆盖安装同版本

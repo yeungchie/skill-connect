@@ -4,7 +4,7 @@
 
 - 服务端用户 B 的 Python 3.12+（由服务端自己配置；客户端不传解释器）。
 - 服务端运行 Linux；不把 Windows 作为服务端部署目标。
-- CIW 中已加载 `skill-oo`，且 `ycJson` / `ycSubProcess` / `ycDateTime` / `ycException` 可用。
+- CIW 中已加载 `skill-oo`，且 `ycJson` / `ycCodec` / `ycSubProcess` / `ycDateTime` / `ycException` 可用。
 - `skill-connect` 的服务端文件只能由服务端安装，客户端不上传任何服务端文件。
 
 ## 安装
@@ -12,8 +12,7 @@
 ```bash
 python -m pip install --user skill-connect
 python -m skill_connect.server install \
-  --prefix ~/.skill-connect \
-  --skill-oo ~/skill-oo/load.il
+  --prefix ~/.skill-connect
 ```
 
 `skill-connect-server install ...` 与上面等价，两个入口都指向同一个安装器。

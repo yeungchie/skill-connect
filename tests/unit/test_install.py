@@ -92,7 +92,6 @@ def test_install_records_group_read(
     prefix = tmp_path / ".skill-connect"
     result = install_module.install(
         prefix=prefix,
-        skill_oo=tmp_path / "load.il",
         group_read=group_read,
     )
 
