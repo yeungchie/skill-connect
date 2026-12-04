@@ -59,6 +59,19 @@ ycSkillConnect::Start(?label "proj_a" ?code "ABCD2345" ?transport "unix")
 ycSkillConnect::Stop()
 ```
 
+CIW 交互模式由事件循环自动泵 IPC 回调，`Start()` 后无需额外调用。`dbAccess` 等无头
+解释器在脚本返回后不会泵回调，需要显式调用 `Serve`：
+
+```lisp
+ycSkillConnect::Start()
+ycSkillConnect::Serve()             ; 一直服务到 Agent 退出
+ycSkillConnect::Serve(?interval 2)  ; 每 2 秒泵一次
+ycSkillConnect::Serve(?timeout 60)  ; 最多服务 60 秒
+```
+
+`Serve` 循环执行 `job->wait(interval)`，只负责泵回调，不改变队列、deadline 或 busy
+语义；交互式 CIW 不要调用（会阻塞命令行）。
+
 省略 `?code` 时由 Agent 生成 8 位 code，并在启动后随 HELLO 打印；同一个 CIW
 再次 `Start()` 会得到新的 code。显式指定时用 4–16 位字母或数字（可带连字符）；
 同一个服务端用户下已存活的 code 不能重复使用，冲突时 Agent 报 `CODE_IN_USE`。

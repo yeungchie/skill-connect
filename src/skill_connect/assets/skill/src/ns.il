@@ -107,6 +107,7 @@ addToNamespace("ycSkillConnect"
 
         ; bootstrap.il
         Start
+        Serve
         Stop
         Status
         LogDir

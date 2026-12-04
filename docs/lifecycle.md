@@ -32,6 +32,15 @@
   `InstanceGone`。结构化接口（`inst.namespace().function` /
   `inst.namespace().variable` / `SkillObject` 操作）在内部直接抛该异常。
 
+## 无头解释器的 IPC 泵
+
+- `AsyncJob.start()` 只做 `ipcBeginProcess` 与 `ipcWaitForProcess`；stdout/stderr/post
+  回调由 `ipcWait` 驱动，不是后台线程。
+- 交互式 CIW 空闲时事件循环会泵回调；`dbAccess` 单线程脚本在 `Start()` 返回后不会。
+- 无头脚本在 `Start()` 后调用 `Serve(?interval 1)`；它循环 `job->wait(interval)`，
+  直到 Agent 退出或 `?timeout` 到期。
+- `Serve` 只负责泵回调，不改变队列、deadline、busy 或转发语义。
+
 ## 实例失联
 
 - Bridge 为每个 AgentLink 记录已转发但未收到终止帧的 `request_id` / `arg_id`。

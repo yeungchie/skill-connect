@@ -88,6 +88,10 @@ load("~/.skill-connect/runtime/current/skill/load.il")
 ycSkillConnect::Start()
 ```
 
+`dbAccess` 等无头解释器没有空闲事件循环，`Start()` 返回后需要
+`ycSkillConnect::Serve()`（可带 `?interval` / `?timeout`）泵 Agent 的 IPC 回调；
+交互式 CIW 不需要，也不要调用 `Serve`（会阻塞命令行）。
+
 `load.il` 只加载定义，不会自动启动 Agent；需要时再调用 `Start`，可用
 `?script`、`?label`、`?code`、`?transport`、`?runtime` 自定义，停止用 `Stop()`。
 省略 `?code` 时由 Agent 生成 8 位 code，并在启动后随 HELLO 打印；再次 `Start()`

@@ -302,6 +302,36 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
 )
 
 
+procedure(Serve(\@key (interval 1) (timeout nil) "ng")  ; -> t
+    ; 在无头解释器中持续泵 Agent 的 IPC 回调。
+    ;
+    ; **参数**
+    ;   ?interval  (num) - 单次等待秒数；小于 1 时按 1 秒处理
+    ;   ?timeout   (num|nil) - 总服务上限（秒）；nil 表示一直服务到 Agent 退出
+    ;
+    ; **返回**
+    ;   (t) - 服务循环结束
+    let((n_interval n_end)
+        n_interval = fix(if(numberp(interval) interval 1))
+        when(n_interval < 1
+            n_interval = 1
+        )
+        when(numberp(timeout)
+            n_end = ycDateTime::Current()->epoch() + timeout
+        )
+        while(_ycSkillConnectJob
+            && _ycSkillConnectJob->state() == 'active
+            && (!n_end || ycDateTime::Current()->epoch() < n_end)
+            ; wait 是实际的 IPC 泵；失败时短暂 sleep，避免忙等。
+            when(!errset(_ycSkillConnectJob->wait(n_interval) nil)
+                errset(_ycSkillConnectJob->sleep(n_interval) nil)
+            )
+        )
+        t
+    )
+)
+
+
 procedure(Stop()  ; -> t
     ; 停止当前 CIW 的 Agent。
     ; 先请求 Agent 自行清理；1 秒内没退出才强制终止。
