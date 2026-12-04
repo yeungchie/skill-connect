@@ -440,7 +440,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             target = f"{result['current_path']} (copy of {result['current_target']})"
         print(f"installed skill-connect {result['version']} at {target}")
-        print(f'CIW: load("{result["prefix"]}/runtime/current/skill/load.il")')
+        print(f'SKILL: load("{result["prefix"]}/runtime/current/skill/load.il")')
         if args.print_ssh_hardening:
             print(
                 "optional authorized_keys hardening "

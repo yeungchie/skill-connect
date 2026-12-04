@@ -117,7 +117,7 @@ def test_install_output_shows_current_target(
     assert install_module.main(["install"]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == expected
-    assert lines[1] == 'CIW: load("/tmp/sc/runtime/current/skill/load.il")'
+    assert lines[1] == 'SKILL: load("/tmp/sc/runtime/current/skill/load.il")'
 
 
 @pytest.mark.parametrize("group_read", [True, False])
