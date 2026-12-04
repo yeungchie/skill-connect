@@ -102,6 +102,8 @@ def test_install_records_group_read(
     )
 
     assert result["manifest"]["group_read"] is group_read
+    assert result["current_target"] == f"versions/{install_module.VERSION}"
+    assert result["current_path"].endswith("current")
     manifest = json.loads(
         (prefix / "runtime" / "versions" / install_module.VERSION / "manifest.json").read_text(
             encoding="utf-8"

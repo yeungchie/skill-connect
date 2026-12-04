@@ -254,6 +254,13 @@ def _switch_current(runtime: Path, version_dir: Path) -> str:
         return "copy"
 
 
+def _current_target(runtime: Path, version_dir: Path, mode: str) -> str:
+    current = runtime / "current"
+    if mode == "symlink":
+        return Path(os.readlink(current)).as_posix()
+    return version_dir.relative_to(runtime).as_posix()
+
+
 def install(
     *,
     prefix: Path,
@@ -335,7 +342,14 @@ def install(
     )
     _chmod(version_dir / "manifest.json", file_mode)
     mode = _switch_current(runtime, version_dir)
-    return {"prefix": str(prefix), "version": VERSION, "current": mode, "manifest": manifest}
+    return {
+        "prefix": str(prefix),
+        "version": VERSION,
+        "current": mode,
+        "current_path": str(runtime / "current"),
+        "current_target": _current_target(runtime, version_dir, mode),
+        "manifest": manifest,
+    }
 
 
 def status(prefix: Path) -> dict[str, Any]:
@@ -361,7 +375,13 @@ def rollback(prefix: Path, version: str) -> dict[str, Any]:
     if not version_dir.is_dir():
         raise SystemExit(f"version not installed: {version_dir}")
     mode = _switch_current(runtime, version_dir)
-    return {"prefix": str(prefix), "version": version, "current": mode}
+    return {
+        "prefix": str(prefix),
+        "version": version,
+        "current": mode,
+        "current_path": str(runtime / "current"),
+        "current_target": _current_target(runtime, version_dir, mode),
+    }
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -416,7 +436,10 @@ def main(argv: list[str] | None = None) -> int:
             group_read=args.group_read,
         )
         print(f"installed skill-connect {result['version']} at {result['prefix']}")
-        print(f"current is a {result['current']}")
+        if result["current"] == "symlink":
+            print(f"{result['current_path']} -> {result['current_target']}")
+        else:
+            print(f"{result['current_path']} (copy of {result['current_target']})")
         print(f'CIW: load("{result["prefix"]}/runtime/current/skill/load.il")')
         if args.print_ssh_hardening:
             print(
@@ -433,6 +456,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "rollback":
         result = rollback(Path(args.prefix), args.version)
-        print(f"current -> {result['version']} ({result['current']})")
+        if result["current"] == "symlink":
+            print(f"{result['current_path']} -> {result['current_target']}")
+        else:
+            print(f"{result['current_path']} (copy of {result['current_target']})")
         return 0
     return 2
