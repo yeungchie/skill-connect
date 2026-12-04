@@ -131,7 +131,13 @@ ycSkillConnect::Start()
 
 ## SSH 入口
 
-推荐在 `authorized_keys` 中把该 key 的 forced command 指向 Bridge：
+skill-connect 默认复用现有 SSH 登录：客户端在目标主机上执行
+`~/.skill-connect/runtime/current/run-bridge.sh`，不需要修改 `authorized_keys` 或
+`sshd` 配置。
+
+可选加固（默认关闭）：如果确实需要把某把 key 限制为只能启动 Bridge，可以在
+`authorized_keys` 中给该 key 加 forced command；它只作用于那一行对应的 key，
+不要加到日常登录 key 上。安装器可用 `--print-ssh-hardening` 打印示例：
 
 ```text
 command="$HOME/.skill-connect/runtime/current/run-bridge.sh",no-pty,no-port-forwarding ssh-ed25519 AAAA...

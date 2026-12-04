@@ -383,6 +383,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     install_parser.add_argument("--force", action="store_true")
     install_parser.add_argument(
+        "--print-ssh-hardening",
+        action="store_true",
+        help="print an optional authorized_keys forced-command example (disabled by default)",
+    )
+    install_parser.add_argument(
         "--no-group-read",
         dest="group_read",
         action="store_false",
@@ -413,11 +418,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"installed skill-connect {result['version']} at {result['prefix']}")
         print(f"current is a {result['current']}")
         print(f'CIW: load("{result["prefix"]}/runtime/current/skill/load.il")')
-        print(
-            'authorized_keys example: command="'
-            + result["prefix"]
-            + '/runtime/current/run-bridge.sh",no-pty,no-port-forwarding <public-key>'
-        )
+        if args.print_ssh_hardening:
+            print(
+                "optional authorized_keys hardening "
+                '(opt-in; do not apply to your normal login key): command="'
+                + result["prefix"]
+                + '/runtime/current/run-bridge.sh",no-pty,no-port-forwarding <public-key>'
+            )
         return 0
     if args.command == "status":
         info = status(Path(args.prefix))

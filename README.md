@@ -106,6 +106,7 @@ ycSkillConnect::LogFile()
 - `--python`：服务端 Python 解释器路径或版本号（例如 `3.12`），不接受 `uv run ...` 命令前缀
 - `--uv-python`：运行期改用 `uv run --no-project --python <版本> python`，不写死解释器路径
 - `--force`：覆盖安装同版本
+- `--print-ssh-hardening`：打印可选的 authorized_keys forced-command 示例；默认不打印
 - `--no-group-read`：安装目录与文件仅属主可访问；默认同组可读，方便团队内排障
 
 安装产物在 `~/.skill-connect/runtime/` 下：`runtime/versions/<version>/` 保存各版本，
@@ -124,7 +125,7 @@ python -m skill_connect.server status
 python -m skill_connect.server rollback --version 0.1.0
 ```
 
-服务端 SSH forced command、runtime 目录和源码树加载方式见 `docs/deployment.md`。
+服务端 runtime 目录、可选 SSH 加固和源码树加载方式见 `docs/deployment.md`。
 
 ## 客户端安装
 

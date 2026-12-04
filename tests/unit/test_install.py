@@ -78,6 +78,12 @@ def test_modes_are_private_when_group_read_is_disabled() -> None:
     assert _modes(False) == (0o700, 0o600, 0o700)
 
 
+def test_ssh_hardening_hint_is_opt_in() -> None:
+    parser = install_module.build_parser()
+    assert parser.parse_args(["install"]).print_ssh_hardening is False
+    assert parser.parse_args(["install", "--print-ssh-hardening"]).print_ssh_hardening is True
+
+
 @pytest.mark.parametrize("group_read", [True, False])
 def test_install_records_group_read(
     tmp_path: Path,
