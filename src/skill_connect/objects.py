@@ -5,7 +5,7 @@ from typing import Any, Self
 
 from ._interfaces import InstanceLike
 from .errors import DPLFormatError, NamespaceNotFound, SkillError, UnboundVariable
-from .refs import Symbol, WireRef
+from .refs import ListLocation, SkillList, Symbol, WireRef, _finalize_release
 
 MISSING = object()
 
@@ -51,6 +51,8 @@ class SkillObject:
         "_db",
         "_method_parent",
         "_method_name",
+        "_finalizer",
+        "__weakref__",
     )
 
     # 槽位只存在于实例上，__init__ 又用 object.__setattr__ 绕过本类的写入拦截；
@@ -65,6 +67,7 @@ class SkillObject:
     _db: "_DbView"
     _method_parent: Self | None
     _method_name: str | None
+    _finalizer: Any
 
     def __init__(self, instance: InstanceLike, wire: WireRef) -> None:
         object.__setattr__(self, "_instance", instance)
@@ -77,6 +80,22 @@ class SkillObject:
         object.__setattr__(self, "_db", _DbView(self))
         object.__setattr__(self, "_method_parent", None)
         object.__setattr__(self, "_method_name", None)
+        # 对象视图持有远端槽位；引用归零时按批归还，避免百万级对象逐条发消息。
+        object.__setattr__(
+            self,
+            "_finalizer",
+            _finalize_release(self, instance, wire.ref_id),
+        )
+
+    def release(self) -> None:
+        """立即归还远端引用；之后继续使用会得到 REF_INVALID。"""
+
+        finalizer = self._finalizer
+        if finalizer is None:
+            return
+        object.__setattr__(self, "_finalizer", None)
+        finalizer.detach()
+        self._instance._release(self._ref_id, flush=True)
 
     def _remember_live(self, value: str) -> None:
         # 实时 printself 与快照不同，说明对象表示会随状态变化：更新回退快照并转为动态。
@@ -194,10 +213,14 @@ class _SkillView:
         return any(str(item) == wanted for item in self.attributes())
 
     def get(self, name: Any) -> Any:
-        value = self._obj._op("attr_get", name=str(name))
+        text = str(name)
+        value = self._obj._op("attr_get", name=text)
+        if isinstance(value, SkillList):
+            value._set_location(ListLocation.attr(self._obj._ref_id, text))
+            value._set_parent(self._obj)
         if isinstance(value, SkillObject) and value._skill_class == "funobj":
             object.__setattr__(value, "_method_parent", self._obj)
-            object.__setattr__(value, "_method_name", str(name))
+            object.__setattr__(value, "_method_name", text)
         return value
 
     def set(self, name: Any, value: Any) -> Any:
@@ -238,7 +261,13 @@ class _SkillView:
             if not isinstance(flat, list):
                 return []
             pairs = [(flat[index], flat[index + 1]) for index in range(0, len(flat) - 1, 2)]
-        return [(_as_symbol(key), value) for key, value in pairs]
+        result: list[tuple[Symbol, Any]] = []
+        for key, value in pairs:
+            if isinstance(value, SkillList):
+                value._set_location(ListLocation.attr(self._obj._ref_id, str(key)))
+                value._set_parent(self._obj)
+            result.append((_as_symbol(key), value))
+        return result
 
     def items(self) -> list[tuple[Symbol, Any]]:
         return self.attribute_pairs()
@@ -251,7 +280,7 @@ class _SkillView:
         return self
 
     def release(self) -> None:
-        self._obj._instance._release(self._obj._ref_id)
+        self._obj.release()
 
     def __repr__(self) -> str:
         label = self._obj._skill_class or self._obj._kind or "object"
@@ -271,7 +300,7 @@ class _DbView:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
             raise AttributeError(name)
-        return self._obj._op("db_get", name=name)
+        return self._get(name)
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name.startswith("_"):
@@ -279,7 +308,14 @@ class _DbView:
         self._obj._op("db_set", name=name, value=value)
 
     def __getitem__(self, name: Any) -> Any:
-        return self._obj._op("db_get", name=_name(name))
+        return self._get(_name(name))
+
+    def _get(self, name: str) -> Any:
+        value = self._obj._op("db_get", name=name)
+        if isinstance(value, SkillList):
+            value._set_location(ListLocation.attr(self._obj._ref_id, name, db=True))
+            value._set_parent(self._obj)
+        return value
 
     def __setitem__(self, name: Any, value: Any) -> None:
         self._obj._op("db_set", name=_name(name), value=value)
@@ -429,16 +465,20 @@ class VariableNamespace:
         if qualified_namespace:
             namespace = qualified_namespace
             text = bare
+        chosen_namespace = self._namespace if namespace is None else namespace
         try:
-            return self._instance._op(
+            value = self._instance._op(
                 "get_var",
                 name=text,
-                namespace=self._namespace if namespace is None else namespace,
+                namespace=chosen_namespace,
             )
         except UnboundVariable:
             if default is MISSING:
                 raise
             return default
+        if isinstance(value, SkillList):
+            value._set_location(ListLocation.variable(chosen_namespace, text))
+        return value
 
     def _set(
         self,
@@ -552,7 +592,12 @@ class SkillPlist:
             raw = self._instance._op("plist_get", value=Symbol(self._symbol))
         if not raw:
             return []
-        return [(_as_symbol(raw[index]), raw[index + 1]) for index in range(0, len(raw) - 1, 2)]
+        entries = [(_as_symbol(raw[index]), raw[index + 1]) for index in range(0, len(raw) - 1, 2)]
+        for key, value in entries:
+            if isinstance(value, SkillList):
+                # plist 属性里的列表也写回原属性，而不是只改临时 holder。
+                value._set_location(ListLocation.plist(self._namespace, self._symbol, key))
+        return entries
 
     def _refresh(self) -> Self:
         return self
@@ -746,7 +791,7 @@ class DPL:
             found = self._live_op("dpl_get", (key,))
             if not isinstance(found, list) or len(found) != 2:
                 return []
-            return found[1]
+            return self._bind_value(found[1], key)
         wanted = str(key)
         for entry_key, value in self._entries:
             if str(entry_key) == wanted:
@@ -793,7 +838,7 @@ class DPL:
         if self._live:
             found = self._live_op("dpl_get", (key,))
             if isinstance(found, list) and len(found) == 2 and found[0]:
-                return found[1]
+                return self._bind_value(found[1], key)
             return default
         wanted = str(key)
         for entry_key, value in self._entries:
@@ -812,8 +857,18 @@ class DPL:
     def _items(self) -> list[tuple[Symbol, Any]]:
         if self._live:
             raw = self._live_op("dpl_items") or []
-            return [(item[0], item[1]) for item in raw if isinstance(item, list) and len(item) == 2]
+            return [
+                (item[0], self._bind_value(item[1], item[0]))
+                for item in raw
+                if isinstance(item, list) and len(item) == 2
+            ]
         return list(self._entries)
+
+    def _bind_value(self, value: Any, key: Any) -> Any:
+        # DPL 属性里的列表写回该属性；本地字面量没有远端宿主。
+        if isinstance(value, SkillList) and self._symbol is not None:
+            value._set_location(ListLocation.dpl(self._namespace, self._symbol, key))
+        return value
 
     def _to_list(self) -> list[Any]:
         if self._live:

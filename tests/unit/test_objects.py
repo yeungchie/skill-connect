@@ -179,7 +179,7 @@ class FakeInstance:
             raise CompletionUnavailable("not available")
         raise AssertionError(op)
 
-    def _release(self, ref_id: str) -> None:
+    def _release(self, ref_id: str, *, flush: bool = False) -> None:
         self.released = ref_id
 
 

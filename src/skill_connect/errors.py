@@ -141,6 +141,18 @@ class DPLFormatError(SkillError):
     code = "DPL_FORMAT_ERROR"
 
 
+class ListIndexError(SkillError):
+    code = "INDEX_ERROR"
+
+
+class ListValueError(SkillError):
+    code = "VALUE_ERROR"
+
+
+class ListTargetInvalid(SkillError):
+    code = "LIST_TARGET_INVALID"
+
+
 _BY_CODE: dict[str, type[SkillConnectError]] = {
     cls.code: cls
     for cls in (
@@ -170,6 +182,9 @@ _BY_CODE: dict[str, type[SkillConnectError]] = {
         CompletionUnavailable,
         TableKeyNotConvertible,
         DPLFormatError,
+        ListIndexError,
+        ListValueError,
+        ListTargetInvalid,
     )
 }
 

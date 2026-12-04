@@ -22,6 +22,13 @@ def test_nil_and_false_become_empty_list() -> None:
     assert from_wire([]) == []
 
 
+def test_false_and_nil_tags_decode_to_python_values() -> None:
+    # 内部谓词用显式 false 标签，避免和空列表 nil 混淆。
+    assert from_wire({"$t": "false"}) is False
+    assert from_wire({"$t": "nil"}) is None
+    assert from_wire({"$t": "t"}) is True
+
+
 def test_bytes_are_rejected() -> None:
     with pytest.raises(TypeError):
         to_wire(b"abc")

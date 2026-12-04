@@ -1,8 +1,10 @@
 """Python client: Client, Instance and Result."""
 
+import contextlib
 import json
 import os
 import secrets
+import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -34,7 +36,7 @@ from .objects import (
     SkillPlist,
     list2dpl,
 )
-from .refs import BoundSymbol, SkillTable, Symbol, WireRef, XferRef
+from .refs import BoundSymbol, SkillList, SkillTable, Symbol, WireRef, XferRef
 from .transport import LocalTransport, ParamikoTransport, SSHTransport, Transport
 from .transport.local import default_runtime_dir, list_instances, normalize_code
 
@@ -182,6 +184,10 @@ class Client:
         self._local: dict[str, LocalTransport] = {}
         self._session_id: str | None = None
         self._closed = False
+        # 引用释放先入队，攒够一批再发 RELEASE_BATCH；单独加锁只保护队列本身，
+        # Client 整体的并发模型仍按 P1.1.6 的 Instance 级方案推进。
+        self._releases: dict[str, list[str]] = {}
+        self._release_lock = threading.Lock()
         self.trace: Callable[[dict[str, Any]], None] | None = None
 
     @classmethod
@@ -335,6 +341,58 @@ class Client:
             self._local[key] = transport
         return transport
 
+    # ---------- reference release ----------
+
+    _RELEASE_BATCH_SIZE = 256
+
+    def _queue_release(self, code: str, ref_id: str, *, flush: bool = False) -> None:
+        """把引用 ID 排队；批量发送，避免百万级对象逐条写 SSH。"""
+
+        if self._closed:
+            return
+        batch: list[str] = []
+        with self._release_lock:
+            pending = self._releases.setdefault(normalize_code(code), [])
+            pending.append(ref_id)
+            if flush or len(pending) >= self._RELEASE_BATCH_SIZE:
+                batch = pending[:]
+                pending.clear()
+        if batch:
+            self._send_releases(code, batch)
+
+    def flush_releases(self, code: str | None = None) -> None:
+        """发送已排队但未达批量的释放消息。"""
+
+        if self._closed:
+            return
+        batches: list[tuple[str, list[str]]] = []
+        with self._release_lock:
+            keys = [normalize_code(code)] if code is not None else list(self._releases)
+            for key in keys:
+                pending = self._releases.get(key) or []
+                if pending:
+                    batches.append((key, pending[:]))
+                    pending.clear()
+        for key, batch in batches:
+            self._send_releases(key, batch)
+
+    def _send_releases(self, code: str, ref_ids: list[str]) -> None:
+        if not ref_ids or self._closed:
+            return
+        try:
+            transport = self._transport_for(code)
+            frame = {
+                "type": protocol.RELEASE_BATCH,
+                "instance": protocol.display_code(normalize_code(code)),
+                "ref_ids": ref_ids,
+            }
+            self._trace(frame)
+            transport.send(frame)
+        except Exception:
+            # 断连、解释器退出或 transport 已关闭时无需补救：
+            # 会话结束时服务端会通过 RELEASE_SESSION 统一回收。
+            pass
+
     # ---------- discovery ----------
 
     def sessions(self) -> list[SessionInfo]:
@@ -397,6 +455,9 @@ class Client:
     def close(self) -> None:
         if self._closed:
             return
+        # 先尽量把待释放引用送达，再断开连接；失败时随会话结束由服务端统一回收。
+        with contextlib.suppress(Exception):
+            self.flush_releases()
         self._closed = True
         for transport in self._local.values():
             transport.close()
@@ -427,15 +488,8 @@ class Instance:
     def namespace(self) -> NamespaceCollection:
         return self._namespace
 
-    def _release(self, ref_id: str) -> None:
-        transport = self.client._transport_for(self.code)
-        transport.send(
-            {
-                "type": protocol.RELEASE,
-                "instance": self.display,
-                "ref_id": ref_id,
-            }
-        )
+    def _release(self, ref_id: str, *, flush: bool = False) -> None:
+        self.client._queue_release(self.code, ref_id, flush=flush)
 
     def exec(
         self,
@@ -463,6 +517,7 @@ class Instance:
 
     def busy(self, timeout: float = 1.0) -> BusyStatus:
         request_id = protocol.new_request_id()
+        self.client.flush_releases(self.code)
         transport = self.client._transport_for(self.code)
         transport.send(
             {
@@ -497,6 +552,8 @@ class Instance:
     def _request(self, message: dict[str, Any], *, timeout: float) -> Result:
         request_id = str(message.get("request_id") or protocol.new_request_id())
         message["request_id"] = request_id
+        # 先送出积压的引用释放，保证服务端槽位在本次请求前尽快回收。
+        self.client.flush_releases(self.code)
         transport = self.client._transport_for(self.code)
         self.client._trace(message)
         transport.send(message)
@@ -553,6 +610,7 @@ class Instance:
         *,
         name: str = "",
         ref: str = "",
+        loc: dict[str, Any] | None = None,
         namespace: str = "",
         args: Sequence[Any] = (),
         kwargs: dict[str, Any] | None = None,
@@ -580,6 +638,8 @@ class Instance:
         }
         if ref:
             message["ref"] = ref
+        if loc is not None:
+            message["loc"] = loc
         if namespace:
             message["namespace"] = namespace
         if value is not None:
@@ -780,6 +840,8 @@ def _bind(value: Any, instance: Instance) -> Any:
     if isinstance(value, WireRef):
         if value.kind == "table":
             return SkillTable(instance=instance, ref_id=value.ref_id)
+        if value.kind == "list":
+            return SkillList(instance, ref_id=value.ref_id)
         return SkillObject(instance, value)
     if isinstance(value, XferRef):
         return instance._fetch_xfer(value)

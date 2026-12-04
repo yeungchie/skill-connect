@@ -170,6 +170,9 @@ procedure(_HandleLine(t_line "t")  ; -> t
             ("RELEASE"
                 _ReleaseRef(nth(1 l_parts) nth(2 l_parts))
             )
+            ("RELEASE_BATCH"
+                _ReleaseBatch(nth(1 l_parts) _AfterSpaces(t_body 2))
+            )
             ("RELEASE_SESSION"
                 _ReleaseSession(_AfterSpaces(t_body 1))
             )

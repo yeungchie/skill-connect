@@ -98,7 +98,7 @@ def test_upload_and_release_lines_carry_session(stack) -> None:
     try:
         inst = client.instance("ABCD2345")
         assert inst._op("set_var", name="bigList", value=list(range(80000))) is True
-        inst._release("r_test")
+        inst._release("r_test", flush=True)
 
         begin = next(line for line in ciw.lines if line.startswith("ARG_BEGIN "))
         assert len(begin.split(" ")) == 5
@@ -118,12 +118,12 @@ def test_upload_and_release_lines_carry_session(stack) -> None:
 
         deadline = time.monotonic() + 2.0
         while time.monotonic() < deadline:
-            release = [line for line in ciw.lines if line.startswith("RELEASE ")]
+            release = [line for line in ciw.lines if line.startswith("RELEASE_BATCH ")]
             if release:
-                assert release[0] == "RELEASE r_test " + begin.split(" ")[4]
+                assert release[0] == "RELEASE_BATCH " + begin.split(" ")[4] + " r_test"
                 return
             time.sleep(0.02)
-        raise AssertionError("RELEASE was not sent with its session id")
+        raise AssertionError("RELEASE_BATCH was not sent with its session id")
     finally:
         client.close()
 

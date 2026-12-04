@@ -21,6 +21,17 @@
   这类情况仍返回 `timeout` / `uncertain`，不会强行判死。
 - 服务端要求 Python 3.12+；旧环境需用 `uv python find 3.12` 或安装 3.12。
 - 服务端只支持 Linux 部署；Windows 不作为部署目标。
+- `SkillList` 是活引用，不是 `list` 子类；`isinstance(x, list)` 为假，需要原生列表时用
+  `to_list()` / `copy()` / 切片。`len()` 和逐元素读取都是远端调用，不做本地缓存。
+- `SkillList.sort()` 先物化到 Python 排序再整体写回；排序期间远端列表若被其他操作修改，
+  会被本次写回覆盖。
+- 超大列表不需要客户端一次性复制；但 `to_list()`、`copy()`、`+`、`*` 和 `sort()` 仍会
+  物化完整列表。元素级读写是 O(n)（SKILL 列表按索引定位）。
+- 性能基线（dbAccess 实测）：100 万元素列表 `nth(500000)` 约 1 ms/次（10000 次 10 s），
+  `setcar(nthcdr(500000))` 约 1.1 ms/次；创建 10 万个引用约 2 s。高频随机索引大列表时
+  应改用批量切片或本地物化。
+- 每个活引用在客户端都有一个 Python 包装对象和 `weakref.finalize`；百万级对象会产生
+  相应的内存与 GC 开销。批量释放只减少网络消息，不消除单对象包装成本。
 - 不可序列化对象的属性缺失可能返回 nil 也可能报错；判断存在性请用 `obj.__skill__.has(name)`，不要依赖 `hasattr`。
 - namespace 没有成员枚举 API；`inst.namespace.<ns>.function._names()` / `.variable._names()` 返回空列表。
 - 用户级 API 始终返回完整值；分块只用于传输与背压，不提供 `stream=True`。

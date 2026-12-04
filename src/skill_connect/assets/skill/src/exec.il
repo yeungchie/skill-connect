@@ -38,35 +38,49 @@ procedure(_SendErr(t_request t_code t_message t_status "tttt")  ; -> t
 )
 
 
-procedure(_Emit(t_request t_session g_value "ttg")  ; -> t
+procedure(_Emit(t_request t_session g_value \@optional g_force(nil) n_inline(0) "ttggx")  ; -> t
     ; 回写执行结果：小值内联，大值建立分块传输。
     ;
     ; **参数**
     ;   t_request  (str) - 请求 ID
     ;   t_session  (str) - 会话 ID
     ;   g_value    (any) - 执行结果
+    ;   g_force    (any) - 非 nil 时列表强制走分块传输，不返回 `$ref`
+    ;   n_inline   (int) - 分块时内联嵌套列表的层数
     ;
     ; **返回**
     ;   (t) - 回写完成
     let((t_wire t_kind t_id g_found)
-        t_wire = _Wire(g_value t_session _InlineFor(t_session))
-        if(t_wire
+        t_kind = _ValueKind(g_value)
+        if(g_force && t_kind == "list"
         then
-            _SendData(t_request t_wire)
+            t_id = _NewXfer("list" g_value t_session n_inline)
+            g_found = _XferFind(t_id)
+            _SendLine(lsprintf("XFER_BEGIN %s %s %s %d"
+                t_request
+                t_id
+                t_kind
+                cadr(g_found)["total"]
+            ))
         else
-            t_kind = _ValueKind(g_value)
-            if(t_kind == "other"
+            t_wire = _Wire(g_value t_session _InlineFor(t_session))
+            if(t_wire
             then
-                _SendData(t_request _NewRef(g_value t_session))
+                _SendData(t_request t_wire)
             else
-                t_id = _NewXfer(t_kind g_value t_session)
-                g_found = _XferFind(t_id)
-                _SendLine(lsprintf("XFER_BEGIN %s %s %s %d"
-                    t_request
-                    t_id
-                    t_kind
-                    cadr(g_found)["total"]
-                ))
+                if(t_kind == "other"
+                then
+                    _SendData(t_request _NewRef(g_value t_session))
+                else
+                    t_id = _NewXfer(t_kind g_value t_session n_inline)
+                    g_found = _XferFind(t_id)
+                    _SendLine(lsprintf("XFER_BEGIN %s %s %s %d"
+                        t_request
+                        t_id
+                        t_kind
+                        cadr(g_found)["total"]
+                    ))
+                )
             )
         )
         t

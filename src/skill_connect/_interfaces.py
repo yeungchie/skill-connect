@@ -13,6 +13,7 @@ class InstanceLike(Protocol):
         *,
         name: str = "",
         ref: str = "",
+        loc: dict[str, Any] | None = None,
         namespace: str = "",
         args: Sequence[Any] = (),
         kwargs: dict[str, Any] | None = None,
@@ -22,4 +23,4 @@ class InstanceLike(Protocol):
         response_timeout: float | None = None,
     ) -> Any: ...
 
-    def _release(self, ref_id: str) -> None: ...
+    def _release(self, ref_id: str, *, flush: bool = False) -> None: ...

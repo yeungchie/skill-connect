@@ -1170,7 +1170,16 @@ class Agent:
             if message.get("type") == protocol.OP:
                 payload = {
                     key: message[key]
-                    for key in ("op", "name", "namespace", "ref", "args", "kwargs", "value")
+                    for key in (
+                        "op",
+                        "name",
+                        "namespace",
+                        "ref",
+                        "loc",
+                        "args",
+                        "kwargs",
+                        "value",
+                    )
                     if key in message
                 }
                 payload["session"] = job.session.session_id
@@ -1616,6 +1625,11 @@ class Agent:
             ref_id = str(message.get("ref_id") or "")
             if ref_id:
                 self.ciw.send_line(f"RELEASE {ref_id} {session.session_id}")
+            return
+        if kind == protocol.RELEASE_BATCH:
+            ref_ids = [str(item) for item in message.get("ref_ids", []) if str(item)]
+            if ref_ids:
+                self.ciw.send_line(f"RELEASE_BATCH {session.session_id} {' '.join(ref_ids)}")
             return
         if kind == protocol.BUSY:
             request_id = str(message.get("request_id") or protocol.new_request_id())

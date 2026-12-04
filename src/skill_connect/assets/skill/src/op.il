@@ -273,6 +273,124 @@ procedure(_OpIsCompletion(t_op "t")  ; -> t | nil
 )
 
 
+procedure(_OpIsList(t_op "t")  ; -> t | nil
+    ; 判断该 OP 是否属于列表操作（允许 ref 或 loc）。
+    ;
+    ; **参数**
+    ;   t_op  (str) - OP 名称
+    ;
+    ; **返回**
+    ;   (t|nil) - 列表操作为 t
+    let((tbl)
+        tbl = #.makeTable("" nil)
+        unless(tbl~>?
+            foreach(t_name list(
+                "list_len"
+                "list_get"
+                "list_set"
+                "list_del"
+                "list_slice"
+                "list_setslice"
+                "list_delslice"
+                "list_append"
+                "list_extend"
+                "list_insert"
+                "list_pop"
+                "list_clear"
+                "list_contains"
+                "list_index"
+                "list_count"
+                "list_reverse"
+            )
+                tbl[t_name] = t
+            )
+        )
+        tbl[t_op]
+    )
+)
+
+
+procedure(_OpForceValue(t_op "t")  ; -> t | nil
+    ; 判断该 OP 的列表结果是否必须走值传输而不是 `$ref`。
+    ;
+    ; **参数**
+    ;   t_op  (str) - OP 名称
+    ;
+    ; **返回**
+    ;   (t|nil) - 需要强制值传输时为 t
+    let((tbl)
+        tbl = #.makeTable("" nil)
+        unless(tbl~>?
+            foreach(t_name list(
+                "list_slice"
+                "table_keys"
+                "table_items"
+                "attrs"
+                "items"
+                "dpl_get"
+                "dpl_keys"
+                "dpl_items"
+                "dpl_list"
+                "plist_get"
+                "list_functions"
+                "list_variables"
+            )
+                tbl[t_name] = t
+            )
+        )
+        tbl[t_op]
+    )
+)
+
+
+procedure(_OpInlineDepth(t_op "t")  ; -> int
+    ; 返回分块传输时需要内联的嵌套列表层数。
+    ;
+    ; **参数**
+    ;   t_op  (str) - OP 名称
+    ;
+    ; **返回**
+    ;   (int) - 0 或 1
+    let((tbl)
+        tbl = #.makeTable("" nil)
+        unless(tbl~>?
+            foreach(t_name list(
+                "table_items"
+                "attrs"
+                "items"
+                "dpl_items"
+            )
+                tbl[t_name] = 1
+            )
+        )
+        if(tbl[t_op] tbl[t_op] 0)
+    )
+)
+
+
+procedure(_PairWire(g_found g_value t_session "ggt")  ; -> str
+    ; 把 [found, value] 二元组编码为 JSON；value 是列表时返回 `$ref`。
+    ;
+    ; **参数**
+    ;   g_found    (any) - 存在标志
+    ;   g_value    (any) - 值
+    ;   t_session  (str) - 会话 ID
+    ;
+    ; **返回**
+    ;   (str) - JSON 数组文本
+    let((t_value)
+        t_value = _Wire(g_value t_session _ycSkillConnectChunk 0)
+        unless(t_value
+            t_value = _XferWire(g_value t_session)
+        )
+        lsprintf("[%s,%s]"
+            if(g_found "{\"$t\":\"t\"}" "{\"$t\":\"false\"}")
+            t_value
+        )
+    )
+)
+
+
 procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
     ; 执行一条结构化对象操作并回写结果。
     ;
@@ -285,7 +403,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
     ;   (t) - 处理完成
     prog(nil
         return(
-            let((g_req t_session t_op t_name t_namespace t_symbol t_ref t_prop g_ref g_value g_error g_ok t_code t_expr t_lookup t_execution l_kw g_kwargs b_direct b_done l_call)
+            let((g_req t_session t_op t_name t_namespace t_symbol t_ref t_loc t_prop g_ref g_value g_error g_ok t_code t_expr t_lookup t_execution l_kw g_kwargs b_direct b_done b_wire b_list_op b_force_value b_inline_depth l_call)
                 g_req = errset(ycJson::Decode(t_json) nil)
                 unless(g_req && car(g_req) && tablep(car(g_req))
                     _SendErr(t_request "PROTOCOL_ERROR" "cannot decode OP payload" "rejected")
@@ -297,6 +415,10 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                 t_name = _Field(g_req "name")
                 t_namespace = _Field(g_req "namespace")
                 t_ref = _Field(g_req "ref")
+                t_loc = _Field(g_req "loc")
+                b_list_op = _OpIsList(t_op)
+                b_force_value = _OpForceValue(t_op)
+                b_inline_depth = _OpInlineDepth(t_op)
                 when(t_namespace
                     unless(stringp(t_namespace) && _OpNameOk(t_namespace)
                         _SendErr(
@@ -319,16 +441,31 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                     return(t)
                 )
                 when(_OpNeedsRef(t_op)
-                    unless(t_ref
-                        _SendErr(t_request "PROTOCOL_ERROR" "OP requires a reference" "error")
-                        return(t)
+                    if(b_list_op && t_loc && tablep(t_loc)
+                    then
+                        g_value = errset(_ListLocationValue(t_loc t_session) nil)
+                        unless(g_value
+                            _SendErr(
+                                t_request
+                                "LIST_TARGET_INVALID"
+                                "list location is invalid or no longer a list"
+                                "error"
+                            )
+                            return(t)
+                        )
+                        _ycSkillConnectObj = car(g_value)
+                    else
+                        unless(t_ref
+                            _SendErr(t_request "PROTOCOL_ERROR" "OP requires a reference" "error")
+                            return(t)
+                        )
+                        g_ref = _RefGet(t_ref t_session t)
+                        unless(g_ref
+                            _SendErr(t_request "REF_INVALID" "reference is invalid or expired" "error")
+                            return(t)
+                        )
+                        _ycSkillConnectObj = _RefValue(t_ref g_ref)
                     )
-                    g_ref = _RefGet(t_ref t_session t)
-                    unless(g_ref
-                        _SendErr(t_request "REF_INVALID" "reference is invalid or expired" "error")
-                        return(t)
-                    )
-                    _ycSkillConnectObj = cadr(g_ref)
                 )
                 when(t_namespace && _OpNeedsNamespace(t_op)
                     unless(findNamespace(t_namespace)
@@ -377,6 +514,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                     return(t)
                 )
                 l_call = car(l_call)
+                ycTry(
                 case(t_op
                     ("call"
                         b_direct = t
@@ -397,7 +535,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                                 )
                                 return(t)
                             )
-                            _ycSkillConnectObj = cadr(g_ref)
+                            _ycSkillConnectObj = _RefValue(t_ref g_ref)
                         else
                             _ycSkillConnectObj = _ToSkill(
                                 _Field(g_req "value")
@@ -582,13 +720,14 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                             return(t)
                         )
                         t_prop = nth(0 _ycSkillConnectArgs)
-                        g_value = if(
-                            _DplHas(g_value t_prop)
-                            list(
-                                t
-                                get(g_value t_prop)
+                        let((b_found)
+                            b_found = _DplHas(g_value t_prop)
+                            g_value = _PairWire(
+                                if(b_found t nil)
+                                if(b_found get(g_value t_prop) nil)
+                                t_session
                             )
-                            nil
+                            b_wire = t
                         )
                         b_done = t
                     )
@@ -625,7 +764,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         g_value = if(
                             _DplHas(g_value nth(0 _ycSkillConnectArgs))
                             t
-                            nil
+                            _ycSkillConnectFalse
                         )
                         b_done = t
                     )
@@ -677,10 +816,16 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         b_done = t
                     )
                     ("table_get"
-                        g_value = list(
-                            _TableHas(_ycSkillConnectObj nth(0 _ycSkillConnectArgs))
+                        g_value = _PairWire(
+                            if(
+                                _TableHas(_ycSkillConnectObj nth(0 _ycSkillConnectArgs))
+                                t
+                                _ycSkillConnectFalse
+                            )
                             _TableValue(_ycSkillConnectObj nth(0 _ycSkillConnectArgs))
+                            t_session
                         )
+                        b_wire = t
                         b_done = t
                     )
                     ("table_set"
@@ -697,7 +842,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         g_value = if(
                             _TableHas(_ycSkillConnectObj nth(0 _ycSkillConnectArgs))
                             t
-                            nil
+                            _ycSkillConnectFalse
                         )
                         b_done = t
                     )
@@ -718,6 +863,295 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         )
                         b_done = t
                     )
+                    ("list_len"
+                        g_value = length(_ycSkillConnectObj)
+                        b_done = t
+                    )
+                    ("list_get"
+                        g_value = nth(
+                            _ListIndex(_ycSkillConnectObj nth(0 _ycSkillConnectArgs))
+                            _ycSkillConnectObj
+                        )
+                        b_done = t
+                    )
+                    ("list_set"
+                        setcar(
+                            nthcdr(
+                                _ListIndex(
+                                    _ycSkillConnectObj
+                                    nth(0 _ycSkillConnectArgs)
+                                )
+                                _ycSkillConnectObj
+                            )
+                            nth(1 _ycSkillConnectArgs)
+                        )
+                        g_value = t
+                        b_done = t
+                    )
+                    ("list_del"
+                        let((n_i n_pos l_new)
+                            n_i = _ListIndex(
+                                _ycSkillConnectObj
+                                nth(0 _ycSkillConnectArgs)
+                            )
+                            n_pos = 0
+                            foreach(g_item _ycSkillConnectObj
+                                unless(n_pos == n_i
+                                    l_new = tconc(l_new g_item)
+                                )
+                                n_pos++
+                            )
+                            _ListStore(t_loc g_ref t_session car(l_new))
+                        )
+                        g_value = t
+                        b_done = t
+                    )
+                    ("list_slice"
+                        let((n_start n_stop n_step n_pos l_out n_abs)
+                            n_start = fix(nth(0 _ycSkillConnectArgs))
+                            n_stop = fix(nth(1 _ycSkillConnectArgs))
+                            n_step = fix(nth(2 _ycSkillConnectArgs))
+                            unless(n_step != 0
+                                error("ycSkillConnect::_Op: slice step cannot be zero")
+                            )
+                            n_abs = abs(n_step)
+                            n_pos = 0
+                            foreach(g_item _ycSkillConnectObj
+                                if(n_step > 0
+                                then
+                                    when(
+                                        n_pos >= n_start
+                                        && n_pos < n_stop
+                                        && remainder(n_pos - n_start n_step) == 0
+                                        l_out = tconc(l_out g_item)
+                                    )
+                                else
+                                    when(
+                                        n_pos <= n_start
+                                        && n_pos > n_stop
+                                        && remainder(n_start - n_pos n_abs) == 0
+                                        l_out = tconc(l_out g_item)
+                                    )
+                                )
+                                n_pos++
+                            )
+                            ; 负步长按 Python 语义从高位向低位返回；
+                            ; 正序收集后整体 reverse 比逐次 nth 更省。
+                            g_value = if(
+                                n_step < 0
+                                reverse(car(l_out))
+                                car(l_out)
+                            )
+                        )
+                        b_done = t
+                    )
+                    ("list_delslice"
+                        let((n_start n_stop n_step n_pos n_abs l_new)
+                            n_start = fix(nth(0 _ycSkillConnectArgs))
+                            n_stop = fix(nth(1 _ycSkillConnectArgs))
+                            n_step = fix(nth(2 _ycSkillConnectArgs))
+                            n_abs = abs(n_step)
+                            n_pos = 0
+                            foreach(g_item _ycSkillConnectObj
+                                unless(
+                                    if(n_step > 0
+                                    then
+                                        n_pos >= n_start
+                                        && n_pos < n_stop
+                                        && remainder(n_pos - n_start n_step) == 0
+                                    else
+                                        n_pos <= n_start
+                                        && n_pos > n_stop
+                                        && remainder(n_start - n_pos n_abs) == 0
+                                    )
+                                    l_new = tconc(l_new g_item)
+                                )
+                                n_pos++
+                            )
+                            _ListStore(t_loc g_ref t_session car(l_new))
+                        )
+                        g_value = t
+                        b_done = t
+                    )
+                    ("list_setslice"
+                        let((n_start n_stop n_step n_pos n_abs l_new l_src l_before l_after)
+                            n_start = fix(nth(0 _ycSkillConnectArgs))
+                            n_stop = fix(nth(1 _ycSkillConnectArgs))
+                            n_step = fix(nth(2 _ycSkillConnectArgs))
+                            l_src = _ToSkill(nth(3 _ycSkillConnectArgs) t_session)
+                            unless(listp(l_src)
+                                error("ycSkillConnect::_Op: slice value is not a list")
+                            )
+                            ; Python 的 s[start:stop] 当 start > stop 时等价于在 start 处插入，
+                            ; 不能把 start..stop 之间的元素同时算进 before 和 after。
+                            when(n_step == 1 && n_start > n_stop n_stop = n_start)
+                            if(n_step > 0 && n_step == 1
+                            then
+                                n_pos = 0
+                                foreach(g_item _ycSkillConnectObj
+                                    if(n_pos < n_start
+                                    then
+                                        l_before = tconc(l_before g_item)
+                                    else
+                                        when(n_pos >= n_stop l_after = tconc(l_after g_item))
+                                    )
+                                    n_pos++
+                                )
+                                l_new = l_before
+                                foreach(g_item l_src l_new = tconc(l_new g_item))
+                                foreach(g_item car(l_after) l_new = tconc(l_new g_item))
+                            else
+                                n_abs = abs(n_step)
+                                unless(
+                                    length(l_src) == if(
+                                        n_step > 0
+                                        max(0, fix((n_stop - n_start + n_step - 1) / n_step))
+                                        max(0, fix((n_start - n_stop + n_abs - 1) / n_abs))
+                                    )
+                                    error("VALUE_ERROR: extended slice length mismatch")
+                                )
+                                ; 赋值顺序是 start、start+step…；负步长时低位对应
+                                ; 源列表末尾，先反转源列表即可按正序位置消费。
+                                when(n_step < 0 l_src = reverse(l_src))
+                                n_pos = 0
+                                foreach(g_item _ycSkillConnectObj
+                                    when(
+                                        if(n_step > 0
+                                        then
+                                            n_pos >= n_start
+                                            && n_pos < n_stop
+                                            && remainder(n_pos - n_start n_step) == 0
+                                        else
+                                            n_pos <= n_start
+                                            && n_pos > n_stop
+                                            && remainder(n_start - n_pos n_abs) == 0
+                                        )
+                                        g_item = car(l_src)
+                                        l_src = cdr(l_src)
+                                    )
+                                    l_new = tconc(l_new g_item)
+                                    n_pos++
+                                )
+                            )
+                            _ListStore(t_loc g_ref t_session car(l_new))
+                        )
+                        g_value = t
+                        b_done = t
+                    )
+                    ("list_append"
+                        _ListStore(
+                            t_loc
+                            g_ref
+                            t_session
+                            nconc(_ycSkillConnectObj list(nth(0 _ycSkillConnectArgs)))
+                        )
+                        g_value = t
+                        b_done = t
+                    )
+                    ("list_extend"
+                        let((g_source)
+                            g_source = _ToSkill(nth(0 _ycSkillConnectArgs) t_session)
+                            unless(listp(g_source)
+                                error("ycSkillConnect::_Op: extend value is not a list")
+                            )
+                            _ListStore(
+                                t_loc
+                                g_ref
+                                t_session
+                                nconc(_ycSkillConnectObj copy(g_source))
+                            )
+                        )
+                        g_value = t
+                        b_done = t
+                    )
+                    ("list_insert"
+                        let((n_i n_pos l_new g_value2)
+                            n_i = fix(nth(0 _ycSkillConnectArgs))
+                            g_value2 = nth(1 _ycSkillConnectArgs)
+                            when(n_i < 0 n_i = length(_ycSkillConnectObj) + n_i)
+                            when(n_i < 0 n_i = 0)
+                            when(n_i > length(_ycSkillConnectObj) n_i = length(_ycSkillConnectObj))
+                            n_pos = 0
+                            foreach(g_item _ycSkillConnectObj
+                                when(n_pos == n_i l_new = tconc(l_new g_value2))
+                                l_new = tconc(l_new g_item)
+                                n_pos++
+                            )
+                            when(n_i >= n_pos l_new = tconc(l_new g_value2))
+                            _ListStore(t_loc g_ref t_session car(l_new))
+                        )
+                        g_value = t
+                        b_done = t
+                    )
+                    ("list_pop"
+                        let((n_i n_pos g_item l_new)
+                            n_i = _ListIndex(
+                                _ycSkillConnectObj
+                                nth(0 _ycSkillConnectArgs)
+                            )
+                            n_pos = 0
+                            foreach(g_item2 _ycSkillConnectObj
+                                if(n_pos == n_i
+                                then
+                                    g_item = g_item2
+                                else
+                                    l_new = tconc(l_new g_item2)
+                                )
+                                n_pos++
+                            )
+                            _ListStore(t_loc g_ref t_session car(l_new))
+                            g_value = g_item
+                        )
+                        b_done = t
+                    )
+                    ("list_clear"
+                        _ListStore(t_loc g_ref t_session nil)
+                        g_value = t
+                        b_done = t
+                    )
+                    ("list_reverse"
+                        _ListStore(t_loc g_ref t_session reverse(_ycSkillConnectObj))
+                        g_value = t
+                        b_done = t
+                    )
+                    ("list_contains"
+                        g_value = if(
+                            member(nth(0 _ycSkillConnectArgs) _ycSkillConnectObj)
+                            t
+                            _ycSkillConnectFalse
+                        )
+                        b_done = t
+                    )
+                    ("list_index"
+                        let((n_start n_stop n_pos n_found g_target)
+                            n_start = nth(0 _ycSkillConnectArgs)
+                            n_stop = nth(1 _ycSkillConnectArgs)
+                            g_target = nth(2 _ycSkillConnectArgs)
+                            n_pos = 0
+                            foreach(g_item _ycSkillConnectObj
+                                when(
+                                    !n_found
+                                    && n_pos >= n_start
+                                    && n_pos < n_stop
+                                    && equal(g_item g_target)
+                                    n_found = n_pos
+                                )
+                                n_pos++
+                            )
+                            g_value = if(numberp(n_found) n_found -1)
+                        )
+                        b_done = t
+                    )
+                    ("list_count"
+                        let((n_count)
+                            n_count = 0
+                            foreach(g_item _ycSkillConnectObj
+                                when(equal(g_item nth(0 _ycSkillConnectArgs)) n_count++)
+                            )
+                            g_value = n_count
+                        )
+                        b_done = t
+                    )
                     ("namespace_get"
                         b_direct = t
                     )
@@ -734,6 +1168,9 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         return(t)
                     )
                 )
+                ?except(g_exc)
+                    g_error = g_exc
+                )
                 unless(t_expr
                     t_expr = if(t_code t_code lsprintf("%s %s" t_op if(t_name t_name "")))
                 )
@@ -749,7 +1186,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                     t_lookup
                     t_op
                 )
-                unless(b_done
+                unless(b_done || g_error
                     if(b_direct
                     then
                         ycTry(
@@ -766,8 +1203,8 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                                 ("call_func" _Apply(t_symbol l_call))
                                 ("get_var" symeval(t_symbol))
                                 ("list_functions" listFunctions(t_name t))
-                                ("is_bound" if(t_symbol boundp(t_symbol) nil))
-                                ("namespace_get" if(findNamespace(t_name) t nil))
+                                ("is_bound" if(t_symbol boundp(t_symbol) _ycSkillConnectFalse))
+                                ("namespace_get" if(findNamespace(t_name) t _ycSkillConnectFalse))
                                 (t listVariables(t_name))
                             )
                             ?except(g_exc)
@@ -783,9 +1220,29 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                 )
                 if(g_error
                 then
-                    _SendErr(t_request "SKILL_EVAL_ERROR" g_error->message() "error")
+                    let((t_message)
+                        t_message = g_error->message()
+                        cond(
+                            (pcreExecute(#.pcreCompile("^INDEX_ERROR:") t_message)
+                                _SendErr(t_request "INDEX_ERROR" t_message "error")
+                            )
+                            (pcreExecute(#.pcreCompile("^VALUE_ERROR:") t_message)
+                                _SendErr(t_request "VALUE_ERROR" t_message "error")
+                            )
+                            (t
+                                _SendErr(t_request "SKILL_EVAL_ERROR" t_message "error")
+                            )
+                        )
+                    )
                 else
-                    _Emit(t_request t_session g_value)
+                    ; b_wire 表示 g_value 已是完整 JSON 文本（如 [found, value] 二元组），
+                    ; 不能再交给 _Emit 二次编码。
+                    if(b_wire
+                    then
+                        _SendData(t_request g_value)
+                    else
+                        _Emit(t_request t_session g_value b_force_value b_inline_depth)
+                    )
                 )
                 _ArgCleanup()
                 t

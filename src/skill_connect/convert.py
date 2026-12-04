@@ -100,6 +100,10 @@ def from_wire(value: Any) -> Any:
         return {key: from_wire(item) for key, item in value.items()}
     if tag == "t":
         return True
+    if tag == "false":
+        return False
+    if tag == "nil":
+        return None
     if tag == "sym":
         return Symbol(str(value.get("v", "")))
     if tag == "b64":

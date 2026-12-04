@@ -4,25 +4,26 @@ useNamespace("ycSkillConnect")
 _ycSkillConnectSeq = 0
 _ycSkillConnectInline = 262144
 _ycSkillConnectChunk = 65536
-_ycSkillConnectRefTTL = 1800
 _ycSkillConnectXferTTL = 300
 _ycSkillConnectArgTTL = 300
-_ycSkillConnectRefLimit = 1024
 _ycSkillConnectXferLimit = 8
 _ycSkillConnectArgLimit = 8
 _ycSkillConnectXfers = 0
+_ycSkillConnectFalse = 'ycSkillConnectFalse
+_ycSkillConnectListStore = nil
 
 _DbRefs = makeTable("ycSkillConnectDbRefs" nil)
 _PortRefs = makeTable("ycSkillConnectPortRefs" nil)
 _WinRefs = makeTable("ycSkillConnectWinRefs" nil)
 _TableRefs = makeTable("ycSkillConnectTableRefs" nil)
+_ListRefs = makeTable("ycSkillConnectListRefs" nil)
 _OtherRefs = makeTable("ycSkillConnectOtherRefs" nil)
 _ListXfers = makeTable("ycSkillConnectListXfers" nil)
 _StringXfers = makeTable("ycSkillConnectStringXfers" nil)
 _TableXfers = makeTable("ycSkillConnectTableXfers" nil)
 _ArgTemps = makeTable("ycSkillConnectArgTemps" nil)
 _ycSkillConnectInlineBySession = makeTable("ycSkillConnectInlineBySession" nil)
-_RefTableList = list(_DbRefs _PortRefs _WinRefs _TableRefs _OtherRefs)
+_RefTableList = list(_DbRefs _PortRefs _WinRefs _TableRefs _ListRefs _OtherRefs)
 
 
 procedure(_Now()  ; -> int
@@ -96,6 +97,7 @@ procedure(_RefKind(g_value "g")  ; -> str
             (pcreExecute(#.pcreCompile("Port$") t_type) "port")
             (pcreExecute(#.pcreCompile("Window$") t_type) "window")
             (tablep(g_value) "table")
+            (listp(g_value) "list")
             (t "other")
         )
     )
@@ -115,6 +117,7 @@ procedure(_RefFind(t_id "t")  ; -> list | nil
         unless(g_entry g_entry = _PortRefs[t_id])
         unless(g_entry g_entry = _WinRefs[t_id])
         unless(g_entry g_entry = _TableRefs[t_id])
+        unless(g_entry g_entry = _ListRefs[t_id])
         unless(g_entry g_entry = _OtherRefs[t_id])
         g_entry
     )
@@ -125,7 +128,7 @@ procedure(_RefTable(t_kind "t")  ; -> table
     ; 取引用类别对应的表。
     ;
     ; **参数**
-    ;   t_kind  (str) - db / port / window / other
+    ;   t_kind  (str) - db / port / window / table / list / other
     ;
     ; **返回**
     ;   (table) - 引用表
@@ -134,6 +137,7 @@ procedure(_RefTable(t_kind "t")  ; -> table
         ("port" _PortRefs)
         ("window" _WinRefs)
         ("table" _TableRefs)
+        ("list" _ListRefs)
         (t _OtherRefs)
     )
 )
@@ -167,29 +171,6 @@ procedure(_TableCount(g_table "g")  ; -> int
 )
 
 
-procedure(_CleanRefs()  ; -> t
-    ; 按 TTL 清理过期引用；创建新引用时顺带调用。
-    ;
-    ; **返回**
-    ;   (t) - 清理完成
-    let((n_cutoff l_ids g_entry)
-        n_cutoff = _Now() - _ycSkillConnectRefTTL
-        foreach(g_tbl _RefTableList
-            foreach(t_id g_tbl
-                g_entry = g_tbl[t_id]
-                when(g_entry && caddr(g_entry) < n_cutoff
-                    l_ids = tconc(l_ids t_id)
-                )
-            )
-        )
-        foreach(t_id car(l_ids)
-            _ReleaseRef(t_id)
-        )
-        t
-    )
-)
-
-
 procedure(_ReleaseRef(t_id \@optional t_session(nil) "tg")  ; -> t
     ; 删除一个引用。
     ;
@@ -206,6 +187,7 @@ procedure(_ReleaseRef(t_id \@optional t_session(nil) "tg")  ; -> t
             _PortRefs[t_id] = nil
             _WinRefs[t_id] = nil
             _TableRefs[t_id] = nil
+            _ListRefs[t_id] = nil
             _OtherRefs[t_id] = nil
         )
     )
@@ -213,58 +195,24 @@ procedure(_ReleaseRef(t_id \@optional t_session(nil) "tg")  ; -> t
 )
 
 
-procedure(_RefCount(t_session "t")  ; -> int
-    ; 统计一个会话的引用数。
+procedure(_ReleaseBatch(t_session t_ids "tt")  ; -> t
+    ; 批量删除引用；客户端对象回收时按批下发，避免逐条消息。
     ;
     ; **参数**
     ;   t_session  (str) - 会话 ID
-    ;
-    ; **返回**
-    ;   (int) - 引用数
-    let((n_count g_entry)
-        n_count = 0
-        foreach(g_tbl _RefTableList
-            foreach(t_id g_tbl
-                g_entry = g_tbl[t_id]
-                when(g_entry && car(g_entry) == t_session n_count++)
-            )
-        )
-        n_count
-    )
-)
-
-
-procedure(_RefDropOldest(t_session "t")  ; -> t
-    ; 删除一个会话最早创建的引用。
-    ;
-    ; **参数**
-    ;   t_session  (str) - 会话 ID
+    ;   t_ids      (str) - 空格分隔的引用 ID
     ;
     ; **返回**
     ;   (t) - 处理完成
-    let((t_oldest n_oldest g_entry)
-        foreach(g_tbl _RefTableList
-            foreach(t_id g_tbl
-                g_entry = g_tbl[t_id]
-                when(g_entry && car(g_entry) == t_session
-                    when(!t_oldest || caddr(g_entry) < n_oldest
-                        t_oldest = t_id
-                        n_oldest = caddr(g_entry)
-                    )
-                )
-            )
-        )
-        when(t_oldest _ReleaseRef(t_oldest))
-        t
+    foreach(t_id parseString(t_ids " ")
+        when(t_id != "" _ReleaseRef(t_id t_session))
     )
+    t
 )
 
 
 procedure(_NewRef(g_value t_session "gt")  ; -> str
-    ; 登记不可序列化对象并返回 `$ref` 信封。
-    ;
-    ; 同时比较 `%A` 与本对象的 `%N` 旧式表示：两者相同时说明当前生效的
-    ; printself 没有提供额外信息，客户端可长期使用 repr 快照，不再逐次实时取。
+    ; 登记不可序列化对象并返回 `$ref` 信封；repr 由客户端按需获取。
     ;
     ; **参数**
     ;   g_value    (any) - 目标对象
@@ -272,31 +220,57 @@ procedure(_NewRef(g_value t_session "gt")  ; -> str
     ;
     ; **返回**
     ;   (str) - JSON `$ref` 片段
-    let((t_kind t_id tbl t_repr t_plain b_live)
-        _CleanRefs()
-        when(_RefCount(t_session) >= _ycSkillConnectRefLimit
-            _RefDropOldest(t_session)
-        )
+    let((t_kind t_id tbl)
         t_kind = _RefKind(g_value)
         t_id = _NextId("r")
         tbl = _RefTable(t_kind)
         tbl[t_id] = list(t_session g_value _Now())
-        t_repr = sprintf(nil "%A" g_value)
-        t_plain = errset(sprintf(nil "%N" g_value) nil)
-        b_live = if(t_plain && car(t_plain) == t_repr nil t)
-        lsprintf("{\"$ref\":%s,\"kind\":%s,\"type\":%s,\"repr\":%s,\"repr_live\":%s}"
+        lsprintf("{\"$ref\":%s,\"kind\":%s,\"type\":%s,\"repr\":\"\",\"repr_live\":true}"
             ycJson::Encode(t_id)
             ycJson::Encode(t_kind)
             ycJson::Encode(symbolToString(type(g_value)))
-            ycJson::Encode(t_repr)
-            if(b_live "true" "false")
         )
     )
 )
 
 
+procedure(_NewListRef(g_value t_session "gt")  ; -> str
+    ; 登记 list 槽位并返回 `$ref`；槽位持有 holder，结构修改可替换整个列表。
+    ;
+    ; **参数**
+    ;   g_value    (any) - 目标列表
+    ;   t_session  (str) - 会话 ID
+    ;
+    ; **返回**
+    ;   (str) - JSON `$ref` 片段
+    let((t_id)
+        t_id = _NextId("r")
+        _ListRefs[t_id] = list(t_session list(g_value) _Now())
+        lsprintf("{\"$ref\":%s,\"kind\":\"list\",\"type\":\"list\",\"repr\":\"\",\"repr_live\":true}"
+            ycJson::Encode(t_id)
+        )
+    )
+)
+
+
+procedure(_RefValue(t_id g_entry "tg")  ; -> any
+    ; 取引用条目里的真实值；list 槽位解包 holder 的 car。
+    ;
+    ; **参数**
+    ;   t_id     (str) - 引用 ID
+    ;   g_entry  (list) - `_RefGet` 返回的条目
+    ;
+    ; **返回**
+    ;   (any) - 引用值
+    if(_ListRefs[t_id]
+        car(cadr(g_entry))
+        cadr(g_entry)
+    )
+)
+
+
 procedure(_RefGet(t_id t_session g_touch "tgg")  ; -> list | nil
-    ; 查找引用；会话不匹配或已过期时返回 nil。
+    ; 查找引用；会话不匹配时返回 nil。
     ;
     ; **参数**
     ;   t_id       (str) - 引用 ID
@@ -309,10 +283,6 @@ procedure(_RefGet(t_id t_session g_touch "tgg")  ; -> list | nil
         g_entry = _RefFind(t_id)
         when(g_entry
             when(t_session && car(g_entry) != t_session
-                g_entry = nil
-            )
-            when(g_entry && caddr(g_entry) < _Now() - _ycSkillConnectRefTTL
-                _ReleaseRef(t_id)
                 g_entry = nil
             )
         )
@@ -330,12 +300,323 @@ procedure(_RefGet(t_id t_session g_touch "tgg")  ; -> list | nil
                 (_TableRefs[t_id]
                     _TableRefs[t_id] = list(car(g_entry) cadr(g_entry) _Now())
                 )
+                (_ListRefs[t_id]
+                    _ListRefs[t_id] = list(car(g_entry) cadr(g_entry) _Now())
+                )
                 (_OtherRefs[t_id]
                     _OtherRefs[t_id] = list(car(g_entry) cadr(g_entry) _Now())
                 )
             )
         )
         g_entry
+    )
+)
+
+
+procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
+    ; 按位置解析列表的当前值。
+    ;
+    ; **参数**
+    ;   g_loc      (table) - 位置描述（variable / table / index）
+    ;   t_session  (str)   - 会话 ID
+    ;
+    ; **返回**
+    ;   (list) - 位置当前指向的列表
+    let((t_kind t_namespace t_symbol g_value g_ref g_key n_i g_parent)
+        t_kind = g_loc["kind"]
+        case(t_kind
+            ("variable"
+                t_namespace = if(g_loc["namespace"] g_loc["namespace"] "")
+                unless(_OpNameOk(g_loc["name"])
+                    error("ycSkillConnect::_ListLocationValue: invalid variable name")
+                )
+                when(t_namespace != "" && !_OpNameOk(t_namespace)
+                    error("ycSkillConnect::_ListLocationValue: invalid namespace")
+                )
+                t_symbol = if(
+                    t_namespace != ""
+                    findSymbol(g_loc["name"] ?namespace t_namespace)
+                    findSymbol(g_loc["name"])
+                )
+                unless(t_symbol && boundp(t_symbol)
+                    error("ycSkillConnect::_ListLocationValue: variable is not bound")
+                )
+                g_value = symeval(t_symbol)
+                unless(listp(g_value)
+                    error("ycSkillConnect::_ListLocationValue: variable is not a list")
+                )
+                g_value
+            )
+            ("table"
+                g_ref = _RefGet(g_loc["ref"] t_session t)
+                unless(g_ref
+                    error("ycSkillConnect::_ListLocationValue: table reference is invalid")
+                )
+                g_value = _RefValue(g_loc["ref"] g_ref)
+                g_key = _ToSkill(g_loc["key"] t_session)
+                unless(_TableHas(g_value g_key)
+                    error("ycSkillConnect::_ListLocationValue: table key does not exist")
+                )
+                g_value = _TableValue(g_value g_key)
+                unless(listp(g_value)
+                    error("ycSkillConnect::_ListLocationValue: table value is not a list")
+                )
+                g_value
+            )
+            ("plist"
+                t_namespace = if(_Field(g_loc "namespace") _Field(g_loc "namespace") "")
+                t_symbol = if(
+                    t_namespace != ""
+                    findSymbol(g_loc["name"] ?namespace t_namespace)
+                    stringToSymbol(g_loc["name"])
+                )
+                unless(t_symbol
+                    error("ycSkillConnect::_ListLocationValue: plist symbol is invalid")
+                )
+                ; 普通 plist 是 (key value ...)，`get` 对 list 参数按 DPL
+                ; （跳过头元素）解释，会漏掉第一个键，因此用 symbol 形式取值。
+                g_value = get(
+                    t_symbol
+                    _ToSkill(g_loc["key"] t_session)
+                )
+                unless(listp(g_value)
+                    error("ycSkillConnect::_ListLocationValue: plist value is not a list")
+                )
+                g_value
+            )
+            ("dpl"
+                t_namespace = _Field(g_loc "namespace")
+                when(t_namespace == "" t_namespace = nil)
+                g_value = _DplValue(g_loc["name"] t_namespace)
+                unless(g_value
+                    error("ycSkillConnect::_ListLocationValue: DPL is invalid")
+                )
+                g_value = get(
+                    g_value
+                    _ToSkill(g_loc["key"] t_session)
+                )
+                unless(listp(g_value)
+                    error("ycSkillConnect::_ListLocationValue: DPL value is not a list")
+                )
+                g_value
+            )
+            ("attr"
+                unless(_OpNameOk(g_loc["name"])
+                    error("ycSkillConnect::_ListLocationValue: invalid attribute name")
+                )
+                g_ref = _RefGet(g_loc["ref"] t_session t)
+                unless(g_ref
+                    error("ycSkillConnect::_ListLocationValue: object reference is invalid")
+                )
+                _ycSkillConnectObj = _RefValue(g_loc["ref"] g_ref)
+                g_value = evalstring(
+                    lsprintf("_ycSkillConnectObj->%s" g_loc["name"])
+                )
+                unless(listp(g_value)
+                    error("ycSkillConnect::_ListLocationValue: attribute is not a list")
+                )
+                g_value
+            )
+            ("db"
+                unless(_OpNameOk(g_loc["name"])
+                    error("ycSkillConnect::_ListLocationValue: invalid db attribute name")
+                )
+                g_ref = _RefGet(g_loc["ref"] t_session t)
+                unless(g_ref
+                    error("ycSkillConnect::_ListLocationValue: object reference is invalid")
+                )
+                _ycSkillConnectObj = _RefValue(g_loc["ref"] g_ref)
+                g_value = evalstring(
+                    lsprintf("_ycSkillConnectObj~>%s" g_loc["name"])
+                )
+                unless(listp(g_value)
+                    error("ycSkillConnect::_ListLocationValue: db attribute is not a list")
+                )
+                g_value
+            )
+            ("index"
+                if(g_loc["parent"] && tablep(g_loc["parent"])
+                then
+                    g_parent = _ListLocationValue(g_loc["parent"] t_session)
+                else
+                    g_ref = _RefGet(g_loc["ref"] t_session t)
+                    unless(g_ref
+                        error("ycSkillConnect::_ListLocationValue: list reference is invalid")
+                    )
+                    g_parent = _RefValue(g_loc["ref"] g_ref)
+                )
+                unless(listp(g_parent)
+                    error("ycSkillConnect::_ListLocationValue: parent is not a list")
+                )
+                n_i = g_loc["index"]
+                unless(numberp(n_i)
+                    error("ycSkillConnect::_ListLocationValue: index is not a number")
+                )
+                n_i = fix(n_i)
+                when(n_i < 0 n_i = length(g_parent) + n_i)
+                unless(n_i >= 0 && n_i < length(g_parent)
+                    error("INDEX_ERROR: index out of range")
+                )
+                nth(n_i g_parent)
+            )
+            (t
+                error("ycSkillConnect::_ListLocationValue: unknown location kind")
+            )
+        )
+    )
+)
+
+
+procedure(_ListIndex(g_list n_i "gx")  ; -> int
+    ; 把 Python 风格索引规范化为 0 起下标并检查范围。
+    ;
+    ; **参数**
+    ;   g_list  (list) - 目标列表
+    ;   n_i     (int)  - 可能为负的索引
+    ;
+    ; **返回**
+    ;   (int) - 规范化后的索引
+    n_i = fix(n_i)
+    when(n_i < 0 n_i = length(g_list) + n_i)
+    unless(n_i >= 0 && n_i < length(g_list)
+        error("INDEX_ERROR: index out of range")
+    )
+    n_i
+)
+
+
+procedure(_ListStore(g_loc g_ref t_session g_value "ggtg")  ; -> t
+    ; 把新的列表值写回位置或槽位。
+    ;
+    ; **参数**
+    ;   g_loc      (table|nil) - 位置描述；nil 时写回 `g_ref` 槽位
+    ;   g_ref      (list|nil)  - `_RefGet` 返回的槽位条目
+    ;   t_session  (str)       - 会话 ID
+    ;   g_value    (any)       - 新值
+    ;
+    ; **返回**
+    ;   (t) - 写入完成
+    let((t_kind t_namespace t_symbol g_table g_key n_i g_parent)
+        if(!g_loc
+        then
+            when(g_ref setcar(cadr(g_ref) g_value))
+            t
+        else
+            t_kind = g_loc["kind"]
+            case(t_kind
+                ("variable"
+                    t_namespace = if(g_loc["namespace"] g_loc["namespace"] "")
+                    unless(_OpNameOk(g_loc["name"])
+                        error("ycSkillConnect::_ListStore: invalid variable name")
+                    )
+                    when(t_namespace != "" && !_OpNameOk(t_namespace)
+                        error("ycSkillConnect::_ListStore: invalid namespace")
+                    )
+                    _ycSkillConnectListStore = g_value
+                    evalstring(if(
+                        t_namespace != ""
+                        lsprintf("%s:::%s = _ycSkillConnectListStore" t_namespace g_loc["name"])
+                        lsprintf("%s = _ycSkillConnectListStore" g_loc["name"])
+                    ))
+                    t
+                )
+                ("table"
+                    g_ref = _RefGet(g_loc["ref"] t_session t)
+                    unless(g_ref
+                        error("ycSkillConnect::_ListStore: table reference is invalid")
+                    )
+                    g_table = _RefValue(g_loc["ref"] g_ref)
+                    g_key = _ToSkill(g_loc["key"] t_session)
+                    g_table[g_key] = g_value
+                    t
+                )
+                ("plist"
+                    t_namespace = if(_Field(g_loc "namespace") _Field(g_loc "namespace") "")
+                    t_symbol = if(
+                        t_namespace != ""
+                        findSymbol(g_loc["name"] ?namespace t_namespace)
+                        stringToSymbol(g_loc["name"])
+                    )
+                    unless(t_symbol
+                        error("ycSkillConnect::_ListStore: plist symbol is invalid")
+                    )
+                    putprop(
+                        t_symbol
+                        g_value
+                        _ToSkill(g_loc["key"] t_session)
+                    )
+                    t
+                )
+                ("dpl"
+                    t_namespace = _Field(g_loc "namespace")
+                    when(t_namespace == "" t_namespace = nil)
+                    g_table = _DplValue(g_loc["name"] t_namespace)
+                    unless(g_table
+                        error("ycSkillConnect::_ListStore: DPL is invalid")
+                    )
+                    putprop(
+                        g_table
+                        g_value
+                        _ToSkill(g_loc["key"] t_session)
+                    )
+                    t
+                )
+                ("attr"
+                    unless(_OpNameOk(g_loc["name"])
+                        error("ycSkillConnect::_ListStore: invalid attribute name")
+                    )
+                    g_ref = _RefGet(g_loc["ref"] t_session t)
+                    unless(g_ref
+                        error("ycSkillConnect::_ListStore: object reference is invalid")
+                    )
+                    _ycSkillConnectObj = _RefValue(g_loc["ref"] g_ref)
+                    _ycSkillConnectListStore = g_value
+                    evalstring(lsprintf(
+                        "_ycSkillConnectObj->%s = _ycSkillConnectListStore"
+                        g_loc["name"]
+                    ))
+                    t
+                )
+                ("db"
+                    unless(_OpNameOk(g_loc["name"])
+                        error("ycSkillConnect::_ListStore: invalid db attribute name")
+                    )
+                    g_ref = _RefGet(g_loc["ref"] t_session t)
+                    unless(g_ref
+                        error("ycSkillConnect::_ListStore: object reference is invalid")
+                    )
+                    _ycSkillConnectObj = _RefValue(g_loc["ref"] g_ref)
+                    _ycSkillConnectListStore = g_value
+                    evalstring(lsprintf(
+                        "_ycSkillConnectObj~>%s = _ycSkillConnectListStore"
+                        g_loc["name"]
+                    ))
+                    t
+                )
+                ("index"
+                    if(g_loc["parent"] && tablep(g_loc["parent"])
+                    then
+                        g_parent = _ListLocationValue(g_loc["parent"] t_session)
+                    else
+                        g_ref = _RefGet(g_loc["ref"] t_session t)
+                        unless(g_ref
+                            error("ycSkillConnect::_ListStore: list reference is invalid")
+                        )
+                        g_parent = _RefValue(g_loc["ref"] g_ref)
+                    )
+                    n_i = fix(g_loc["index"])
+                    when(n_i < 0 n_i = length(g_parent) + n_i)
+                    unless(n_i >= 0 && n_i < length(g_parent)
+                        error("INDEX_ERROR: index out of range")
+                    )
+                    setcar(nthcdr(n_i g_parent) g_value)
+                    t
+                )
+                (t
+                    error("ycSkillConnect::_ListStore: unknown location kind")
+                )
+            )
+        )
     )
 )
 
@@ -459,13 +740,14 @@ procedure(_XferDropOldest(t_session "t")  ; -> t
 )
 
 
-procedure(_NewXfer(t_kind g_value t_session "tgt")  ; -> str
+procedure(_NewXfer(t_kind g_value t_session \@optional n_inline(0) "tgtx")  ; -> str
     ; 为一个大数据建立传输游标。
     ;
     ; **参数**
     ;   t_kind     (str) - list / string / table
     ;   g_value    (any) - 待传输值
     ;   t_session  (str) - 会话 ID
+    ;   n_inline   (int) - 内联嵌套列表的层数
     ;
     ; **返回**
     ;   (str) - 传输 ID
@@ -480,6 +762,7 @@ procedure(_NewXfer(t_kind g_value t_session "tgt")  ; -> str
         g_entry["session"] = t_session
         g_entry["seq"] = 0
         g_entry["created"] = _Now()
+        g_entry["inline"] = n_inline
         case(t_kind
             ("list"
                 g_entry["rest"] = g_value
@@ -571,7 +854,7 @@ procedure(_DplExists(t_name t_namespace "tg")  ; -> t | nil
     ;   (t|nil) - 变量已绑定为 t
     let((t_symbol)
         t_symbol = if(
-            t_namespace
+            t_namespace && t_namespace != ""
             findSymbol(t_name ?namespace t_namespace)
             stringToSymbol(t_name)
         )
@@ -591,7 +874,7 @@ procedure(_DplValue(t_name t_namespace "tg")  ; -> list | nil
     ;   (list|nil) - `(head key value ...)`；无效时为 nil
     let((t_symbol g_result g_value b_valid)
         t_symbol = if(
-            t_namespace
+            t_namespace && t_namespace != ""
             findSymbol(t_name ?namespace t_namespace)
             stringToSymbol(t_name)
         )
@@ -722,6 +1005,9 @@ procedure(_XferWire(g_value t_session "gt")  ; -> str
     ;   (str) - JSON `$xfer` 片段
     let((t_kind t_id g_entry)
         t_kind = _ValueKind(g_value)
+        when(t_kind == "list"
+            return(_NewListRef(g_value t_session))
+        )
         when(t_kind == "other"
             return(_NewRef(g_value t_session))
         )
@@ -749,7 +1035,12 @@ procedure(_ListChunk(g_entry "g")  ; -> str | nil
         n_used = 2
         while(g_entry["rest"] && !b_stop && n_used < n_budget
             g_item = car(g_entry["rest"])
-            s = _Wire(g_item g_entry["session"] n_budget - n_used - 1)
+            s = _Wire(
+                g_item
+                g_entry["session"]
+                n_budget - n_used - 1
+                g_entry["inline"]
+            )
             if(s
             then
                 if(n_used > 2 && n_used + length(s) + 1 > n_budget
@@ -1094,6 +1385,12 @@ procedure(_ReleaseSession(t_session "t")  ; -> t
         )
         foreach(t_id _TableRefs
             g_entry = _TableRefs[t_id]
+            when(g_entry && car(g_entry) == t_session
+                l_ids = tconc(l_ids t_id)
+            )
+        )
+        foreach(t_id _ListRefs
+            g_entry = _ListRefs[t_id]
             when(g_entry && car(g_entry) == t_session
                 l_ids = tconc(l_ids t_id)
             )

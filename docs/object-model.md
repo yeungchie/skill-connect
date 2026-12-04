@@ -4,17 +4,20 @@
 
 | SKILL | Python |
 | --- | --- |
-| `nil` / 空 list / 假 | `[]` |
+| `nil` / 空 list | `SkillList([])` |
 | `t` | `True` |
+| 内部谓词的假值（`{"$t":"false"}`） | `False` |
 | number / string | `int` / `float` / `str` |
 | symbol | `Symbol("name")`；绑定实例后可直接调用 |
 | funobj | `SkillObject`；可直接调用 |
-| list | `list`（递归转换） |
+| list | `SkillList` 活引用（含嵌套元素） |
 | table | `SkillTable` 活映射（`$ref`，可读写） |
-| 分块 list/string | 客户端拼成原生 `list` / `str` |
+| 枚举结果（切片、`table_items` 等） | 原生 `list`，其中的嵌套列表仍是 `SkillList` |
 | 不可序列化对象 | `RemoteRef`（CIW 中的活引用） |
 
-`nil` 与空 list 都变成 `[]`，因为二者在 SKILL 中布尔值都为假，Python 的 `[]` 也如此。
+所有 list 都返回活引用；`nil` 与空 list 都是 `SkillList([])`，布尔值为假，与 SKILL 一致。
+客户端不会为了判断真假而静默复制列表，只有切片、`copy()`、`to_list()`、`+`、`*`
+等显式派生操作才返回原生 `list`。
 
 ## Python → SKILL
 
@@ -27,16 +30,20 @@
 | dict | `{"$t":"table","v":[[k,v],...]}` |
 | 本地 `SkillTable` | `{"$t":"table","v":[[k,v],...]}` |
 | SKILL 返回的 `SkillTable` | `{"$ref":"r_...","kind":"table"}` |
+| SKILL 返回的 `SkillList`（有宿主） | `{"$loc":{...}}`，按宿主位置实时解析 |
+| SKILL 返回的 `SkillList`（无宿主） | `{"$ref":"r_...","kind":"list"}` |
 | 超过内联预算的顶层 list/string/table | 先 `ARG_*` 上传，参数位置放 `{"$arg":"a_..."}` |
 
 ## 大数据
 
-- 结果超过内联预算时，list/string 走 `RES_BEGIN` / `RES_CHUNK` / `RES_END`；用户拿到的仍是完整原生值。
+- 顶层 list 结果始终返回 `$ref`，不整体传输；`SkillList` 按需读取和写回。
+- 需要原生值的枚举结果（切片、`table_items`、`attrs` 等）走
+  `RES_BEGIN` / `RES_CHUNK` / `RES_END` 或一次 `RES_DATA`；用户拿到完整原生 `list`。
 - table 结果返回 `$ref` 活映射，不整体传输；读取 key、遍历、长度都按需向 CIW 查询。
 - 嵌套超大 list/string 在父结果中表现为 `$xfer` 占位符；客户端自动 `XFER_GET` 并替换。
 - 大参数由客户端自动分块上传；嵌套的超大 list/string/table 元素会先单独上传，
   父参数里只放 `$arg` 占位符，不会因为单个元素过大而失败。
-- 断线、`SESSION_GONE`、`INSTANCE_GONE` 或传输 TTL 到期后不能续传；重新执行即可。
+- 断线、`SESSION_GONE` 或 `INSTANCE_GONE` 后不能续传；重新执行即可。
 
 ## SkillTable
 
@@ -61,7 +68,7 @@ table._values()
 table._items()
 table._to_entries()
 table._to_dict()  # key 不可哈希或互相冲突时抛 TableKeyNotConvertible
-table._release()  # 提前释放 $ref；不调用则按 TTL 清理
+table.release()  # 提前释放 $ref；不调用则由对象回收自动批量释放
 ```
 
 - 辅助接口统一以下划线开头：`_get` / `_keys` / `_values` / `_items` /
@@ -73,7 +80,8 @@ table._release()  # 提前释放 $ref；不调用则按 TTL 清理
   symbol key 的属性名必须是合法 Python 标识符，其他情况用 `table[Symbol("...")]`；
 - 不存在的 key 返回该 table 的默认值（默认值为 nil 时是 `[]`；无默认值的 `unbound` 也按 `[]` 处理）；
   用 `key in table` 判断 key 是否真实存在；
-- `SkillTable` 引用和对象引用一样按会话隔离，默认 TTL 30 分钟、每会话共享上限 1024 个；
+- `SkillTable` 引用按会话隔离，不设 TTL 与数量上限；对象被回收时客户端按批发送
+  `RELEASE_BATCH`，连接正常结束时由 `RELEASE_SESSION` 统一回收；
 - `del table[key]` 会删除原表 key；赋 `nil`/`None` 只改值、不移除 key。
 
 Python 端也可以直接构造 `SkillTable`，传给 SKILL 后会还原成一个新的原生 table：
@@ -95,6 +103,50 @@ inst.namespace().function.someFunc(cfg)
 - `Symbol("name")` 生成 SKILL symbol key；普通字符串是 string key，两者不会混用；
 - 这种手动构造的 `SkillTable` 是本地字面量；传给 SKILL 时创建一张新 table；
 - 从 SKILL 返回的 `SkillTable` 是活引用，读写会直接作用到原表，不需要再使用 `exec`。
+
+## SkillList
+
+SKILL 返回的所有 list 都是 `SkillList` 活引用；`nil` 与空 list 返回
+`SkillList([])`。它不是 `list` 的子类，但实现了 `MutableSequence`，用法与 Python
+列表基本一致：
+
+```python
+items = inst.namespace().variable.items  # SKILL 中的 items 变量
+len(items)
+items[0]
+items[-1]
+items[0] = 10  # SKILL: items[0] = 10
+del items[0]
+items.append(3)
+items.extend([4, 5])
+items.insert(1, 2)
+items.pop()
+items.remove(3)
+items.reverse()
+items.sort()
+items.clear()
+
+items[1:3]  # 返回原生 list
+items[1:3] = [7, 8]  # 写回远端，允许改变长度
+del items[1:3]
+items + [9]  # 返回原生 list
+items * 2  # 返回原生 list
+items.copy()  # 返回原生 list
+items.to_list()  # 返回原生 list
+```
+
+- `SkillList` 按槽位绑定：变量、table key、plist/DPL 属性、`obj->` / `obj~>` 属性、
+  嵌套索引。修改会写回原槽位，不是改本地副本；
+- 从 `EXEC` 直接返回的临时列表没有宿主槽位，修改只作用于该列表自身；
+- 切片、`copy()`、`to_list()`、`+`、`*` 返回原生 `list`；其中的嵌套列表元素仍是
+  `SkillList`，可以继续读写；
+- `sort()` 会先把列表取回 Python 排序，再整体写回；排序期间远端列表的变化会被覆盖；
+- `index()` / `count()` / `contains` 使用 SKILL `equal` 比较；`index()` 的
+  `start` / `stop` 参数与 Python 一致；
+- `len()` 与按索引读取每次都向 CIW 查询，不做本地缓存；迭代按 256 元素窗口批量取；
+- `repr` 显示为 `SkillList([1, 2, 3, ...])`，最多预览前 5 个元素；
+- `SkillList` 不可哈希，因此不能作为 `dict` key 或 `set` 元素；
+- 显式提前释放用 `items.release()`；不调用则由 Python 对象回收自动批量释放。
 
 ## SkillObject
 
@@ -149,7 +201,7 @@ cv.__db__.lpp = value
 - 在 IPython 等 REPL 中，`cv.<TAB>` 通过 `->?` 列出可点号访问的 SKILL 属性；
   首次触发一次 `attrs` 查询并按对象缓存，实例忙时跳过（不排队），避免补全阻塞；
   需要重新获取属性列表时用 `cv.__skill__.refresh()`；
-- 引用按会话隔离，默认 TTL 30 分钟、每会话上限 1024 个；
+- 引用按会话隔离，不设 TTL 与数量上限；对象回收时按批发送 `RELEASE_BATCH`；
 - `Point->x` 这类 SKILL++ 方法是函数对象，`cv.x` 返回方法的 `SkillObject`；
   `cv.x()` 直接调用；名字与 Python 辅助方法冲突时用 `cv.__skill__.call("x")`；
 - 服务端返回的 symbol 也绑定到实例，可以直接 `fn(1)` 调用，等价于 SKILL 的

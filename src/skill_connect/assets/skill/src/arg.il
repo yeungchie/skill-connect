@@ -111,6 +111,7 @@ procedure(_ToSkill(g_value t_session "gt")  ; -> any
                 t_tag = g_value["$t"]
                 case(t_tag
                     ("t" t)
+                    ("false" nil)
                     ("sym" stringToSymbol(g_value["v"]))
                     ("list" _ToSkillList(g_value["v"] t_session))
                     ("table" _ToSkillTable(g_value["v"] t_session))
@@ -124,7 +125,10 @@ procedure(_ToSkill(g_value t_session "gt")  ; -> any
                                 unless(g_ref
                                     error("ycSkillConnect::_ToSkill: invalid or expired reference")
                                 )
-                                cadr(g_ref)
+                                _RefValue(g_value["$ref"] g_ref)
+                            )
+                            (g_value["$loc"] != ycCodec:::Missing
+                                _ListLocationValue(g_value["$loc"] t_session)
                             )
                             (g_value["$arg"] != ycCodec:::Missing
                                 _ArgGet(g_value["$arg"] t_session)

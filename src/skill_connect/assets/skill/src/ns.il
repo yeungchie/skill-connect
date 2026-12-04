@@ -10,13 +10,16 @@ addToNamespace("ycSkillConnect"
         _RefTable
         _XferTable
         _TableCount
-        _CleanRefs
         _ReleaseRef
-        _RefCount
-        _RefDropOldest
+        _ReleaseBatch
         _NewRef
+        _NewListRef
+        _RefValue
         _RefFind
         _RefGet
+        _ListLocationValue
+        _ListIndex
+        _ListStore
         _ValueKind
         _NewXfer
         _CleanXfers
@@ -48,17 +51,18 @@ addToNamespace("ycSkillConnect"
         _ycSkillConnectSeq
         _ycSkillConnectInline
         _ycSkillConnectChunk
-        _ycSkillConnectRefTTL
         _ycSkillConnectXferTTL
         _ycSkillConnectArgTTL
-        _ycSkillConnectRefLimit
         _ycSkillConnectXferLimit
         _ycSkillConnectArgLimit
         _ycSkillConnectXfers
+        _ycSkillConnectFalse
+        _ycSkillConnectListStore
         _DbRefs
         _PortRefs
         _WinRefs
         _TableRefs
+        _ListRefs
         _OtherRefs
         _ListXfers
         _StringXfers
@@ -96,6 +100,10 @@ addToNamespace("ycSkillConnect"
         _OpNeedsRef
         _OpNeedsNamespace
         _OpIsCompletion
+        _OpIsList
+        _OpForceValue
+        _OpInlineDepth
+        _PairWire
         _ArgsReset
         _ArgsAppend
         _Apply

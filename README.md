@@ -220,15 +220,24 @@ SKILL 逃生口；常规变量、函数、table、plist、DPL 和对象操作应
 `Result` 带回 Agent 侧的耗时拆分：`queue_ms`（排队）、`exec_ms`（SKILL 执行）、
 `transfer_ms`（结果传输），`duration_ms` 为三者之和。
 
-大结果对用户透明：list/string 会拼成完整原生值；table 返回 `SkillTable` 活映射，
-可以直接读写 SKILL 中的原表：
+大结果对用户透明：列表返回 `SkillList` 活引用，读写直接作用到 SKILL 中的原列表；
+切片、`copy()`、`to_list()` 等显式派生操作才返回原生 `list`。table 返回
+`SkillTable` 活映射，可以直接读写 SKILL 中的原表：
 
 ```python
+items = inst.namespace().variable.items
+items[0] = 10
+items.append(11)
+print(items[0:2])  # 原生 list
+
 cfg = inst.namespace().variable.cfg
 cfg["count"] = 3  # 等价于 SKILL 里 cfg["count"] = 3
 inner = cfg["nested"]
 inner["x"] = 10
 ```
+
+`nil` 与空列表都是 `SkillList([])`；`bool(SkillList([]))` 为 `False`，与 SKILL 一致。
+列表元素、table 项中的嵌套列表同样是 `SkillList`，可以继续写回原位置。
 
 不可序列化对象返回 `SkillObject`，不是快照：
 

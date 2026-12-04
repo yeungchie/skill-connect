@@ -101,20 +101,28 @@ Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
 ```json
 {"$t":"sym","v":"foo"}
 {"$t":"t"}
+{"$t":"false"}
 {"$t":"table","v":[["a",1],["b",2]]}
 []
 null
 {"$ref":"r_...","kind":"db","type":"dbObject","repr":"db:0x...","repr_live":false}
+{"$ref":"r_...","kind":"list","type":"list","repr":"","repr_live":true}
 {"$xfer":"t_...","kind":"list","total":100000}
 {"$arg":"a_...","kind":"list"}
 ```
 
 - 数字、字符串直接用原生 JSON 值；
 - symbol 必须显式包裹；字符串 `"foo"` 与 symbol `Symbol("foo")` 不混用；
-- SKILL `nil`、空 list 与假值都编码为 `[]`；`ycCodec::Null` 编码为 `null`；
+- 服务端返回的 SKILL list（含 `nil` 与空 list）一律登记为 `kind="list"` 的 `$ref`，
+  由客户端包装成活引用 `SkillList`；`nil` 对应 `SkillList([])`；
+- 布尔假值用 `{"$t":"false"}` 单独编码，不能与空列表混用；该标签只用于内部谓词结果；
+- 客户端上传参数时，`False` 与 `None` 仍分别编码为 `[]` 与 `null`，落到 SKILL 侧都是 `nil`；
+- `ycCodec::Null` 编码为 `null`；
 - list 用 JSON 数组；Python 本地 table 字面量用 entries 数组，不用 JSON object，避免 key 类型丢失；
 - SKILL 返回的 table 登记到 `_TableRefs`，返回 `kind="table"` 的 `$ref`，由客户端按需读取；
-- 不可序列化对象登记到分类引用表（`_DbRefs` / `_PortRefs` / `_WinRefs` / `_TableRefs` / `_OtherRefs`），返回 `$ref`；
+- 不可序列化对象登记到分类引用表（`_DbRefs` / `_PortRefs` / `_WinRefs` / `_TableRefs` /
+  `_ListRefs` / `_OtherRefs`），返回 `$ref`；`_ListRefs` 用单元素 holder 持有列表，
+  结构修改时替换 holder 内容；
 - `$ref` 的 `repr_live` 可选；缺省视为 `true`。`false` 表示 `repr` 是创建时的稳定快照，客户端不应再逐次实时调用 `printself`；
 - 单个超大元素返回 `$xfer`，由客户端递归取回；
 - 大参数先上传到 `_ArgTemps`，参数位置只放 `$arg`。
@@ -182,13 +190,16 @@ ARG_ACK   {"arg_id":"a_...","seq":-1}
 
 ## 引用
 
-`$ref` 由 CIW 的分类表持有，按会话隔离。客户端可显式释放：
+`$ref` 由 CIW 的分类表持有，按会话隔离。引用不设 TTL 与数量上限，生命周期由客户端
+对象引用计数决定。客户端把待释放 ID 攒成一批发送：
 
 ```json
-{"type":"RELEASE","instance":"7K4M-2XQ9","ref_id":"r_..."}
+{"type":"RELEASE_BATCH","instance":"7K4M-2XQ9","ref_ids":["r_...","r_..."]}
 ```
 
-正常关闭连接时 Agent 发 `RELEASE_SESSION <session_id>`，CIW 一次释放该会话的全部引用、传输游标与大参数。
+单条 `RELEASE` 仍被 Agent 接受（显式 `release()` 会立即发送该条），但普通回收走批量消息。
+正常关闭连接时 Agent 发 `RELEASE_SESSION <session_id>`，CIW 一次释放该会话的全部引用、
+传输游标与大参数；半开连接由 SSH/TCP keepalive 检测后触发同一回收路径。
 
 ## OP
 
@@ -204,13 +215,15 @@ ARG_ACK   {"arg_id":"a_...","seq":-1}
   "namespace": "ycGeom",
   "args": [[1, 2]],
   "kwargs": {"$t":"table","v":[]},
+  "loc": {"kind":"variable","namespace":"","name":"items"},
   "value": null,
   "timeout": 30.0,
   "queue": true
 }
 ```
 
-v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func` / `funcall` / `attrs` / `items` / `get_var` / `set_var` / `unset_var` / `plist_get` / `plist_set` / `plist_del` / `dpl_check` / `dpl_get` / `dpl_set` / `dpl_del` / `dpl_has` / `dpl_len` / `dpl_keys` / `dpl_items` / `dpl_head` / `dpl_list` / `table_get` / `table_set` / `table_del` / `table_has` / `table_len` / `table_keys` / `table_items` / `namespace_get` / `list_functions` / `list_variables`。
+v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func` / `funcall` / `attrs` / `items` / `get_var` / `set_var` / `unset_var` / `plist_get` / `plist_set` / `plist_del` / `dpl_check` / `dpl_get` / `dpl_set` / `dpl_del` / `dpl_has` / `dpl_len` / `dpl_keys` / `dpl_items` / `dpl_head` / `dpl_list` / `table_get` / `table_set` / `table_del` / `table_has` / `table_len` / `table_keys` / `table_items` / `namespace_get` / `list_functions` / `list_variables`，
+以及下列列表操作。
 
 `call` 执行 `obj->name(...)`；`funcall` 执行 `funcall(fn ...)`，其中 `fn` 可以来自
 `ref`（funobj）或 `value`（symbol）。Python 侧的 `SkillObject` 在 `funobj` / `symbol`
@@ -222,9 +235,38 @@ v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func`
 `list_functions` / `list_variables` 返回 `COMPLETION_UNAVAILABLE`。
 
 `table_*` 操作都以 `ref` 指向 `_TableRefs` 中的活表，`args` 依次是 key / value：
-`table_get` 返回 `[t, value]` 或 `[]`，`table_set` / `table_del` / `table_has` / `table_len` /
+`table_get` 返回 `[t, value]` 或 `[false, default]`，`table_set` / `table_del` / `table_has` / `table_len` /
 `table_keys` / `table_items` 分别完成写入、删除、存在性、长度、key 列表与键值对枚举。
 `table_del` 使用 SKILL 的 `remove(key table)` 破坏性删除 key。
+
+列表操作以 `ref` 指向 `_ListRefs` 中的列表槽位；来自变量、表项或嵌套元素时同时带
+`loc` 描述宿主位置，写入会写回该位置，而不是只改临时 holder：
+
+| op | `args` | 说明 |
+| --- | --- | --- |
+| `list_len` | — | `length` |
+| `list_get` / `list_set` / `list_del` | `[i]` / `[i, value]` / `[i]` | 单下标读写删 |
+| `list_slice` / `list_delslice` | `[start, stop, step]` | 按 `range` 位置语义取/删 |
+| `list_setslice` | `[start, stop, step, items]` | 步长为 1 时允许改变长度 |
+| `list_append` / `list_extend` / `list_insert` | `[value]` / `[items]` / `[i, value]` | 追加/扩展/插入 |
+| `list_pop` / `list_clear` / `list_reverse` | `[i]` / — / — | 弹出/清空/反转 |
+| `list_contains` / `list_index` / `list_count` | `[value]` / `[start, stop, value]` / `[value]` | 用 SKILL `equal` |
+
+`loc` 的三种形式：
+
+```json
+{"kind":"variable","namespace":"","name":"items"}
+{"kind":"table","ref":"r_...","key":{"$t":"sym","v":"a"}}
+{"kind":"plist","namespace":"","name":"cfg","key":{"$t":"sym","v":"items"}}
+{"kind":"dpl","namespace":"","name":"obj","key":{"$t":"sym","v":"items"}}
+{"kind":"attr","ref":"r_...","name":"parts"}
+{"kind":"db","ref":"r_...","name":"lpp"}
+{"kind":"index","index":1,"parent":{"kind":"variable","namespace":"","name":"items"}}
+```
+
+列表值没有宿主时（例如 `EXEC` 直接返回的临时列表）只带 `ref`，写入回落到 holder。
+`list_slice` / `table_keys` / `table_items` / `attrs` / `items` / `dpl_*` 等枚举结果强制走
+值传输，客户端拿到原生 Python list；嵌套列表仍按 `$ref` 返回，必要时可继续写回宿主。
 
 `plist_set` 的 `args` 是 `[key, value]`，`plist_del` 的 `args` 是 `[key]`；分别调用
 `putprop` / `remprop`，`name`（可带 `namespace`）指定 symbol plist 的所有者。
@@ -262,6 +304,7 @@ ARG_BEGIN <arg_id> <kind> <total> <session_id>
 ARG_CHUNK <arg_id> <seq> <session_id> <json>
 ARG_END <arg_id> <session_id>
 RELEASE <ref_id> <session_id>
+RELEASE_BATCH <session_id> <ref_id> <ref_id> ...
 RELEASE_SESSION <session_id>
 STATUS <request_id>
 ```
@@ -320,7 +363,7 @@ Agent 的 `HELLO`；因此客户端 `HELLO` 不会直接到达 Agent。
 
 ## 当前范围
 
-已实现：内联与分块结果、`$ref` / `$xfer` / `$arg`、`ARG_*` 上传、`OP`、`RELEASE`、
-`SkillObject`、`inst.namespace`、`inst.namespace().function` / `inst.namespace().variable`、`SkillPlist`、`DPL`、队列/busy/uncertain 回执、实例失联快速失败。
+已实现：内联与分块结果、`$ref` / `$xfer` / `$arg`、`ARG_*` 上传、`OP`、`RELEASE_BATCH`、
+`SkillObject`、`SkillList` 活列表、`inst.namespace`、`inst.namespace().function` / `inst.namespace().variable`、`SkillPlist`、`DPL`、队列/busy/uncertain 回执、实例失联快速失败。
 真实 GUI CIW 等遗留项见 `docs/leftovers.md`。
 
