@@ -50,3 +50,9 @@ class ReaderPump:
 
     def join(self) -> None:
         self.thread.join(timeout=2.0)
+
+    def close(self) -> None:
+        """唤醒正在等待 recv 的调用方；底层流随后由 transport 关闭。"""
+
+        self.closed.set()
+        self.queue.put(None)

@@ -344,6 +344,8 @@ Agent 的 HELLO 额外带 `runtime`、`transport`、`state`、`started_at`、`lo
 未下发时用默认 64 KiB。客户端也用同一个值切分上传参数，保证上下行节奏一致。
 Bridge 先接住客户端的 `HELLO`，在建立到 Agent 的 `AgentLink` 时把同一个 `inline` 放进
 Agent 的 `HELLO`，`chunk` 走同一条路径；因此客户端 `HELLO` 不会直接到达 Agent。
+每个 transport 对应一个 Bridge/session；开启 `instance_concurrency` 后，Client 为每个
+Instance 建立独立数据 transport，并额外保留一条控制 transport 供 `sessions()` / label 发现。
 
 `XFER_NEXT` 的会话 ID 用于校验归属。归属不匹配时 CIW 回
 `XFER_ERR`（`XFER_DENIED`），不会推进其他会话的传输。`CANCEL_XFER` 只按随机传输 ID

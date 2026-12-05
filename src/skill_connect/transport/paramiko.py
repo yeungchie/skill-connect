@@ -219,6 +219,7 @@ class ParamikoTransport:
         return "paramiko transport closed" + (f"\n{detail}" if detail else "")
 
     def close(self) -> None:
+        self._pump.close()
         with contextlib.suppress(Exception):
             self._writer.write({"type": protocol.BYE})
         with contextlib.suppress(Exception):

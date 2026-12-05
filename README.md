@@ -307,6 +307,9 @@ CLI 的 `exec` 子命令是原始 SKILL 调试入口，不作为日常 API 使�
   `skill-connect server add ... --inline 65536` 可把该值写进配置；
 - 三个构造入口也接受 `chunk=131072`，控制分块传输的单块大小（默认 64 KiB，范围 4 KiB–512 KiB）；
   `skill-connect server add ... --chunk 131072` 可把该值写进配置；
+- 三个构造入口都接受 `instance_concurrency=True`：每个 `Instance` 使用独立的数据连接，
+  不同实例可并行；远程模式另保留一条控制连接用于 `sessions()` / label 发现。
+  默认 `False` 保持共享单连接；开启后资源数为 N 条实例连接 + 1 条控制连接。
 - `skill-connect.toml` 由 `skill-connect init` 生成，后续在当前目录及其父目录中查找；
 - 服务端不上传或安装客户端第三方依赖；客户端不上传服务端文件。
 

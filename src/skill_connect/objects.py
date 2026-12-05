@@ -1,6 +1,7 @@
 """Python views over live SKILL objects and symbol plists."""
 
 from collections.abc import Iterator
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any, Self
 
 from ._interfaces import InstanceLike
@@ -8,6 +9,13 @@ from .errors import DPLFormatError, NamespaceNotFound, SkillError, UnboundVariab
 from .refs import ListLocation, SkillList, Symbol, WireRef, _finalize_release
 
 MISSING = object()
+
+
+def _instance_guard(instance: InstanceLike) -> AbstractContextManager[Any]:
+    """Instance 有锁时使用它；测试替身没有锁时退化为空上下文。"""
+
+    lock = getattr(instance, "_lock", None)
+    return lock if lock is not None else nullcontext()
 
 
 def _name(value: Any) -> str:
@@ -357,17 +365,19 @@ class FunctionNamespace:
         if self._namespace:
             return []
         key = str(pattern)
-        cache = object.__getattribute__(self, "_cache")
-        if key not in cache:
-            try:
-                raw = self._instance._op("list_functions", name=key)
-            except SkillError:
-                raw = []
-            cache[key] = [_as_symbol(item) for item in (raw or [])]
-        return list(cache[key])
+        with _instance_guard(self._instance):
+            cache = object.__getattribute__(self, "_cache")
+            if key not in cache:
+                try:
+                    raw = self._instance._op("list_functions", name=key)
+                except SkillError:
+                    raw = []
+                cache[key] = [_as_symbol(item) for item in (raw or [])]
+            return list(cache[key])
 
     def _refresh(self) -> Self:
-        object.__getattribute__(self, "_cache").clear()
+        with _instance_guard(self._instance):
+            object.__getattribute__(self, "_cache").clear()
         return self
 
     def __repr__(self) -> str:
@@ -531,17 +541,19 @@ class VariableNamespace:
         if self._namespace:
             return []
         key = str(pattern)
-        cache = object.__getattribute__(self, "_cache")
-        if key not in cache:
-            try:
-                raw = self._instance._op("list_variables", name=key)
-            except SkillError:
-                raw = []
-            cache[key] = [_as_symbol(item) for item in (raw or [])]
-        return list(cache[key])
+        with _instance_guard(self._instance):
+            cache = object.__getattribute__(self, "_cache")
+            if key not in cache:
+                try:
+                    raw = self._instance._op("list_variables", name=key)
+                except SkillError:
+                    raw = []
+                cache[key] = [_as_symbol(item) for item in (raw or [])]
+            return list(cache[key])
 
     def _refresh(self) -> Self:
-        object.__getattribute__(self, "_cache").clear()
+        with _instance_guard(self._instance):
+            object.__getattribute__(self, "_cache").clear()
         return self
 
     def __repr__(self) -> str:
@@ -1013,15 +1025,16 @@ class NamespaceCollection:
 
     def _lookup(self, name: Any) -> SkillNamespace:
         key = "" if name is None else str(name)
-        cache = object.__getattribute__(self, "_cache")
-        found = cache.get(key)
-        if found is not None:
-            return found
-        if key and not self._instance._op("namespace_get", name=key):
-            raise NamespaceNotFound(f"namespace not found: {key}")
-        namespace = SkillNamespace(self._instance, key)
-        cache[key] = namespace
-        return namespace
+        with _instance_guard(self._instance):
+            cache = object.__getattribute__(self, "_cache")
+            found = cache.get(key)
+            if found is not None:
+                return found
+            if key and not self._instance._op("namespace_get", name=key):
+                raise NamespaceNotFound(f"namespace not found: {key}")
+            namespace = SkillNamespace(self._instance, key)
+            cache[key] = namespace
+            return namespace
 
     def _get(self, name: Any, default: Any = MISSING) -> SkillNamespace | Any:
         try:
@@ -1035,10 +1048,12 @@ class NamespaceCollection:
         key = "" if name is None else str(name)
         if not key:
             return True
-        return bool(self._instance._op("namespace_get", name=key))
+        with _instance_guard(self._instance):
+            return bool(self._instance._op("namespace_get", name=key))
 
     def _refresh(self) -> Self:
-        object.__getattribute__(self, "_cache").clear()
+        with _instance_guard(self._instance):
+            object.__getattribute__(self, "_cache").clear()
         return self
 
     def __getattr__(self, name: str) -> SkillNamespace:

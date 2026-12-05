@@ -88,6 +88,7 @@ class LocalTransport:
         return self._pump.recv(timeout)
 
     def close(self) -> None:
+        self._pump.close()
         with contextlib.suppress(Exception):
             self._writer.write({"type": protocol.BYE})
         with contextlib.suppress(OSError):

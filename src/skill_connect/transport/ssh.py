@@ -135,6 +135,7 @@ class SSHTransport:
         return text + _authentication_hint(detail)
 
     def close(self) -> None:
+        self._pump.close()
         with contextlib.suppress(Exception):
             self._writer.write({"type": protocol.BYE})
         with contextlib.suppress(OSError):
