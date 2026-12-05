@@ -95,6 +95,17 @@ def test_instance_close_is_reserved_hook() -> None:
         assert client._closed is False
     finally:
         client.close()
+
+
+def test_instance_context_manager_closes_instance() -> None:
+    client = Client.local()
+    try:
+        with client.instance("ABCD-2345") as inst:
+            assert inst.code == "ABCD2345"
+        # Instance.close() 目前是 no-op，不应关闭 Client。
+        assert client._closed is False
+    finally:
+        client.close()
     assert Client.local().is_local is True
 
 

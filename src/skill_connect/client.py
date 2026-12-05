@@ -466,8 +466,6 @@ class Client:
             if message.get("type") in types:
                 return message
 
-    # Instance 级并发会把 transport 与引用生命周期下放到 Instance；
-    # 现在保留这个释放钩子，避免调用方届时改代码。
     def close(self) -> None:
         if self._closed:
             return
@@ -814,6 +812,12 @@ class Instance:
         )
         result.raise_for_status()
         return result.value
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
 
     def close(self) -> None:
         """Release instance-scoped resources.

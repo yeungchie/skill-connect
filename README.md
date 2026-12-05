@@ -198,17 +198,17 @@ with Client.by_alias("eda-01", user="B") as client:
     for session in client.sessions():
         print(session.code, session.label)
 
-    inst = client.instance("7K4M-2XQ9")
+    with client.instance("7K4M-2XQ9") as inst:
+        point = inst.namespace.ycGeom.function.Point([1, 2])
+        print(point.distanceTo(point))
 
-    point = inst.namespace.ycGeom.function.Point([1, 2])
-    print(point.distanceTo(point))
-
-    inst.namespace().variable["cfg"] = 3
-    print(inst.namespace().variable.cfg)
+        inst.namespace().variable["cfg"] = 3
+        print(inst.namespace().variable.cfg)
 ```
 
 客户端统一用 `Client.by_alias(...)`、`Client.by_hostname(...)`、`Client.local()`
 三个入口构造，不再直接调用 `Client(...)`。
+`Client` 与 `Instance` 都支持 `with`，退出时自动调用 `close()`。
 
 `inst.namespace` 是访问器的唯一入口：`inst.namespace()` 是全局作用域，
 `inst.namespace.ycGeom`（等价于 `inst.namespace("ycGeom")` / `inst.namespace["ycGeom"]`）
