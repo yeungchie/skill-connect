@@ -1,0 +1,119 @@
+import collections
+import subprocess
+import types
+
+import pytest
+
+from skill_connect.errors import TransportError
+from skill_connect.transport import paramiko as paramiko_transport
+from skill_connect.transport import ssh as ssh_transport
+
+
+def test_resolve_alias_reports_proxyjump(monkeypatch: pytest.MonkeyPatch) -> None:
+    completed = subprocess.CompletedProcess(
+        args=["ssh", "-G", "lab"],
+        returncode=0,
+        stdout="hostname 127.0.0.1\nuser B\nproxyjump jump.example\n",
+        stderr="",
+    )
+    monkeypatch.setattr(
+        paramiko_transport.subprocess,
+        "run",
+        lambda *args, **kwargs: completed,
+    )
+
+    target = paramiko_transport._resolve_alias("lab")
+
+    assert target.hostname == "127.0.0.1"
+    assert target.user == "B"
+    assert target.proxy == "proxyjump jump.example"
+
+
+def test_paramiko_rejects_proxyjump_before_connecting(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        paramiko_transport.importlib,
+        "import_module",
+        lambda name: types.SimpleNamespace(),
+    )
+    monkeypatch.setattr(
+        paramiko_transport,
+        "_resolve_alias",
+        lambda alias: paramiko_transport._AliasTarget(
+            hostname="127.0.0.1",
+            proxy="proxyjump jump.example",
+        ),
+    )
+
+    with pytest.raises(TransportError, match="ProxyCommand or ProxyJump"):
+        paramiko_transport.ParamikoTransport("lab", alias=True, password="secret")
+
+
+def test_paramiko_authentication_failure_mentions_mfa(monkeypatch: pytest.MonkeyPatch) -> None:
+    class AuthenticationException(Exception):
+        allowed_types = ("keyboard-interactive",)
+
+    class FakeClient:
+        def set_missing_host_key_policy(self, policy: object) -> None:
+            pass
+
+        def connect(self, **kwargs: object) -> None:
+            raise AuthenticationException("Authentication failed.")
+
+        def close(self) -> None:
+            pass
+
+    fake_paramiko = types.SimpleNamespace(
+        AuthenticationException=AuthenticationException,
+        SSHClient=FakeClient,
+        AutoAddPolicy=lambda: object(),
+    )
+    monkeypatch.setattr(
+        paramiko_transport.importlib,
+        "import_module",
+        lambda name: fake_paramiko,
+    )
+
+    with pytest.raises(TransportError) as excinfo:
+        paramiko_transport.ParamikoTransport("host", password="secret")
+
+    message = str(excinfo.value)
+    assert "keyboard-interactive/MFA" in message
+    assert "public-key authentication" in message
+
+
+def test_ssh_args_include_batchmode_and_proxyjump() -> None:
+    args = ssh_transport._build_args(
+        "lab",
+        user="B",
+        port=2222,
+        key=None,
+        ssh_options=["-o", "ProxyJump=jump.example"],
+        remote_command=None,
+        connect_timeout=10.0,
+    )
+
+    assert "BatchMode=yes" in args
+    assert "ProxyJump=jump.example" in args
+    assert args[-2:] == ["lab", ssh_transport.DEFAULT_REMOTE_COMMAND]
+
+
+def test_ssh_error_text_includes_authentication_hint() -> None:
+    transport = object.__new__(ssh_transport.SSHTransport)
+    transport.command = ["ssh", "lab"]
+    transport._stderr = collections.deque(
+        ["Permission denied (publickey,keyboard-interactive)."],
+        maxlen=20,
+    )
+
+    message = transport._error_text()
+
+    assert "BatchMode=yes" in message
+    assert "public-key authentication" in message
+
+
+def test_ssh_error_text_skips_hint_for_unrelated_failure() -> None:
+    transport = object.__new__(ssh_transport.SSHTransport)
+    transport.command = ["ssh", "lab"]
+    transport._stderr = collections.deque(["Connection refused"], maxlen=20)
+
+    assert "BatchMode=yes" not in transport._error_text()

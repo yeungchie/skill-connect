@@ -27,6 +27,31 @@ class _AliasTarget:
     proxy: str | None = None
 
 
+def _is_authentication_error(paramiko: Any, exc: Exception) -> bool:
+    """判断异常是否来自 Paramiko 的认证阶段。
+
+    Paramiko 是可选的，测试或未安装 full extra 时可能拿到一个替身模块，
+    因此这里不直接引用 ``paramiko.AuthenticationException``。
+    """
+
+    auth_error = getattr(paramiko, "AuthenticationException", None)
+    return isinstance(auth_error, type) and isinstance(exc, auth_error)
+
+
+def _authentication_hint(paramiko: Any, exc: Exception) -> str:
+    """认证失败时补充可操作提示，避免用户误以为是密码写错。"""
+
+    if not _is_authentication_error(paramiko, exc):
+        return ""
+    allowed = tuple(getattr(exc, "allowed_types", ()) or ())
+    offered = f" (server offered: {', '.join(str(item) for item in allowed)})" if allowed else ""
+    return (
+        f"; authentication failed{offered}. Paramiko password authentication cannot "
+        "answer keyboard-interactive/MFA prompts; use public-key authentication with "
+        "the system ssh client, or an account that allows non-interactive key login"
+    )
+
+
 def _resolve_alias(alias: str) -> _AliasTarget:
     """用 OpenSSH 自己解析 Host 别名，再把结果交给 Paramiko。
 
@@ -155,6 +180,7 @@ class ParamikoTransport:
             self.client.close()
             # 别名写错时通常只剩 DNS 报错，补一句配置位置提示。
             hint = f"; check that {destination!r} is a Host alias in ~/.ssh/config" if alias else ""
+            hint += _authentication_hint(paramiko, exc)
             raise TransportError(f"paramiko connection failed: {exc}{hint}") from exc
 
         self.stdin = stdin

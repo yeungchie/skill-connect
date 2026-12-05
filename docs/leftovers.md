@@ -5,10 +5,7 @@
 ## 环境受限
 
 - **完整 GUI CIW 的 L3 验收**：远端 `dbAccess` 是无头环境，`geGetEditCellView` / `hiGetCurrentWindow` / `geOpen` 等 GUI API 不存在。需在真实 Virtuoso CIW 中加载 bootstrap，重跑 cellview 读写、`~>` 写入、窗口相关引用。
-
-## 需要决策
-
-- **MFA / 复杂跳板**：密码与公钥认证已可用；MFA、ProxyJump 等自动化策略需要决定。
+- **真实 ProxyJump 成功链路**：离线测试可验证配置解析、Paramiko 拒绝与系统 SSH 参数透传；真实跳板机链路需在具备跳板环境时补一次端到端验收。
 
 ## 待实现
 
@@ -16,6 +13,8 @@
 
 ## 已知限制
 
+- **交互式 MFA**：系统 SSH 以 `BatchMode=yes` 运行，不会提示密码或 keyboard-interactive/OTP；Paramiko 密码路径也不能完成 keyboard-interactive/MFA。初版要求公钥/agent，或在 skill-connect 之外建立可复用的 SSH 连接（例如 ControlMaster）。
+- **Paramiko 与 ProxyJump**：密码认证走 Paramiko，不支持 `ProxyCommand` / `ProxyJump`，检测到会直接报错；需要跳板时使用系统 SSH + 公钥，并写在 `~/.ssh/config`。
 - 一个 `Client` 连接不是线程安全的；并发请求请每个线程使用独立 `Client`。
 - Virtuoso 进程仍然存活、但 CIW 卡在模态对话框/死锁/超长操作时，没有可靠的“死亡”信号；
   这类情况仍返回 `timeout` / `uncertain`，不会强行判死。

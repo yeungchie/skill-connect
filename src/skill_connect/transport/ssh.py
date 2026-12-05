@@ -14,6 +14,62 @@ from ..errors import ConnectionClosed, TransportError, WireError
 from ._pump import ReaderPump
 
 DEFAULT_REMOTE_COMMAND = "~/.skill-connect/runtime/current/run-bridge.sh"
+_AUTH_FAILURE_MARKERS = (
+    "permission denied",
+    "authentication failed",
+    "keyboard-interactive",
+)
+
+
+def _build_args(
+    destination: str,
+    *,
+    user: str | None,
+    port: int | None,
+    key: str | None,
+    ssh_options: Sequence[str] | None,
+    remote_command: str | None,
+    connect_timeout: float,
+) -> list[str]:
+    """构造系统 OpenSSH 命令行，便于单测检查认证与跳板参数。"""
+
+    args = [
+        "ssh",
+        "-T",
+        "-q",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "LogLevel=ERROR",
+        "-o",
+        f"ConnectTimeout={int(connect_timeout)}",
+        "-o",
+        "ServerAliveInterval=15",
+    ]
+    if key:
+        args += ["-i", os.path.expanduser(key)]
+    if port:
+        args += ["-p", str(port)]
+    if user:
+        args += ["-l", user]
+    if ssh_options:
+        args += list(ssh_options)
+    args.append(destination)
+    args.append(remote_command or DEFAULT_REMOTE_COMMAND)
+    return args
+
+
+def _authentication_hint(detail: str) -> str:
+    """系统 SSH 处于 BatchMode，认证失败时明确说明无法交互补充凭据。"""
+
+    lowered = detail.lower()
+    if not any(marker in lowered for marker in _AUTH_FAILURE_MARKERS):
+        return ""
+    return (
+        "\nssh runs with BatchMode=yes; password and keyboard-interactive/MFA prompts "
+        "are disabled. Use public-key authentication (optionally via ssh-agent), "
+        "or reuse an existing SSH connection such as ControlMaster"
+    )
 
 
 class SSHTransport:
@@ -28,29 +84,15 @@ class SSHTransport:
         remote_command: str | None = None,
         connect_timeout: float = 10.0,
     ) -> None:
-        args = [
-            "ssh",
-            "-T",
-            "-q",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "LogLevel=ERROR",
-            "-o",
-            f"ConnectTimeout={int(connect_timeout)}",
-            "-o",
-            "ServerAliveInterval=15",
-        ]
-        if key:
-            args += ["-i", os.path.expanduser(key)]
-        if port:
-            args += ["-p", str(port)]
-        if user:
-            args += ["-l", user]
-        if ssh_options:
-            args += list(ssh_options)
-        args.append(destination)
-        args.append(remote_command or DEFAULT_REMOTE_COMMAND)
+        args = _build_args(
+            destination,
+            user=user,
+            port=port,
+            key=key,
+            ssh_options=ssh_options,
+            remote_command=remote_command,
+            connect_timeout=connect_timeout,
+        )
         self.command = args
         self.proc = subprocess.Popen(
             args,
@@ -87,9 +129,10 @@ class SSHTransport:
 
     def _error_text(self) -> str:
         detail = "\n".join(self._stderr)
-        return f"ssh transport closed: {shlex.join(self.command)}" + (
+        text = f"ssh transport closed: {shlex.join(self.command)}" + (
             f"\n{detail}" if detail else ""
         )
+        return text + _authentication_hint(detail)
 
     def close(self) -> None:
         with contextlib.suppress(Exception):

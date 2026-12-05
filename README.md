@@ -173,6 +173,18 @@ key = "~/.ssh/id_ed25519"
 - `inline` 可写入 profile，例如 `skill-connect server add lab --inline 65536`；
 - 配置会从当前目录逐级向父目录查找，也可以用 `--config` 或 `SKILL_CONNECT_CONFIG` 指定。
 
+### SSH 认证与跳板支持范围
+
+| 连接路径 | 触发方式 | 公钥 / agent | 密码 | ProxyJump / ProxyCommand | 交互式 MFA |
+| --- | --- | --- | --- | --- | --- |
+| 系统 OpenSSH | 不传 `password` | 支持 | 不支持 | 支持，继承 `~/.ssh/config` 或 `ssh_options` | 不支持自动提示 |
+| Paramiko | 传 `password` | 支持 | 支持 | 不支持，显式报错 | 不支持 |
+| 本地 | `Client.local()` | 不涉及 | 不涉及 | 不涉及 | 不涉及 |
+
+- 系统 SSH 固定使用 `BatchMode=yes`，不会弹出密码或 OTP 提示；需要 MFA 时，请使用不需要键盘交互的硬件密钥，或复用已在外部建立的 SSH 连接（例如 ControlMaster）。
+- 密码认证走 Paramiko，不支持 `ProxyCommand` / `ProxyJump`；需要跳板时改用系统 SSH + 公钥，并在 `~/.ssh/config` 中配置。
+- CLI 配置模板只生成公钥配置；`ssh_options` 目前仅在 Python API 暴露，跳板配置建议统一写在 `~/.ssh/config`。
+
 多服务器配置：
 
 ```bash
