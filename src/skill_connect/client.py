@@ -466,6 +466,8 @@ class Client:
             if message.get("type") in types:
                 return message
 
+    # Instance 级并发会把 transport 与引用生命周期下放到 Instance；
+    # 现在保留这个释放钩子，避免调用方届时改代码。
     def close(self) -> None:
         if self._closed:
             return
@@ -814,7 +816,14 @@ class Instance:
         return result.value
 
     def close(self) -> None:
-        """Instance handles are lightweight; the Client owns the connection."""
+        """Release instance-scoped resources.
+
+        Currently a no-op: the ``Client`` owns connections and the server keeps
+        references at session scope. Once instances own their own
+        transport/session, this closes that transport and releases the
+        instance's references; ``Client.close()`` remains the global owner and
+        closes every instance.
+        """
 
 
 class _StreamAssembler:

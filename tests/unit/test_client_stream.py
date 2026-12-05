@@ -84,6 +84,17 @@ def test_client_context_manager_closes() -> None:
     with Client.local() as client:
         assert client._closed is False
     assert client._closed is True
+
+
+def test_instance_close_is_reserved_hook() -> None:
+    # 目前 Instance 不持有连接/引用，close() 是留给 Instance 级并发的释放钩子。
+    client = Client.local()
+    try:
+        inst = client.instance("ABCD-2345")
+        inst.close()
+        assert client._closed is False
+    finally:
+        client.close()
     assert Client.local().is_local is True
 
 
