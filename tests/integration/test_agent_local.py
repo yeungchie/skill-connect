@@ -53,7 +53,7 @@ def test_agent_shutdown_cleans_runtime(stack) -> None:
 
 def test_hello_forwards_inline_budget(stack) -> None:
     agent, ciw = stack
-    client = Client.local(runtime=agent.runtime, inline=8192)
+    client = Client.local(runtime=agent.runtime, inline=8192, chunk=32768)
     try:
         assert client.instance("ABCD2345").exec("1 + 2").value == 3
         line = next(line for line in ciw.lines if line.startswith("INLINE "))
@@ -61,6 +61,11 @@ def test_hello_forwards_inline_budget(stack) -> None:
         assert len(parts) == 3
         assert parts[1].startswith("s_")
         assert parts[2] == "8192"
+        chunk_line = next(line for line in ciw.lines if line.startswith("CHUNK "))
+        chunk_parts = chunk_line.split(" ")
+        assert len(chunk_parts) == 3
+        assert chunk_parts[1].startswith("s_")
+        assert chunk_parts[2] == "32768"
     finally:
         client.close()
 

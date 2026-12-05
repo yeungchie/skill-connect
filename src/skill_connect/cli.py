@@ -115,6 +115,7 @@ def _make_client(config: dict[str, Any], profile_name: str | None) -> "Client":
         return Client.local(
             runtime=profile.get("runtime"),
             inline=profile.get("inline"),
+            chunk=profile.get("chunk"),
         )
     from .client import Client
 
@@ -124,6 +125,7 @@ def _make_client(config: dict[str, Any], profile_name: str | None) -> "Client":
         "port": profile.get("port"),
         "remote_command": profile.get("remote_command"),
         "inline": profile.get("inline"),
+        "chunk": profile.get("chunk"),
     }
     # alias/hostname 在配置里互斥，分别走对应的构造工厂，避免组合参数。
     alias = profile.get("alias")
@@ -394,6 +396,8 @@ def _cmd_server(args: argparse.Namespace) -> int:
             profiles[args.name]["key"] = args.key
         if args.inline is not None:
             profiles[args.name]["inline"] = args.inline
+        if args.chunk is not None:
+            profiles[args.name]["chunk"] = args.chunk
     elif args.server_command == "remove":
         profiles.pop(args.name, None)
     elif args.server_command == "use":
@@ -475,6 +479,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_parser.add_argument("--user", default="")
     add_parser.add_argument("--key", default=None)
     add_parser.add_argument("--inline", type=int, default=None)
+    add_parser.add_argument("--chunk", type=int, default=None)
     add_parser.add_argument("--local", action="store_true")
     server_sub.add_parser("list")
     remove_parser = server_sub.add_parser("remove")

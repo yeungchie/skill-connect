@@ -379,7 +379,7 @@ procedure(_PairWire(g_found g_value t_session "ggt")  ; -> str
     ; **返回**
     ;   (str) - JSON 数组文本
     let((t_value)
-        t_value = _Wire(g_value t_session _ycSkillConnectChunk 0)
+        t_value = _Wire(g_value t_session _ChunkFor(t_session) 0)
         unless(t_value
             t_value = _XferWire(g_value t_session)
         )

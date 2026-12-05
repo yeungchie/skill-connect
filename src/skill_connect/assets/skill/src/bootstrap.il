@@ -142,6 +142,9 @@ procedure(_HandleLine(t_line "t")  ; -> t
             ("INLINE"
                 _SetInline(nth(1 l_parts) nth(2 l_parts))
             )
+            ("CHUNK"
+                _SetChunk(nth(1 l_parts) nth(2 l_parts))
+            )
             ("XFER_NEXT"
                 _XferNext(nth(1 l_parts) nth(2 l_parts))
             )

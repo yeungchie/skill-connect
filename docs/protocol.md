@@ -298,6 +298,7 @@ EXEC <request_id> <deadline_epoch> <json>
 OP <request_id> <deadline_epoch> <json>
 PING <probe_id>
 INLINE <session_id> <bytes>
+CHUNK <session_id> <bytes>
 XFER_NEXT <xfer_id> <session_id>
 CANCEL_XFER <xfer_id>
 ARG_BEGIN <arg_id> <kind> <total> <session_id>
@@ -339,8 +340,10 @@ Agent 的 HELLO 额外带 `runtime`、`transport`、`state`、`started_at`、`lo
 
 `INLINE` 由 Agent 在 `HELLO` 后按会话下发，设置该会话的结果内联预算（4 KiB–4 MiB）；
 未下发时用默认 256 KiB。预算只决定结果走 `RES_DATA` 还是 `RES_BEGIN` 分块，不影响正确性。
+`CHUNK` 同样由 Agent 在 `HELLO` 后按会话下发，设置该会话的分块大小（4 KiB–512 KiB）；
+未下发时用默认 64 KiB。客户端也用同一个值切分上传参数，保证上下行节奏一致。
 Bridge 先接住客户端的 `HELLO`，在建立到 Agent 的 `AgentLink` 时把同一个 `inline` 放进
-Agent 的 `HELLO`；因此客户端 `HELLO` 不会直接到达 Agent。
+Agent 的 `HELLO`，`chunk` 走同一条路径；因此客户端 `HELLO` 不会直接到达 Agent。
 
 `XFER_NEXT` 的会话 ID 用于校验归属。归属不匹配时 CIW 回
 `XFER_ERR`（`XFER_DENIED`），不会推进其他会话的传输。`CANCEL_XFER` 只按随机传输 ID

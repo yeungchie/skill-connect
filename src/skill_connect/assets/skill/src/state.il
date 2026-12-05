@@ -23,6 +23,7 @@ _StringXfers = makeTable("ycSkillConnectStringXfers" nil)
 _TableXfers = makeTable("ycSkillConnectTableXfers" nil)
 _ArgTemps = makeTable("ycSkillConnectArgTemps" nil)
 _ycSkillConnectInlineBySession = makeTable("ycSkillConnectInlineBySession" nil)
+_ycSkillConnectChunkBySession = makeTable("ycSkillConnectChunkBySession" nil)
 _RefTableList = list(_DbRefs _PortRefs _WinRefs _TableRefs _ListRefs _OtherRefs)
 
 
@@ -64,6 +65,40 @@ procedure(_SetInline(t_session t_value "tt")  ; -> t
         when(n_value < 4096 n_value = 4096)
         when(n_value > 4194304 n_value = 4194304)
         _ycSkillConnectInlineBySession[t_session] = n_value
+        t
+    )
+)
+
+
+procedure(_ChunkFor(t_session "t")  ; -> int
+    ; 取一个会话的分块大小；未配置时用默认值。
+    ;
+    ; **参数**
+    ;   t_session  (str) - 会话 ID
+    ;
+    ; **返回**
+    ;   (int) - 分块字节数
+    let((n_value)
+        n_value = _ycSkillConnectChunkBySession[t_session]
+        if(numberp(n_value) n_value _ycSkillConnectChunk)
+    )
+)
+
+
+procedure(_SetChunk(t_session t_value "tt")  ; -> t
+    ; 设置一个会话的分块大小。
+    ;
+    ; **参数**
+    ;   t_session  (str) - 会话 ID
+    ;   t_value    (str) - 分块字节数；越界时收敛到 4 KiB..512 KiB
+    ;
+    ; **返回**
+    ;   (t) - 设置完成
+    let((n_value)
+        n_value = atoi(t_value)
+        when(n_value < 4096 n_value = 4096)
+        when(n_value > 524288 n_value = 524288)
+        _ycSkillConnectChunkBySession[t_session] = n_value
         t
     )
 )
@@ -1031,7 +1066,7 @@ procedure(_ListChunk(g_entry "g")  ; -> str | nil
     ; **返回**
     ;   (str|nil) - 分块 JSON；已无数据为 nil
     let((l_items n_used n_budget b_stop g_item s)
-        n_budget = _ycSkillConnectChunk
+        n_budget = _ChunkFor(g_entry["session"])
         n_used = 2
         while(g_entry["rest"] && !b_stop && n_used < n_budget
             g_item = car(g_entry["rest"])
@@ -1101,7 +1136,7 @@ procedure(_StringChunk(g_entry "g")  ; -> str | nil
         t_text = g_entry["text"]
         n_pos = g_entry["pos"]
         unless(n_pos > length(t_text)
-            n_len = min(_ycSkillConnectChunk length(t_text) - n_pos + 1)
+            n_len = min(_ChunkFor(g_entry["session"]) length(t_text) - n_pos + 1)
             n_start = n_pos + n_len - 1
             while(n_start > n_pos
                 && _Utf8Continuation(t_text n_start)
@@ -1138,7 +1173,7 @@ procedure(_TableChunk(g_entry "g")  ; -> str | nil
     ; **返回**
     ;   (str|nil) - 分块 JSON；已无数据为 nil
     let((l_items n_used n_budget b_stop g_key s t_key)
-        n_budget = _ycSkillConnectChunk
+        n_budget = _ChunkFor(g_entry["session"])
         n_used = 2
         while(g_entry["rest"] && !b_stop && n_used < n_budget
             g_key = car(g_entry["rest"])
@@ -1407,6 +1442,7 @@ procedure(_ReleaseSession(t_session "t")  ; -> t
         _ReleaseXfers(t_session)
         _ReleaseArgs(t_session)
         _ycSkillConnectInlineBySession[t_session] = nil
+        _ycSkillConnectChunkBySession[t_session] = nil
         t
     )
 )

@@ -171,6 +171,7 @@ class AgentLink:
         entry: dict[str, Any],
         session_id: str,
         inline: int,
+        chunk: int,
         emit: Callable[[dict[str, Any]], None],
         *,
         bridge_id: str = "",
@@ -203,6 +204,7 @@ class AgentLink:
                 "protocol": protocol.PROTOCOL_VERSION,
                 "session_id": session_id,
                 "inline": inline,
+                "chunk": chunk,
                 "bridge_id": bridge_id,
                 "bridge_pid": os.getpid(),
                 "bridge_log": bridge_log,
@@ -355,6 +357,7 @@ class Bridge:
         self.session_id = protocol.new_session_id()
         self.bridge_id = "b_" + secrets.token_hex(6)
         self.inline = protocol.DEFAULT_INLINE_BUDGET
+        self.chunk = protocol.DEFAULT_CHUNK_SIZE
         self._write_lock = threading.Lock()
         self.out = protocol.FrameWriter(stdout, lock=self._write_lock)
         self.links: dict[str, AgentLink] = {}
@@ -412,11 +415,8 @@ class Bridge:
     def _handle(self, message: dict[str, Any]) -> bool:
         kind = message.get("type")
         if kind == protocol.HELLO:
-            try:
-                inline = int(message.get("inline", protocol.DEFAULT_INLINE_BUDGET))
-            except (TypeError, ValueError):
-                inline = protocol.DEFAULT_INLINE_BUDGET
-            self.inline = max(4096, min(inline, 4 * 1024 * 1024))
+            self.inline = protocol.clamp_inline_budget(message.get("inline"))
+            self.chunk = protocol.clamp_chunk_size(message.get("chunk"))
             self.out.write(
                 {
                     "type": protocol.HELLO_ACK,
@@ -425,6 +425,7 @@ class Bridge:
                     "session_id": self.session_id,
                     "max_frame": protocol.DEFAULT_MAX_FRAME,
                     "inline": self.inline,
+                    "chunk": self.chunk,
                     "bridge_id": self.bridge_id,
                     "bridge_log": self.log.log_file,
                     "bridge_log_dir": self.log.log_dir,
@@ -528,6 +529,7 @@ class Bridge:
                     entry,
                     self.session_id,
                     self.inline,
+                    self.chunk,
                     self.out.write,
                     bridge_id=self.bridge_id,
                     bridge_log=self.log.log_file,

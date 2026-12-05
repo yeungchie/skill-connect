@@ -149,6 +149,7 @@ class Client:
         remote_command: str | None = None,
         runtime: str | os.PathLike[str] | None = None,
         inline: int | None = None,
+        chunk: int | None = None,
         _local: bool | None = None,
         _transport: Transport | None = None,
         **kwargs: Any,
@@ -180,13 +181,8 @@ class Client:
         self._ssh_options = list(ssh_options or ())
         self._remote_command = remote_command
         self._runtime = default_runtime_dir() if runtime is None else local_path(runtime)
-        self.inline = max(
-            4096,
-            min(
-                protocol.DEFAULT_INLINE_BUDGET if inline is None else int(inline),
-                4 * 1024 * 1024,
-            ),
-        )
+        self.inline = protocol.clamp_inline_budget(inline)
+        self.chunk = protocol.clamp_chunk_size(chunk)
         self._ssh: Transport | None = None
         self._injected = _transport
         self._injected_ready = False
@@ -206,9 +202,10 @@ class Client:
         *,
         runtime: str | os.PathLike[str] | None = None,
         inline: int | None = None,
+        chunk: int | None = None,
     ) -> Self:
         """本机模式：直接访问同一台机器上的 Agent，不建立 SSH 连接。"""
-        return cls(_local=True, runtime=runtime, inline=inline)
+        return cls(_local=True, runtime=runtime, inline=inline, chunk=chunk)
 
     @classmethod
     def by_alias(
@@ -222,6 +219,7 @@ class Client:
         ssh_options: Sequence[str] | None = None,
         remote_command: str | None = None,
         inline: int | None = None,
+        chunk: int | None = None,
     ) -> Self:
         """按 ``~/.ssh/config`` 中的 Host 别名连接。"""
         return cls(
@@ -233,6 +231,7 @@ class Client:
             ssh_options=ssh_options,
             remote_command=remote_command,
             inline=inline,
+            chunk=chunk,
             _local=False,
         )
 
@@ -248,6 +247,7 @@ class Client:
         ssh_options: Sequence[str] | None = None,
         remote_command: str | None = None,
         inline: int | None = None,
+        chunk: int | None = None,
     ) -> Self:
         """按字面主机名或 IP 连接，不把它当 ssh 别名解析。"""
         return cls(
@@ -259,6 +259,7 @@ class Client:
             ssh_options=ssh_options,
             remote_command=remote_command,
             inline=inline,
+            chunk=chunk,
             _local=False,
         )
 
@@ -268,9 +269,10 @@ class Client:
         transport: Transport,
         *,
         inline: int | None = None,
+        chunk: int | None = None,
     ) -> Self:
         """内部/测试用：注入已经建立的 transport，不再创建新连接。"""
-        return cls(_transport=transport, _local=False, inline=inline)
+        return cls(_transport=transport, _local=False, inline=inline, chunk=chunk)
 
     # ---------- connection ----------
 
@@ -318,6 +320,7 @@ class Client:
             "client_version": _version(),
             "max_frame": protocol.DEFAULT_MAX_FRAME,
             "inline": self.inline,
+            "chunk": self.chunk,
         }
         self._trace(hello)
         transport.send(hello)
@@ -712,7 +715,7 @@ class Instance:
 
     def _prepare_arg(self, wire: Any, *, nested: bool = False) -> Any:
         if isinstance(wire, str):
-            if nested and self._wire_size(wire) + 32 > protocol.DEFAULT_CHUNK_SIZE - 1024:
+            if nested and self._wire_size(wire) + 32 > self.client.chunk - 1024:
                 return self._upload_arg(wire)
             return wire
         if isinstance(wire, list):
@@ -730,7 +733,7 @@ class Instance:
             }
         else:
             return wire
-        if self._wire_size(prepared) + 32 > protocol.DEFAULT_CHUNK_SIZE - 1024:
+        if self._wire_size(prepared) + 32 > self.client.chunk - 1024:
             return self._upload_arg(prepared)
         return prepared
 
@@ -754,7 +757,7 @@ class Instance:
         }
         self.client._trace(begin)
         transport.send(begin)
-        for seq, chunk in enumerate(_arg_chunks(kind, wire)):
+        for seq, chunk in enumerate(_arg_chunks(kind, wire, self.client.chunk)):
             frame = {
                 "type": protocol.ARG_CHUNK,
                 "instance": self.display,
@@ -883,8 +886,8 @@ def _bind(value: Any, instance: Instance) -> Any:
     return value
 
 
-def _arg_chunks(kind: str, wire: Any) -> Iterator[dict[str, Any]]:
-    limit = protocol.DEFAULT_CHUNK_SIZE - 1024
+def _arg_chunks(kind: str, wire: Any, chunk_size: int) -> Iterator[dict[str, Any]]:
+    limit = chunk_size - 1024
     if kind == "string":
         pos = 0
         while pos < len(wire):

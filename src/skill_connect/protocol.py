@@ -26,7 +26,12 @@ except ImportError:  # pragma: no cover - installed script mode
 PROTOCOL_VERSION = 1
 DEFAULT_MAX_FRAME = 4 * 1024 * 1024
 DEFAULT_INLINE_BUDGET = 256 * 1024
+MIN_INLINE_BUDGET = 4 * 1024
+MAX_INLINE_BUDGET = 4 * 1024 * 1024
 DEFAULT_CHUNK_SIZE = 64 * 1024
+MIN_CHUNK_SIZE = 4 * 1024
+# 512 KiB 为 JSON 最坏转义（约 6 倍）和帧头留出余量，避免单块超过 4 MiB 帧上限。
+MAX_CHUNK_SIZE = 512 * 1024
 MAX_MAGIC_SCAN = 64 * 1024
 MAGIC = b"SKILL-CONNECT/1\n"
 
@@ -77,6 +82,26 @@ def new_request_id() -> str:
 
 def new_session_id() -> str:
     return "s_" + secrets.token_hex(8)
+
+
+def _clamp_int(value: Any, default: int, minimum: int, maximum: int) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(number, maximum))
+
+
+def clamp_inline_budget(value: Any) -> int:
+    """把 inline 预算收敛到协议允许范围。"""
+
+    return _clamp_int(value, DEFAULT_INLINE_BUDGET, MIN_INLINE_BUDGET, MAX_INLINE_BUDGET)
+
+
+def clamp_chunk_size(value: Any) -> int:
+    """把分块大小收敛到协议允许范围。"""
+
+    return _clamp_int(value, DEFAULT_CHUNK_SIZE, MIN_CHUNK_SIZE, MAX_CHUNK_SIZE)
 
 
 def display_code(code: str) -> str:

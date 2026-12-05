@@ -110,14 +110,16 @@ def test_instance_context_manager_closes_instance() -> None:
 
 
 def test_client_named_remote_constructors() -> None:
-    alias_client = Client.by_alias("eda7", user="B", inline=8192)
-    hostname_client = Client.by_hostname("192.0.2.10", user="B", inline=8192)
+    alias_client = Client.by_alias("eda7", user="B", inline=8192, chunk=32768)
+    hostname_client = Client.by_hostname("192.0.2.10", user="B", inline=8192, chunk=32768)
 
     assert alias_client.alias == "eda7"
     assert alias_client.user == "B"
     assert alias_client.inline == 8192
+    assert alias_client.chunk == 32768
     assert alias_client.is_local is False
     assert hostname_client.hostname == "192.0.2.10"
+    assert hostname_client.chunk == 32768
     assert hostname_client.is_local is False
 
 
@@ -180,9 +182,11 @@ def test_handshake_records_server_version() -> None:
             }
         ]
     )
-    client = Client._for_transport(transport)
+    client = Client._for_transport(transport, chunk=32768)
     client._handshake(transport)
     assert client.server_version == "0.1.0"
+    assert transport.sent[0]["inline"] == protocol.DEFAULT_INLINE_BUDGET
+    assert transport.sent[0]["chunk"] == 32768
 
 
 def _client(*messages: dict[str, Any]) -> tuple[Client, ScriptedTransport]:
@@ -389,15 +393,15 @@ def test_arg_chunks_roundtrip_large_values() -> None:
     from skill_connect.client import _arg_chunks
 
     items = list(range(5000))
-    chunks = list(_arg_chunks("list", items))
+    chunks = list(_arg_chunks("list", items, protocol.DEFAULT_CHUNK_SIZE))
     assert [item for chunk in chunks for item in chunk["items"]] == items
 
     text = "x" * 200000
-    pieces = list(_arg_chunks("string", text))
+    pieces = list(_arg_chunks("string", text, protocol.DEFAULT_CHUNK_SIZE))
     assert "".join(piece["text"] for piece in pieces) == text
 
     entries = [[index, index] for index in range(3000)]
-    pieces = list(_arg_chunks("table", {"$t": "table", "v": entries}))
+    pieces = list(_arg_chunks("table", {"$t": "table", "v": entries}, protocol.DEFAULT_CHUNK_SIZE))
     assert [entry for piece in pieces for entry in piece["entries"]] == entries
 
 
@@ -405,5 +409,17 @@ def test_arg_chunk_payloads_are_small() -> None:
     from skill_connect.client import _arg_chunks
 
     limit = protocol.DEFAULT_CHUNK_SIZE - 1024
-    for chunk in _arg_chunks("list", list(range(20000))):
+    for chunk in _arg_chunks("list", list(range(20000)), protocol.DEFAULT_CHUNK_SIZE):
+        assert len(json.dumps(chunk, separators=(",", ":"))) <= limit
+
+
+def test_arg_chunks_respect_custom_chunk_size() -> None:
+    from skill_connect.client import _arg_chunks
+
+    chunk_size = 16 * 1024
+    limit = chunk_size - 1024
+    chunks = list(_arg_chunks("list", list(range(20000)), chunk_size))
+
+    assert len(chunks) > 1
+    for chunk in chunks:
         assert len(json.dumps(chunk, separators=(",", ":"))) <= limit

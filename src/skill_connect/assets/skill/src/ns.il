@@ -42,6 +42,8 @@ addToNamespace("ycSkillConnect"
         _XferNext
         _InlineFor
         _SetInline
+        _ChunkFor
+        _SetChunk
         _ReleaseXfers
         _ReleaseArgs
         _CleanArgs
@@ -69,6 +71,7 @@ addToNamespace("ycSkillConnect"
         _TableXfers
         _ArgTemps
         _ycSkillConnectInlineBySession
+        _ycSkillConnectChunkBySession
         _RefTableList
 
         ; value.il

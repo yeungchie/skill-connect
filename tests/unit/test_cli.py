@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from skill_connect.cli import CONFIG_NAME, _preview, _print_value, main
+from skill_connect.cli import CONFIG_NAME, _make_client, _preview, _print_value, _read_config, main
 
 
 def test_cli_config_flow(tmp_path: Path) -> None:
@@ -25,6 +25,8 @@ def test_cli_config_flow(tmp_path: Path) -> None:
                 "C",
                 "--inline",
                 "8192",
+                "--chunk",
+                "32768",
             ]
         )
         == 0
@@ -36,12 +38,27 @@ def test_cli_config_flow(tmp_path: Path) -> None:
     text = path.read_text(encoding="utf-8")
     assert "[profiles.other]" in text
     assert "inline = 8192" in text
+    assert "chunk = 32768" in text
     assert 'hostname = "192.0.2.10"' in text
     assert 'instance = "ABCD-2345"' in text
 
 
 def test_cli_rejects_missing_config() -> None:
     assert main(["--config", "does-not-exist.toml", "sessions"]) == 2
+
+
+def test_cli_local_profile_passes_chunk(tmp_path: Path) -> None:
+    assert main(["init", str(tmp_path), "--local"]) == 0
+    path = tmp_path / CONFIG_NAME
+    assert (
+        main(["--config", str(path), "server", "add", "local", "--local", "--chunk", "8192"]) == 0
+    )
+
+    client = _make_client(_read_config(path), "local")
+    try:
+        assert client.chunk == 8192
+    finally:
+        client.close()
 
 
 def test_cli_preview_and_output(tmp_path: Path) -> None:

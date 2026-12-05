@@ -171,6 +171,8 @@ key = "~/.ssh/id_ed25519"
 - 客户端密码认证用 `Client.by_alias(..., password=...)` 或
   `Client.by_hostname(..., password=...)`，CLI 配置模板默认走公钥；
 - `inline` 可写入 profile，例如 `skill-connect server add lab --inline 65536`；
+- `chunk` 控制大结果/大参数的分块大小，例如 `skill-connect server add lab --chunk 131072`；
+  默认 64 KiB，范围 4 KiB–512 KiB；
 - 配置会从当前目录逐级向父目录查找，也可以用 `--config` 或 `SKILL_CONNECT_CONFIG` 指定。
 
 ### SSH 认证与跳板支持范围
@@ -303,6 +305,8 @@ CLI 的 `exec` 子命令是原始 SKILL 调试入口，不作为日常 API 使�
 
 - 三个构造入口都接受 `inline=65536`，可调小/调大结果内联预算（默认 256 KiB，范围 4 KiB–4 MiB）；
   `skill-connect server add ... --inline 65536` 可把该值写进配置；
+- 三个构造入口也接受 `chunk=131072`，控制分块传输的单块大小（默认 64 KiB，范围 4 KiB–512 KiB）；
+  `skill-connect server add ... --chunk 131072` 可把该值写进配置；
 - `skill-connect.toml` 由 `skill-connect init` 生成，后续在当前目录及其父目录中查找；
 - 服务端不上传或安装客户端第三方依赖；客户端不上传服务端文件。
 

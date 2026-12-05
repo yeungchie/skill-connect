@@ -39,7 +39,7 @@ def test_process_start_ticks_detect_reused_pid() -> None:
 def test_agent_link_fails_pending_request_on_eof() -> None:
     server = FakeAgentServer()
     frames: list[dict[str, Any]] = []
-    link = AgentLink(_entry(server), "s_test", 4096, frames.append)
+    link = AgentLink(_entry(server), "s_test", 4096, 65536, frames.append)
     try:
         link.send(
             {
@@ -69,6 +69,7 @@ def test_agent_link_reports_dead_agent_pid() -> None:
         _entry(server, pid=2**31 - 1),
         "s_test",
         4096,
+        65536,
         lambda frame: None,
     )
     try:
@@ -83,7 +84,7 @@ def test_agent_link_reports_dead_agent_pid() -> None:
 def test_agent_link_fails_pending_argument_upload() -> None:
     server = FakeAgentServer()
     frames: list[dict[str, Any]] = []
-    link = AgentLink(_entry(server), "s_test", 4096, frames.append)
+    link = AgentLink(_entry(server), "s_test", 4096, 65536, frames.append)
     try:
         link.send(
             {

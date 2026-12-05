@@ -509,7 +509,7 @@ class Session:
         try:
             hello = self.reader.read()
             if hello is not None and hello.get("type") == protocol.HELLO:
-                inline = self.agent._apply_inline(self, hello)
+                inline, chunk = self.agent._apply_session_limits(self, hello)
                 self.agent._log_session_start(hello, self.session_id)
                 self.send(
                     {
@@ -519,6 +519,7 @@ class Session:
                         "session_id": self.session_id,
                         "max_frame": protocol.DEFAULT_MAX_FRAME,
                         "inline": inline,
+                        "chunk": chunk,
                         "version": VERSION,
                         **self.agent._hello_log_fields(),
                     }
@@ -1664,7 +1665,7 @@ class Agent:
             session.release()
             return
         if kind == protocol.HELLO:
-            inline = self._apply_inline(session, message)
+            inline, chunk = self._apply_session_limits(session, message)
             self._log_session_start(message, session.session_id)
             session.send(
                 {
@@ -1673,6 +1674,7 @@ class Agent:
                     "instance": self.display,
                     "session_id": session.session_id,
                     "inline": inline,
+                    "chunk": chunk,
                     "version": VERSION,
                     **self._hello_log_fields(),
                 }
@@ -1690,14 +1692,12 @@ class Agent:
             }
         )
 
-    def _apply_inline(self, session: Session, hello: dict[str, Any]) -> int:
-        try:
-            inline = int(hello.get("inline", protocol.DEFAULT_INLINE_BUDGET))
-        except (TypeError, ValueError):
-            inline = protocol.DEFAULT_INLINE_BUDGET
-        inline = max(4096, min(inline, 4 * 1024 * 1024))
+    def _apply_session_limits(self, session: Session, hello: dict[str, Any]) -> tuple[int, int]:
+        inline = protocol.clamp_inline_budget(hello.get("inline"))
+        chunk = protocol.clamp_chunk_size(hello.get("chunk"))
         self.ciw.send_line(f"INLINE {session.session_id} {inline}")
-        return inline
+        self.ciw.send_line(f"CHUNK {session.session_id} {chunk}")
+        return inline, chunk
 
 
 def main(argv: list[str] | None = None) -> int:
