@@ -4,7 +4,6 @@
 
 ## 环境受限
 
-- **完整 GUI CIW 的 L3 验收**：远端 `dbAccess` 是无头环境，`geGetEditCellView` / `hiGetCurrentWindow` / `geOpen` 等 GUI API 不存在。需在真实 Virtuoso CIW 中加载 bootstrap，重跑 cellview 读写、`~>` 写入、窗口相关引用。
 - **真实 ProxyJump 成功链路**：离线测试可验证配置解析、Paramiko 拒绝与系统 SSH 参数透传；真实跳板机链路需在具备跳板环境时补一次端到端验收。
 
 ## 已知限制
