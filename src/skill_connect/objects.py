@@ -989,7 +989,17 @@ class SkillNamespace:
         return self._function
 
     @property
+    def func(self) -> FunctionNamespace:
+        """``function`` 的短别名，方便在交互环境里少敲几个字符。"""
+        return self._function
+
+    @property
     def variable(self) -> VariableNamespace:
+        return self._variable
+
+    @property
+    def var(self) -> VariableNamespace:
+        """``variable`` 的短别名，与 ``func`` 保持一致的命名手感。"""
         return self._variable
 
     @property

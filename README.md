@@ -302,6 +302,7 @@ skill-connect status
 CLI 的 `exec` 子命令是原始 SKILL 调试入口，不作为日常 API 使用。复杂操作写 Python
 脚本，直接使用 `inst.namespace().function` / `inst.namespace().variable` /
 `SkillTable` 等结构化接口。
+`ns.func` / `ns.var` 是 `ns.function` / `ns.variable` 的短别名，交互时更省事。
 
 - 三个构造入口都接受 `inline=65536`，可调小/调大结果内联预算（默认 256 KiB，范围 4 KiB–4 MiB）；
   `skill-connect server add ... --inline 65536` 可把该值写进配置；

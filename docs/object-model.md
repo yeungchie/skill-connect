@@ -260,11 +260,14 @@ ns.function["Point"]([1, 2])
 ns.variable.someVar
 ns.variable["someVar"] = 1
 ns.variable._is_bound("someVar")
+ns.func.Point([1, 2])  # ns.function 的短别名
+ns.var.someVar  # ns.variable 的短别名
 ns.plist(Symbol("someVar"))
 ns.plist.someVar
 ns.dpl.someVar
 ```
 
+- `ns.func` / `ns.var` 分别是 `ns.function` / `ns.variable` 的短别名，返回同一个访问器；
 - `inst.namespace()` 是不带 namespace 的全局作用域；`inst.namespace.<ns>.*` 与
   `inst.namespace().*` 使用同一套访问器，只是绑定了 namespace；
 - namespace 代理用 `findSymbol(name ?namespace ns)` 解析符号，不经过字符串拼接；

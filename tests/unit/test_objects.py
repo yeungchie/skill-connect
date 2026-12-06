@@ -463,6 +463,10 @@ def test_namespace_accessors_share_one_shape() -> None:
     assert isinstance(namespace.plist, PlistNamespace)
     assert isinstance(namespace.dpl, DPLAccessor)
 
+    # 短别名必须和完整名字指向同一个访问器，避免出现两份缓存。
+    assert namespace.func is namespace.function
+    assert namespace.var is namespace.variable
+
     assert namespace.plist(Symbol("x")).x == 10
     assert namespace.plist["x"].x == 10
     assert namespace.plist.x.x == 10
