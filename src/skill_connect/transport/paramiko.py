@@ -15,7 +15,7 @@ from .. import protocol
 from ..errors import ConnectionClosed, TransportError
 from ._pump import ReaderPump
 
-DEFAULT_REMOTE_COMMAND = "~/.skill-connect/runtime/current/run-bridge.sh"
+DEFAULT_REMOTE_COMMAND = "sh ~/.skill-connect/server/run-bridge.sh"
 
 
 @dataclass(frozen=True)

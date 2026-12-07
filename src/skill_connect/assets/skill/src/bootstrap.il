@@ -239,7 +239,7 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
     ; 重复调用不会自动重启；需要换参数时先调用 Stop()。
     ;
     ; **参数**
-    ;   ?script     (str|nil) - run-agent.sh 路径；默认取 SKILL_CONNECT_AGENT_SCRIPT 或安装目录
+    ;   ?script     (str|nil) - run-agent.sh 路径；默认取 SKILL_CONNECT_AGENT_SCRIPT 或源码目录
     ;   ?label      (str|nil) - 实例标签；默认 <cwd>#<ciw-pid>
     ;   ?code       (str|nil) - 实例 code；省略时由 Agent 生成并随 HELLO 返回
     ;   ?transport  (str|nil) - unix 或 tcp；默认 unix
@@ -257,7 +257,10 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
         )
         script_path = if(script script _ycSkillConnectScript)
         unless(script_path && script_path != "" && isFile(script_path)
-            error("ycSkillConnect::Start: run-agent.sh not found at %A" script_path)
+            error(
+                "ycSkillConnect::Start: run-agent.sh not found at %A; run skill-connect-server install or set SKILL_CONNECT_AGENT_SCRIPT"
+                script_path
+            )
         )
         when(transport && transport != "unix" && transport != "tcp"
             error("ycSkillConnect::Start: transport must be \"unix\" or \"tcp\"")

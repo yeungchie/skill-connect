@@ -386,7 +386,7 @@ def test_old_server_unsupported_op_reports_op_name() -> None:
 
     message = str(excinfo.value)
     assert "'get_var'" in message
-    assert "skill-connect-server install --force" in message
+    assert "skill-connect-server install" in message
 
 
 def test_arg_chunks_roundtrip_large_values() -> None:

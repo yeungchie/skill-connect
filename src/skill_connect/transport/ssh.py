@@ -13,7 +13,7 @@ from .. import protocol
 from ..errors import ConnectionClosed, TransportError, WireError
 from ._pump import ReaderPump
 
-DEFAULT_REMOTE_COMMAND = "~/.skill-connect/runtime/current/run-bridge.sh"
+DEFAULT_REMOTE_COMMAND = "sh ~/.skill-connect/server/run-bridge.sh"
 _AUTH_FAILURE_MARKERS = (
     "permission denied",
     "authentication failed",

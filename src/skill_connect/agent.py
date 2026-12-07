@@ -3,8 +3,8 @@
 The Agent owns the request queue and talks to the CIW over stdin/stdout lines.
 Bridge processes (or a local client) connect over a socket.
 
-This module intentionally imports only the standard library so it can run from
-an installed ``~/.skill-connect/runtime/versions/<v>/`` directory without extra wheels.
+This module intentionally imports only the standard library so it can run
+directly from the package (or a source checkout) without extra wheels.
 """
 
 import argparse
@@ -26,11 +26,12 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 if __package__:
-    from . import protocol, server_log
-else:  # pragma: no cover - exercised by installed script mode
+    from . import protocol, server_config, server_log
+else:  # pragma: no cover - exercised by `python path/to/agent.py`
     from importlib import import_module
 
     protocol = import_module("protocol")
+    server_config = import_module("server_config")
     server_log = import_module("server_log")
 
 VERSION = "0.1.0"
@@ -1701,6 +1702,7 @@ class Agent:
 
 
 def main(argv: list[str] | None = None) -> int:
+    config = server_config.load()
     parser = argparse.ArgumentParser(description="skill-connect Agent")
     parser.add_argument("--transport", choices=("unix", "tcp"), default=None)
     parser.add_argument("--runtime-dir", default=None)
@@ -1717,16 +1719,37 @@ def main(argv: list[str] | None = None) -> int:
         help="record generated SKILL code in the server log (default: on)",
     )
     args = parser.parse_args(argv)
+    runtime = server_config.pick(
+        args.runtime_dir,
+        "SKILL_CONNECT_RUNTIME_DIR",
+        config.get("runtime_dir"),
+    )
     agent = Agent(
-        runtime=Path(args.runtime_dir) if args.runtime_dir else None,
+        runtime=Path(runtime) if runtime else None,
         transport=args.transport,
         label=args.label,
         code=args.code,
         ciw_pid=args.ciw_pid,
-        log_dir=args.log_dir,
-        log_level=args.log_level,
-        log_max_bytes=args.log_max_bytes,
-        log_code=args.log_code,
+        log_dir=server_config.pick(
+            args.log_dir,
+            "SKILL_CONNECT_LOG_DIR",
+            config.get("log_dir"),
+        ),
+        log_level=server_config.pick(
+            args.log_level,
+            "SKILL_CONNECT_LOG_LEVEL",
+            config.get("log_level"),
+        ),
+        log_max_bytes=server_config.pick(
+            args.log_max_bytes,
+            "SKILL_CONNECT_LOG_MAX_BYTES",
+            config.get("log_max_bytes"),
+        ),
+        log_code=server_config.pick(
+            args.log_code,
+            "SKILL_CONNECT_LOG_CODE",
+            config.get("log_code"),
+        ),
     )
 
     def _graceful(signum: int, frame: object) -> None:

@@ -932,7 +932,7 @@ class Instance:
         raise ProtocolError(
             f"server rejected OP {op!r} on instance {self.display}: "
             f"{error.message}. The loaded SKILL assets are older than this client; "
-            "run `skill-connect-server install --force`, then in CIW call "
+            "run `skill-connect-server install` from the matching checkout, then in CIW call "
             "`ycSkillConnect::Stop()`, reload the bootstrap, and `Start()`.",
             details={**error.details, "op": op},
             request_id=result.request_id,

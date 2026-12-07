@@ -1,0 +1,47 @@
+from pathlib import Path
+
+import pytest
+
+from skill_connect import server_config
+
+
+def test_load_missing_file_returns_empty(tmp_path: Path) -> None:
+    assert server_config.load(tmp_path / "missing.toml") == {}
+
+
+def test_load_reads_server_section(tmp_path: Path) -> None:
+    path = tmp_path / "server.toml"
+    path.write_text(
+        '[server]\nlog_level = "debug"\nlog_max_bytes = 1024\n',
+        encoding="utf-8",
+    )
+    assert server_config.load(path) == {"log_level": "debug", "log_max_bytes": 1024}
+
+
+def test_load_reports_bad_toml(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = tmp_path / "server.toml"
+    path.write_text("[server\n", encoding="utf-8")
+    assert server_config.load(path) == {}
+    assert "cannot parse" in capsys.readouterr().err
+
+
+def test_pick_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SKILL_CONNECT_LOG_LEVEL", "warning")
+    assert server_config.pick("debug", "SKILL_CONNECT_LOG_LEVEL", "info") == "debug"
+    assert server_config.pick(None, "SKILL_CONNECT_LOG_LEVEL", "info") is None
+    monkeypatch.delenv("SKILL_CONNECT_LOG_LEVEL")
+    assert server_config.pick(None, "SKILL_CONNECT_LOG_LEVEL", "info") == "info"
+
+
+def test_config_path_honors_overrides(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SKILL_CONNECT_HOME", str(tmp_path))
+    assert server_config.config_path() == tmp_path / "server" / "server.toml"
+    explicit = tmp_path / "custom.toml"
+    monkeypatch.setenv("SKILL_CONNECT_SERVER_TOML", str(explicit))
+    assert server_config.config_path() == explicit

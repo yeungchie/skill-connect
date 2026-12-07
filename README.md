@@ -17,27 +17,27 @@
 ```bash
 python -m pip install --user skill-connect
 python -m skill_connect.server install \
-  --prefix ~/.skill-connect
+  --prefix ~/.skill-connect \
+  --python /path/to/python3.12
 ```
 
 安装后也可以用 `skill-connect-server install ...`，与 `python -m skill_connect.server install ...` 等价。
 
-如果服务器的登录 Python 不是 3.12+，安装器会尝试用 `uv` 解析 3.12；也可以显式指定：
+`install` 不复制代码，也不管理版本。它只写一个解释器 entrypoint、首次创建
+`server.toml`、把两个静态 shim 链接到当前源码，并打印 `load()` 行。
+
+解释器由安装参数决定：
 
 ```bash
+python -m skill_connect.server install --python /path/to/python3.12
 python -m skill_connect.server install --python 3.12
-```
-
-如果希望生成的 `run-agent.sh` / `run-bridge.sh` 在每次启动时由 uv 选择解释器，
-而不是写死解释器路径：
-
-```bash
 python -m skill_connect.server install --uv-python 3.12
 ```
 
-生成的脚本会执行 `uv run --no-project --python 3.12 python ...`。解释器由 uv 在运行期
-解析，首次启动时如本机没有 3.12 会由 uv 下载；`--no-project` 保证不会在 CIW 的工作目录里
-创建 `.venv`。`--uv-python` 与 `--python` 互斥。
+- `--python /path` 直接写绝对解释器路径；
+- `--python 3.12` 通过 uv 解析成绝对路径；
+- `--uv-python 3.12` 写入 `uv run --no-project --python 3.12 python`，由 uv 在每次启动时选择解释器；
+- `--uv-python` 与 `--python` 互斥。
 
 如果连安装器本身都无法在旧 Python 上启动：
 
@@ -50,9 +50,11 @@ uv run --no-project --with skill-connect --python 3.12 \
 安装完成后在目标 CIW 中加载：
 
 ```lisp
-load("~/.skill-connect/runtime/current/skill/load.il")
+load("/path/to/skill-connect/src/skill_connect/assets/skill/load.il")
 ycSkillConnect::Start()
 ```
+
+`skill-connect-server path` 会打印当前源码对应的 `load()` 行，直接复制即可。
 
 `load.il` 只加载定义，不会自动启动 Agent。`Start` 可带参数：
 
@@ -90,6 +92,7 @@ ycSkillConnect::Start(?logCode nil)  ; 不记录生成的 SKILL 代码
 `SKILL_CONNECT_LOG_DIR`、`SKILL_CONNECT_LOG_LEVEL`、`SKILL_CONNECT_LOG_MAX_BYTES`、
 `SKILL_CONNECT_LOG_CODE`。Agent 单段默认 50 MiB、Bridge 10 MiB，按 `-1`、`-2` 顺序分段，
 不自动清理旧文件。日志目录不可写时只向 stderr 报警，不影响请求。
+这些默认值也可以写在服务端 `server.toml` 里，优先级为命令行 > 环境变量 > `server.toml`。
 
 查看状态：
 
@@ -105,27 +108,41 @@ ycSkillConnect::LogFile()
 - `--prefix`：安装根目录，默认 `~/.skill-connect`
 - `--python`：服务端 Python 解释器路径或版本号（例如 `3.12`），不接受 `uv run ...` 命令前缀
 - `--uv-python`：运行期改用 `uv run --no-project --python <版本> python`，不写死解释器路径
-- `--force`：覆盖安装同版本
 - `--print-ssh-hardening`：打印可选的 authorized_keys forced-command 示例；默认不打印
 - `--no-group-read`：安装目录与文件仅属主可访问；默认同组可读，方便团队内排障
 
-安装产物在 `~/.skill-connect/runtime/` 下：`runtime/versions/<version>/` 保存各版本，
-`runtime/current` 指向当前版本；日志仍写到 `~/.skill-connect/logs/`。
+使用非默认 `--prefix` 时，需要在 CIW 启动环境和 SSH 登录环境中设置
+`SKILL_CONNECT_HOME` 指向该目录。
+
+安装目录布局：
+
+```text
+~/.skill-connect/
+  server/
+    server.toml
+    run-python.sh
+    run-agent.sh  -> <checkout>/src/skill_connect/assets/run-agent.sh
+    run-bridge.sh -> <checkout>/src/skill_connect/assets/run-bridge.sh
+  logs/
+```
+
+`run-agent.sh` / `run-bridge.sh` 是源码里的静态文件，`install` 只建立链接。
+旧布局的 `runtime/` 不再使用，升级后可以手动删除。
 
 安装目录默认给同组读取权限：目录 `0750`、普通文件 `0640`、脚本 `0750`。这不是安全边界，
 工具不管理服务器上的组权限；如果 `$HOME` 本身不允许同组进入，组员仍然读不到这些文件，
 需要由系统管理员调整 home 权限或 ACL。运行期的 socket 与实例注册表始终只对属主开放，
-避免组员绕过 SSH 认证直接连接 Agent。该策略只涉及 `~/.skill-connect` 下的版本文件与日志，
+避免组员绕过 SSH 认证直接连接 Agent。该策略只涉及 `~/.skill-connect/server` 与日志，
 不改动 `$HOME`、运行期 socket 目录或用户的其他文件。
 
-查看或切换安装版本：
+查看状态或获取 `load()` 行：
 
 ```bash
 python -m skill_connect.server status
-python -m skill_connect.server rollback --version 0.1.0
+python -m skill_connect.server path
 ```
 
-服务端 runtime 目录、可选 SSH 加固和源码树加载方式见 `docs/deployment.md`。
+服务端 `server.toml`、可选 SSH 加固和运行期目录见 `docs/deployment.md`。
 
 ## 客户端安装
 

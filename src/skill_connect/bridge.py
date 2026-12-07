@@ -17,11 +17,12 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 if __package__:
-    from . import protocol, server_log
-else:  # pragma: no cover - installed script mode
+    from . import protocol, server_config, server_log
+else:  # pragma: no cover - exercised by `python path/to/bridge.py`
     from importlib import import_module
 
     protocol = import_module("protocol")
+    server_config = import_module("server_config")
     server_log = import_module("server_log")
 
 VERSION = "0.1.0"
@@ -651,6 +652,7 @@ def _as_int(value: Any) -> int | None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    config = server_config.load()
     parser = argparse.ArgumentParser(description="skill-connect Bridge")
     parser.add_argument("--runtime-dir", default=None)
     parser.add_argument("--log-dir", default=None)
@@ -663,13 +665,30 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
     )
     args = parser.parse_args(argv)
+    runtime = server_config.pick(
+        args.runtime_dir,
+        "SKILL_CONNECT_RUNTIME_DIR",
+        config.get("runtime_dir"),
+    )
     Bridge(
         sys.stdin.buffer,
         sys.stdout.buffer,
-        runtime=Path(args.runtime_dir) if args.runtime_dir else None,
-        log_dir=args.log_dir,
-        log_level=args.log_level,
-        log_max_bytes=args.log_max_bytes,
+        runtime=Path(runtime) if runtime else None,
+        log_dir=server_config.pick(
+            args.log_dir,
+            "SKILL_CONNECT_LOG_DIR",
+            config.get("log_dir"),
+        ),
+        log_level=server_config.pick(
+            args.log_level,
+            "SKILL_CONNECT_LOG_LEVEL",
+            config.get("log_level"),
+        ),
+        log_max_bytes=server_config.pick(
+            args.log_max_bytes,
+            "SKILL_CONNECT_LOG_MAX_BYTES",
+            config.get("log_max_bytes"),
+        ),
         group_read=args.group_read,
     ).run()
     return 0
