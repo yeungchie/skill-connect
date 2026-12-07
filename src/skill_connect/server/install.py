@@ -37,11 +37,11 @@ TOML_TEMPLATE = """\
 # Every value below is optional; uncomment to override the built-in defaults.
 
 [server]
-# log_dir = "/home/B/.skill-connect/logs"
+# log_dir = "/path/to/skill-connect/logs"
 # log_level = "info"
 # log_max_bytes = 52428800
 # log_code = true
-# runtime_dir = "/run/user/1001/skill-connect"
+# runtime_dir = "/run/user/1000/skill-connect"
 """
 
 

@@ -85,14 +85,16 @@ exec /path/to/uv run --no-project --python 3.12 python "$@"
 
 ```toml
 [server]
-log_dir = "/home/B/.skill-connect/logs"
+log_dir = "/path/to/skill-connect/logs"
 log_level = "info"
 log_max_bytes = 52428800
 log_code = true
-runtime_dir = "/run/user/1001/skill-connect"
+runtime_dir = "/run/user/1000/skill-connect"
 ```
 
 所有键都可省略。优先级为：命令行参数 > 环境变量 > `server.toml` > 内置默认值。
+`log_dir` 写实际绝对路径；`runtime_dir` 里的 `1000` 换成服务端用户的 uid，
+省略时按 `$XDG_RUNTIME_DIR` / `/run/user/<uid>` / `/tmp` 自动解析。
 
 `log_dir` / `log_level` / `log_max_bytes` / `log_code` 同时作用于 Agent 和 Bridge；
 `runtime_dir` 是实例注册表与 socket 的根目录。
