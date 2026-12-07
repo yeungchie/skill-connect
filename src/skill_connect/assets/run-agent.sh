@@ -10,5 +10,9 @@ ASSETS=$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)
 if [ ! -x "$LINK_DIR/run-python.sh" ]; then
     LINK_DIR=${SKILL_CONNECT_HOME:-$HOME/.skill-connect}/server
 fi
+if [ ! -x "$LINK_DIR/run-python.sh" ]; then
+    echo "skill-connect: run-python.sh not found; run skill-connect-server install" >&2
+    exit 1
+fi
 
 exec "$LINK_DIR/run-python.sh" "$ASSETS/../agent.py" "$@"
