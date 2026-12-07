@@ -74,6 +74,15 @@ def test_entrypoint_argv_round_trip() -> None:
     assert _entrypoint_argv(text) == ["/opt/py 3.12/bin/python"]
 
 
+def test_toml_template_uses_actual_user_paths(tmp_path: Path) -> None:
+    prefix = tmp_path / ".skill-connect"
+    runtime = tmp_path / "run" / "skill-connect"
+    text = install_module._toml_template(prefix, runtime)
+    log_dir = prefix / "logs"
+    assert f'log_dir = "{log_dir}"' in text
+    assert f'runtime_dir = "{runtime}"' in text
+
+
 def test_modes_are_group_readable_by_default() -> None:
     assert _modes(True) == (0o750, 0o640, 0o750)
 
@@ -171,6 +180,9 @@ def test_install_creates_entrypoint_links_and_toml(tmp_path: Path) -> None:
     assert entrypoint.is_file()
     assert "exec " in entrypoint.read_text(encoding="utf-8")
     assert (server / "server.toml").is_file()
+    toml_text = (server / "server.toml").read_text(encoding="utf-8")
+    assert str(prefix / "logs") in toml_text
+    assert "runtime_dir =" in toml_text
     for name in ("run-agent.sh", "run-bridge.sh"):
         link = server / name
         assert link.is_symlink()

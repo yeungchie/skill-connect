@@ -28,21 +28,42 @@ ENTRYPOINT_NAME = "run-python.sh"
 TOML_NAME = "server.toml"
 SHIM_NAMES = ("run-agent.sh", "run-bridge.sh")
 
-TOML_TEMPLATE = """\
-# Server-side defaults for skill-connect Agent and Bridge.
-#
-# The Python interpreter is defined by ./run-python.sh. Change it with:
-#   skill-connect-server install --python /path/to/python
-#
-# Every value below is optional; uncomment to override the built-in defaults.
 
-[server]
-# log_dir = "/path/to/skill-connect/logs"
-# log_level = "info"
-# log_max_bytes = 52428800
-# log_code = true
-# runtime_dir = "/run/user/1000/skill-connect"
-"""
+def _toml_template(prefix: Path, runtime_dir: Path) -> str:
+    """生成首份 ``server.toml``，路径直接使用当前用户的实际位置。"""
+
+    log_dir = prefix / "logs"
+    return (
+        "# Server-side defaults for skill-connect Agent and Bridge.\n"
+        "#\n"
+        "# The Python interpreter is defined by ./run-python.sh. Change it with:\n"
+        "#   skill-connect-server install --python /path/to/python\n"
+        "#\n"
+        "# Optional values below are commented out; uncomment to override.\n"
+        "\n"
+        "[server]\n"
+        f'log_dir = "{log_dir}"\n'
+        '# log_level = "info"\n'
+        "# log_max_bytes = 52428800\n"
+        "# log_code = true\n"
+        f'runtime_dir = "{runtime_dir}"\n'
+    )
+
+
+def _runtime_dir() -> Path:
+    """与 Agent/Bridge 的默认解析保持一致，生成实际运行期目录。"""
+
+    override = os.environ.get("SKILL_CONNECT_RUNTIME_DIR")
+    if override:
+        return Path(override).expanduser()
+    xdg = os.environ.get("XDG_RUNTIME_DIR")
+    if xdg:
+        return Path(xdg) / "skill-connect"
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    run_user = Path(f"/run/user/{uid}")
+    if run_user.is_dir() and os.access(run_user, os.W_OK):
+        return run_user / "skill-connect"
+    return Path(f"/tmp/skill-connect-{uid}")
 
 
 @dataclass(frozen=True)
@@ -289,10 +310,10 @@ def _link_shim(source: Path, link: Path) -> Path:
     return target
 
 
-def _ensure_server_toml(path: Path, mode: int) -> bool:
+def _ensure_server_toml(path: Path, text: str, mode: int) -> bool:
     if path.exists():
         return False
-    path.write_text(TOML_TEMPLATE, encoding="utf-8", newline="\n")
+    path.write_text(text, encoding="utf-8", newline="\n")
     _chmod(path, mode)
     return True
 
@@ -320,7 +341,11 @@ def install(
     _write_entrypoint(entrypoint, interpreter, group_read=group_read, mode=exec_mode)
 
     toml_path = server_dir / TOML_NAME
-    toml_created = _ensure_server_toml(toml_path, file_mode)
+    toml_created = _ensure_server_toml(
+        toml_path,
+        _toml_template(prefix, _runtime_dir()),
+        file_mode,
+    )
 
     links: dict[str, str] = {}
     for name in SHIM_NAMES:
