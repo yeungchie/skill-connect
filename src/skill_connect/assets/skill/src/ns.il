@@ -102,7 +102,6 @@ addToNamespace("ycSkillConnect"
         _OpNeedsName
         _OpNeedsRef
         _OpNeedsNamespace
-        _OpIsCompletion
         _OpIsList
         _OpForceValue
         _OpInlineDepth

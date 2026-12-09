@@ -28,5 +28,5 @@
 - 每个活引用在客户端都有一个 Python 包装对象和 `weakref.finalize`；百万级对象会产生
   相应的内存与 GC 开销。批量释放只减少网络消息，不消除单对象包装成本。
 - 不可序列化对象的属性缺失可能返回 nil 也可能报错；判断存在性请用 `obj.__skill__.has(name)`，不要依赖 `hasattr`。
-- namespace 没有成员枚举 API；`inst.namespace.<ns>.function._names()` / `.variable._names()` 返回空列表。
+- 不提供 `function` / `variable` 成员枚举 API，全局作用域和 namespace 作用域都一样。
 - 用户级 API 始终返回完整值；分块只用于传输与背压，不提供 `stream=True`。

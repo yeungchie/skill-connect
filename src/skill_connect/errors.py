@@ -129,10 +129,6 @@ class ArgTooLarge(SkillError):
     code = "ARG_TOO_LARGE"
 
 
-class CompletionUnavailable(SkillError):
-    code = "COMPLETION_UNAVAILABLE"
-
-
 class TableKeyNotConvertible(SkillError):
     code = "TABLE_KEY_NOT_CONVERTIBLE"
 
@@ -179,7 +175,6 @@ _BY_CODE: dict[str, type[SkillConnectError]] = {
         RefInvalid,
         RefExpired,
         ArgTooLarge,
-        CompletionUnavailable,
         TableKeyNotConvertible,
         DPLFormatError,
         ListIndexError,

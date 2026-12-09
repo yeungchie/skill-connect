@@ -203,8 +203,6 @@ procedure(_OpNeedsRef(t_op "t")  ; -> t | nil
                 "dpl_items"
                 "dpl_head"
                 "dpl_list"
-                "list_functions"
-                "list_variables"
             )
                 tbl[t_name] = t
             )
@@ -245,26 +243,6 @@ procedure(_OpNeedsNamespace(t_op "t")  ; -> t | nil
                 "dpl_head"
                 "dpl_list"
             )
-                tbl[t_name] = t
-            )
-        )
-        tbl[t_op]
-    )
-)
-
-
-procedure(_OpIsCompletion(t_op "t")  ; -> t | nil
-    ; 判断该 OP 是否属于命名空间补全查询。
-    ;
-    ; **参数**
-    ;   t_op  (str) - OP 名称
-    ;
-    ; **返回**
-    ;   (t|nil) - 是补全查询时为 t
-    let((tbl)
-        tbl = #.makeTable("" nil)
-        unless(tbl~>?
-            foreach(t_name list("list_functions" "list_variables")
                 tbl[t_name] = t
             )
         )
@@ -332,8 +310,6 @@ procedure(_OpForceValue(t_op "t")  ; -> t | nil
                 "dpl_items"
                 "dpl_list"
                 "plist_get"
-                "list_functions"
-                "list_variables"
             )
                 tbl[t_name] = t
             )
@@ -478,15 +454,6 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         return(t)
                     )
                 )
-                when(t_namespace && _OpIsCompletion(t_op)
-                    _SendErr(
-                        t_request
-                        "COMPLETION_UNAVAILABLE"
-                        "namespace completion is not available"
-                        "error"
-                    )
-                    return(t)
-                )
                 g_ok = errset({
                     _ArgsReset(_ToSkillList(_Field(g_req "args") t_session))
                     g_kwargs = _ToSkill(_Field(g_req "kwargs") t_session)
@@ -560,12 +527,6 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                             _SendErr(t_request "FUNCTION_NOT_FOUND" "function is not defined" "error")
                             return(t)
                         )
-                        b_direct = t
-                    )
-                    ("list_functions"
-                        b_direct = t
-                    )
-                    ("list_variables"
                         b_direct = t
                     )
                     ("attr_get"
@@ -1202,10 +1163,9 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                                 ("funcall" _Apply(_ycSkillConnectObj l_call))
                                 ("call_func" _Apply(t_symbol l_call))
                                 ("get_var" symeval(t_symbol))
-                                ("list_functions" listFunctions(t_name t))
                                 ("is_bound" if(t_symbol boundp(t_symbol) _ycSkillConnectFalse))
                                 ("namespace_get" if(findNamespace(t_name) t _ycSkillConnectFalse))
-                                (t listVariables(t_name))
+                                (t nil)
                             )
                             ?except(g_exc)
                                 g_error = g_exc

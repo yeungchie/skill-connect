@@ -222,7 +222,7 @@ ARG_ACK   {"arg_id":"a_...","seq":-1}
 }
 ```
 
-v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func` / `funcall` / `attrs` / `items` / `get_var` / `set_var` / `unset_var` / `plist_get` / `plist_set` / `plist_del` / `dpl_check` / `dpl_get` / `dpl_set` / `dpl_del` / `dpl_has` / `dpl_len` / `dpl_keys` / `dpl_items` / `dpl_head` / `dpl_list` / `table_get` / `table_set` / `table_del` / `table_has` / `table_len` / `table_keys` / `table_items` / `namespace_get` / `list_functions` / `list_variables`，
+v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func` / `funcall` / `attrs` / `items` / `get_var` / `set_var` / `unset_var` / `plist_get` / `plist_set` / `plist_del` / `dpl_check` / `dpl_get` / `dpl_set` / `dpl_del` / `dpl_has` / `dpl_len` / `dpl_keys` / `dpl_items` / `dpl_head` / `dpl_list` / `table_get` / `table_set` / `table_del` / `table_has` / `table_len` / `table_keys` / `table_items` / `namespace_get`，
 以及下列列表操作。
 
 `call` 执行 `obj->name(...)`；`funcall` 执行 `funcall(fn ...)`，其中 `fn` 可以来自
@@ -231,8 +231,8 @@ v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func`
 
 `namespace` 是可选字段；带 `namespace` 的 `call_func` / `get_var` / `set_var` /
 `is_bound` / `plist_get` 用 `findSymbol(name ?namespace namespace)` 解析命名空间符号。
-`namespace_get` 只返回该 namespace 是否存在。namespace 不能嵌套；带 namespace 的
-`list_functions` / `list_variables` 返回 `COMPLETION_UNAVAILABLE`。
+`namespace_get` 只返回该 namespace 是否存在。namespace 不能嵌套；不提供
+`function` / `variable` 成员枚举 OP。
 
 `table_*` 操作都以 `ref` 指向 `_TableRefs` 中的活表，`args` 依次是 key / value：
 `table_get` 返回 `[t, value]` 或 `[false, default]`，`table_set` / `table_del` / `table_has` / `table_len` /

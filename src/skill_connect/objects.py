@@ -5,7 +5,7 @@ from contextlib import AbstractContextManager, nullcontext
 from typing import Any, Self
 
 from ._interfaces import InstanceLike
-from .errors import DPLFormatError, NamespaceNotFound, SkillError, UnboundVariable
+from .errors import DPLFormatError, NamespaceNotFound, UnboundVariable
 from .refs import ListLocation, SkillList, Symbol, WireRef, _finalize_release
 
 MISSING = object()
@@ -336,15 +336,13 @@ class _DbView:
 class FunctionNamespace:
     """``inst.namespace().function``: exact SKILL names, no snake/camel conversion."""
 
-    __slots__ = ("_instance", "_cache", "_namespace")
+    __slots__ = ("_instance", "_namespace")
 
     _instance: InstanceLike
-    _cache: dict[str, list[Symbol]]
     _namespace: str
 
     def __init__(self, instance: InstanceLike, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
-        object.__setattr__(self, "_cache", {})
         object.__setattr__(self, "_namespace", str(namespace))
 
     def __getattr__(self, name: str) -> "_FunctionCall":
@@ -360,25 +358,6 @@ class FunctionNamespace:
             bare,
             namespace=namespace or self._namespace,
         )
-
-    def _names(self, pattern: str = "") -> list[Symbol]:
-        if self._namespace:
-            return []
-        key = str(pattern)
-        with _instance_guard(self._instance):
-            cache = object.__getattribute__(self, "_cache")
-            if key not in cache:
-                try:
-                    raw = self._instance._op("list_functions", name=key)
-                except SkillError:
-                    raw = []
-                cache[key] = [_as_symbol(item) for item in (raw or [])]
-            return list(cache[key])
-
-    def _refresh(self) -> Self:
-        with _instance_guard(self._instance):
-            object.__getattribute__(self, "_cache").clear()
-        return self
 
     def __repr__(self) -> str:
         if self._namespace:
@@ -417,15 +396,13 @@ class _FunctionCall:
 class VariableNamespace:
     """``inst.namespace().variable``: value bindings in one scope."""
 
-    __slots__ = ("_instance", "_cache", "_namespace")
+    __slots__ = ("_instance", "_namespace")
 
     _instance: InstanceLike
-    _cache: dict[str, list[Symbol]]
     _namespace: str
 
     def __init__(self, instance: InstanceLike, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
-        object.__setattr__(self, "_cache", {})
         object.__setattr__(self, "_namespace", str(namespace))
 
     def __getattr__(self, name: str) -> Any:
@@ -536,25 +513,6 @@ class VariableNamespace:
                 namespace=namespace or self._namespace,
             )
         )
-
-    def _names(self, pattern: str = "") -> list[Symbol]:
-        if self._namespace:
-            return []
-        key = str(pattern)
-        with _instance_guard(self._instance):
-            cache = object.__getattribute__(self, "_cache")
-            if key not in cache:
-                try:
-                    raw = self._instance._op("list_variables", name=key)
-                except SkillError:
-                    raw = []
-                cache[key] = [_as_symbol(item) for item in (raw or [])]
-            return list(cache[key])
-
-    def _refresh(self) -> Self:
-        with _instance_guard(self._instance):
-            object.__getattribute__(self, "_cache").clear()
-        return self
 
     def __repr__(self) -> str:
         if self._namespace:

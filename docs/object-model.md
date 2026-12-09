@@ -216,16 +216,12 @@ variables = inst.namespace().variable
 
 functions.geGetEditCellView()
 functions["dbCreateRect"](cv, ["metal1", "drawing"], [0, 0, 1, 1])
-functions._names("^db")
-functions._refresh()
 
 variables["x"]  # 未绑定抛 UnboundVariable
 variables["x"] = 1
 del variables["x"]  # unbindVar
 variables._get("x", 0)
 variables._is_bound("x")
-variables._names()
-variables._refresh()
 ```
 
 - `variables["items"]` 与 `variables.items` 等价，读写都走同一个 `_set` / `_get`；
@@ -237,12 +233,9 @@ variables._refresh()
 - SKILL `alias(f ff)` 定义的名字可以直接调用：服务端会先把 alias 展开到目标函数再调用，
   位置参数与关键字参数都按原语义传递；Python 侧名字保持 `f`；
 - Python 关键字、非标识符或与代理方法冲突的名字用下标；
-- 代理自身的辅助接口统一以下划线开头：`functions._names()` / `_refresh()`，
-  `variables._get()` / `_set()` / `_is_bound()` / `_names()` / `_refresh()`；
-  因此 `functions.names()`、`variables.get` 等名字优先按 SKILL 符号解析；
-- `_names()` 依赖 `listFunctions` / `listVariables`；目标环境没有这些调试函数时返回空列表，
-  不影响正常调用；这两个函数首次调用可能懒加载 `skillDev.cxt`，不能用 `fboundp` 预判；
-- 正常调用不查补全缓存。
+- `variables` 的代理辅助接口统一以下划线开头：`_get()` / `_set()` / `_is_bound()`；
+  因此 `variables.get` 等名字优先按 SKILL 符号解析；
+- 不提供 `function` / `variable` 成员枚举 API，也不提供对应的补全缓存。
 
 ## inst.namespace.<ns>：命名空间作用域
 
@@ -272,8 +265,6 @@ ns.dpl.someVar
   `inst.namespace().*` 使用同一套访问器，只是绑定了 namespace；
 - namespace 代理用 `findSymbol(name ?namespace ns)` 解析符号，不经过字符串拼接；
 - 导出符号为 `ns::sym`，私有符号为 `ns:::sym`；代理按实际符号访问，不伪造导出表；
-- `ns.function._names()` / `ns.variable._names()` 返回空列表：SKILL 没有按 namespace
-  过滤的补全 API；
 - 不存在的 namespace 抛 `NamespaceNotFound`；`inst.namespace._get(name)` 可返回 `None`；
 - 全局访问器仍接受限定名简写：`inst.namespace().function["ycGeom::Point"]`、
   `inst.namespace().variable["ycGeom::someVar"]`、

@@ -1,7 +1,6 @@
 import pytest
 
 from skill_connect.errors import (
-    CompletionUnavailable,
     DPLFormatError,
     NamespaceNotFound,
     SkillError,
@@ -175,8 +174,6 @@ class FakeInstance:
                 return list(table)
             if op == "table_items":
                 return [[key, value] for key, value in table.items()]
-        if op in {"list_functions", "list_variables"}:
-            raise CompletionUnavailable("not available")
         raise AssertionError(op)
 
     def _release(self, ref_id: str, *, flush: bool = False) -> None:
@@ -377,7 +374,8 @@ def test_function_namespace_preserves_names_and_kwargs() -> None:
     assert functions.foo(1, bar=2) == ("func", "foo", (1,), {"bar": 2})
     assert functions["foo-bar"](3) == ("func", "foo-bar", (3,), {})
     assert functions.names() == ("func", "names", (), {})
-    assert functions._names() == []
+    assert hasattr(functions, "_names") is False
+    assert hasattr(functions, "_refresh") is False
     with pytest.raises(AttributeError):
         assert functions._private is not None
 
@@ -400,7 +398,8 @@ def test_variable_namespace() -> None:
     assert variables._get("missing", 9) == 9
     with pytest.raises(UnboundVariable):
         variables._get("missing")
-    assert variables._names() == []
+    assert hasattr(variables, "_names") is False
+    assert hasattr(variables, "_refresh") is False
 
 
 def test_namespace_proxy_function_variable_and_plist() -> None:
@@ -428,8 +427,8 @@ def test_namespace_proxy_function_variable_and_plist() -> None:
     assert instance.calls[-1][0] == "plist_get"
     assert instance.calls[-1][1]["namespace"] == "ycGeom"
 
-    assert namespace.function._names() == []
-    assert namespace.variable._names() == []
+    assert hasattr(namespace.function, "_names") is False
+    assert hasattr(namespace.variable, "_names") is False
     assert hasattr(namespaces, "missing") is False
     with pytest.raises(NamespaceNotFound):
         namespaces["missing"]
