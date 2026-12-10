@@ -334,3 +334,7 @@ CLI 的 `exec` 子命令是原始 SKILL 调试入口，不作为日常 API 使�
 更多文档：`docs/deployment.md`、`docs/object-model.md`、`docs/protocol.md`、
 `docs/lifecycle.md`、`docs/leftovers.md`。
 
+## License
+
+本仓库以 [MIT License](LICENSE)（MIT）发布。允许自由使用、修改、再分发与商业使用，
+仅需保留版权声明与许可声明。
