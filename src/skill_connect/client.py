@@ -331,7 +331,7 @@ class Client:
 
     def _remote(self) -> Transport:
         if self._closed:
-            raise SessionGone("client is closed")
+            raise ClientClosed("client is closed")
         if self._injected is not None:
             if not self._injected_ready:
                 self._handshake(self._injected)
@@ -452,6 +452,8 @@ class Client:
     # ---------- discovery ----------
 
     def sessions(self) -> list[SessionInfo]:
+        if self._closed:
+            raise ClientClosed("client is closed")
         if self.is_local:
             sessions = [
                 _session_from_registry(entry)
@@ -556,17 +558,16 @@ class Client:
                 return message
 
     def close(self) -> None:
-        if self._closed:
-            return
-        # 先尽量把待释放引用送达，再断开连接；失败时随会话结束由服务端统一回收。
-        with contextlib.suppress(Exception):
-            self.flush_releases()
-        self._closed = True
-        # 先关闭所有 Instance（含各自的数据连接与待释放引用），再清理注册表。
-        for instance in self._instance_snapshot():
-            instance.close()
+        # 先在锁内封闭 Client 并摘除活跃实例，避免并发 instance() 在关闭过程中重新绑定。
         with self._bind_lock:
+            if self._closed:
+                return
+            self._closed = True
+            instances = list(self._active.values())
             self._active.clear()
+        # 关闭所有 Instance（含各自的数据连接与待释放引用），再清理本地 transport。
+        for instance in instances:
+            instance.close()
         with self._local_lock:
             local_transports = list(self._local.values())
             self._local.clear()
@@ -578,6 +579,15 @@ class Client:
         if self._ssh is not None:
             self._ssh.close()
             self._ssh = None
+
+    def _on_transport_failure(self) -> None:
+        """连接层失败时封闭 Client，后续操作不再复用坏连接。"""
+
+        with self._bind_lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._active.clear()
 
     def __enter__(self) -> Self:
         return self
@@ -628,6 +638,7 @@ class Instance:
         except (TransportError, WireError) as exc:
             if self._closed or self.client._closed:
                 raise SessionGone("instance is closed") from exc
+            self.client._on_transport_failure()
             raise
 
     def _recv(self, transport: Transport, timeout: float | None) -> dict[str, Any] | None:
@@ -636,9 +647,13 @@ class Instance:
         except (TransportError, WireError) as exc:
             if self._closed or self.client._closed:
                 raise SessionGone("instance is closed") from exc
+            self.client._on_transport_failure()
             raise
         if message is None and (self._closed or self.client._closed):
             raise SessionGone("instance is closed")
+        if message is None:
+            self.client._on_transport_failure()
+            raise SessionGone("connection closed while waiting for a reply")
         return message
 
     def _release(self, ref_id: str, *, flush: bool = False) -> None:

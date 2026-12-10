@@ -5,7 +5,13 @@ import pytest
 
 from skill_connect import protocol
 from skill_connect.client import Client, Instance, RemoteRef, SessionInfo
-from skill_connect.errors import InstanceGone, ProtocolError, SessionGone, exception_for
+from skill_connect.errors import (
+    ClientClosed,
+    InstanceGone,
+    ProtocolError,
+    SessionGone,
+    exception_for,
+)
 from skill_connect.local_client import LocalClient
 from skill_connect.refs import BoundSymbol, SkillTable, Symbol
 from skill_connect.remote_client import RemoteClient
@@ -110,6 +116,17 @@ def test_instance_binds_by_label_and_session_requeries_sessions() -> None:
         protocol.LIST,
         protocol.LIST,
     ]
+
+
+def test_closed_client_rejects_discovery_and_binding() -> None:
+    client, _ = _client()
+    client.close()
+
+    assert client.active_instances() == ()
+    with pytest.raises(ClientClosed):
+        client.sessions()
+    with pytest.raises(ClientClosed):
+        client.instance("ABCD2345")
 
 
 def test_session_instance_delegates_to_client() -> None:
