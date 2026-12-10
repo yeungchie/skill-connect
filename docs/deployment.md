@@ -2,13 +2,13 @@
 
 ## 前置条件
 
-- 服务端运行 Linux，Virtuoso 用户 B 拥有可用的 Python 3.12+。
+- 服务端运行 Linux，服务端用户（运行 Virtuoso 的账号）拥有可用的 Python 3.12+。
 - CIW 中已加载 `skill-oo`，且 `ycJson` / `ycCodec` / `ycSubProcess` / `ycDateTime` / `ycException` 可用。
 - 服务端代码由服务端自己安装或检出；客户端不上传代码、不修改服务端配置。
 
 ## 安装
 
-在 Virtuoso 所在机器、以运行 Virtuoso 的用户 B 执行：
+在 Virtuoso 所在机器、以服务端用户（运行 Virtuoso 的账号）执行：
 
 ```bash
 python -m pip install --user skill-connect

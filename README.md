@@ -1,6 +1,6 @@
 # skill-connect
 
-`skill-connect` 通过 SSH 连接到服务端用户 B，Bridge 把请求转发到该用户某个 CIW
+`skill-connect` 通过 SSH 连接到服务端用户，Bridge 把请求转发到该用户的某个 CIW
 里的 Agent，再由 Agent 交给 SKILL 执行。服务端运行时只依赖 Python 3.12+ 标准库；
 客户端的第三方依赖放在 `full` extra 中。
 
@@ -12,7 +12,7 @@
 
 ## 服务端安装
 
-在 Virtuoso 所在机器、以运行 Virtuoso 的用户 B 执行：
+在 Virtuoso 所在机器、以服务端用户（运行 Virtuoso 的账号）执行：
 
 ```bash
 python -m pip install --user skill-connect
@@ -164,7 +164,7 @@ python -m pip install 'skill-connect[full]'
 ```bash
 skill-connect init . \
   --alias eda-01 \
-  --user B \
+  --user virtuoso-user \
   --key ~/.ssh/id_ed25519
 ```
 
@@ -178,7 +178,7 @@ instance = ""
 [profiles.default]
 transport = "ssh"
 alias = "eda-01"
-user = "B"
+user = "virtuoso-user"
 auth = "key"
 key = "~/.ssh/id_ed25519"
 ```
@@ -186,7 +186,7 @@ key = "~/.ssh/id_ed25519"
 - `--alias` 表示 `~/.ssh/config` 中定义的 Host 别名，必须由 SSH 配置解析；
 - `--hostname` 表示直接使用的主机名或地址，不按别名查找；
 - `--alias` 与 `--hostname` 互斥，必须二选一（本机模式用 `--local`）；
-- `user` 是服务端运行 Virtuoso 的用户 B，不是客户端用户名；
+- `user` 是服务端运行 Virtuoso 的账号，不是客户端用户名；
 - 不传 `--key` 时使用系统 SSH 的默认密钥和 agent；
 - 客户端密码认证用 `Client.by_alias(..., password=...)` 或
   `Client.by_hostname(..., password=...)`，CLI 配置模板默认走公钥；
@@ -210,8 +210,8 @@ key = "~/.ssh/id_ed25519"
 多服务器配置：
 
 ```bash
-skill-connect server add lab --alias eda-02 --user B
-skill-connect server add box --hostname 192.0.2.10 --user B
+skill-connect server add lab --alias eda-02 --user virtuoso-user
+skill-connect server add box --hostname 192.0.2.10 --user virtuoso-user
 skill-connect server use lab
 skill-connect sessions
 skill-connect instance use 7K4M-2XQ9
@@ -228,7 +228,7 @@ skill-connect init . --local
 ```python
 from skill_connect import Client
 
-with Client.by_alias("eda-01", user="B") as client:
+with Client.by_alias("eda-01", user="virtuoso-user") as client:
     for session in client.sessions():
         print(session.code, session.label)
 

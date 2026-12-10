@@ -56,7 +56,7 @@
   <text class="panel-title" x="52" y="118">① 部署与连接层</text>
 
   <rect class="boundary" x="556" y="120" width="900" height="432" rx="16"/>
-  <text class="small" x="900" y="140">服务端：Linux，用户 B（Virtuoso 运行用户）</text>
+  <text class="small" x="900" y="140">服务端：Linux，Virtuoso 运行账号</text>
 
   <rect class="box client" x="60" y="150" width="230" height="160" rx="12"/>
   <text class="box-title" x="80" y="180">客户端</text>
@@ -97,11 +97,11 @@
   <text class="body" x="1180" y="424">ycJson / ycSubProcess</text>
   <text class="body" x="1180" y="446">ycDateTime / ycException</text>
 
-  <line class="arrow" x1="290" y1="235" x2="350" y2="235"/>
+  <line class="arrow dash" x1="290" y1="235" x2="350" y2="235"/>
   <rect class="chip" x="297" y="225" width="46" height="20" rx="10"/>
   <text class="label" x="320" y="239" text-anchor="middle">帧协议</text>
 
-  <line class="arrow" x1="520" y1="235" x2="580" y2="235"/>
+  <line class="arrow dash" x1="520" y1="235" x2="580" y2="235"/>
   <rect class="chip" x="527" y="225" width="46" height="20" rx="10"/>
   <text class="label" x="550" y="239" text-anchor="middle">stdio</text>
 
@@ -116,15 +116,16 @@
   <line class="arrow" x1="1300" y1="330" x2="1300" y2="368"/>
   <text class="label" x="1310" y="352">调用</text>
 
-  <rect class="box note" x="60" y="365" width="470" height="100" rx="12"/>
-  <text class="box-title" x="80" y="393">本地模式（同一台机器）</text>
-  <text class="body" x="80" y="419">Client.local() 每个 code 连接一条 Agent socket</text>
-  <text class="body" x="80" y="441">不经过 SSH，也没有 Bridge 进程</text>
+  <!-- 本地模式：Client 与 Virtuoso 同机，因此画在服务端区域框内。 -->
+  <rect class="box note" x="580" y="380" width="520" height="110" rx="12"/>
+  <text class="box-title" x="600" y="408">本地模式（Client 与服务端同机）</text>
+  <text class="body" x="600" y="434">Client.local() 每个 code 连接一条 Agent socket</text>
+  <text class="body" x="600" y="456">直连 unix socket，不经过 SSH，也没有 Bridge 进程</text>
 
-  <path class="arrow dash" d="M 530 415 H 975 Q 985 415 985 405 V 312"/>
-  <text class="label" x="760" y="402">unix socket（无 SSH）</text>
+  <line class="arrow" x1="900" y1="380" x2="900" y2="312"/>
+  <text class="label" x="910" y="352">unix socket（直连）</text>
 
-  <text class="legend" x="60" y="535">实线：远程链路　虚线：本机直连　双箭头：双向协议</text>
+  <text class="legend" x="60" y="535">实线：本机直连与服务端内部链路　虚线：SSH 链路　双箭头：双向协议</text>
   <text class="legend" x="60" y="558">Bridge 只做会话与路由；SKILL 代码、引用和结果处理都在 Agent/CIW 一侧</text>
 
   <!-- ② session / instance 对应关系 -->
@@ -137,10 +138,10 @@
   <text class="body" x="90" y="778">最多 1 条活跃 AgentLink</text>
 
   <rect class="box agent" x="470" y="668" width="330" height="55" rx="10"/>
-  <text class="body" x="490" y="701">当前 AgentLink → Agent A / instance A</text>
+  <text class="body" x="490" y="701">当前 AgentLink → Agent / 当前实例</text>
 
   <rect class="box agent" x="470" y="743" width="330" height="55" rx="10"/>
-  <text class="body" x="490" y="776">close A → DETACH → 可绑定 B</text>
+  <text class="body" x="490" y="776">close 实例 → DETACH → 绑定下一个实例</text>
 
   <rect class="box agent" x="470" y="818" width="330" height="55" rx="10"/>
   <text class="body" x="490" y="851">local Client 可同时持有多个实例</text>
