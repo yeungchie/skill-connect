@@ -1,12 +1,21 @@
 import json
+import queue
 from typing import Any
 
 import pytest
 
 from skill_connect import protocol
-from skill_connect.client import Client, RemoteRef, SessionInfo
-from skill_connect.errors import InstanceGone, ProtocolError, SessionGone, exception_for
+from skill_connect.client import Client, Instance, RemoteRef, SessionInfo
+from skill_connect.errors import (
+    ClientClosed,
+    InstanceGone,
+    ProtocolError,
+    SessionGone,
+    exception_for,
+)
+from skill_connect.local_client import LocalClient
 from skill_connect.refs import BoundSymbol, SkillTable, Symbol
+from skill_connect.remote_client import RemoteClient
 
 
 class ScriptedTransport:
@@ -15,8 +24,19 @@ class ScriptedTransport:
         self.sent: list[dict[str, Any]] = []
 
     def send(self, message: dict[str, Any]) -> None:
-        index = len(self.sent)
+        # LIST 由 Client.instance 的绑定校验自动发送，不占用脚本响应的序号。
+        index = len([item for item in self.sent if item.get("type") != protocol.LIST])
         self.sent.append(message)
+        if message.get("type") == protocol.LIST:
+            self.messages.insert(
+                0,
+                {
+                    "type": protocol.LIST_RESULT,
+                    "request_id": message.get("request_id"),
+                    "instances": [{"instance_id": "ABCD2345", "label": "main#1"}],
+                },
+            )
+            return
         for queued in self.messages:
             if queued.get("_req") == index:
                 queued.pop("_req")
@@ -25,8 +45,28 @@ class ScriptedTransport:
     def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
         return self.messages.pop(0) if self.messages else None
 
+    def expect(self, key: str) -> Any:
+        # 这些用例串行执行：所有请求共用一个取帧通道即可。
+        return _RecvQueue(self)
+
+    def release(self, key: str) -> None:
+        pass
+
     def close(self) -> None:
         pass
+
+
+class _RecvQueue:
+    """把假 transport 的串行 recv() 适配成请求队列接口。"""
+
+    def __init__(self, transport: ScriptedTransport) -> None:
+        self.transport = transport
+
+    def get(self, timeout: float | None = None) -> Any:
+        item = self.transport.recv(timeout)
+        if item is None:
+            raise queue.Empty
+        return item
 
 
 def _hello() -> dict[str, Any]:
@@ -60,6 +100,56 @@ def test_client_keeps_alias_and_hostname_distinct() -> None:
     assert by_hostname.is_local is False
 
 
+def test_client_factories_return_concrete_classes() -> None:
+    assert isinstance(Client.local(), LocalClient)
+    assert isinstance(Client.by_alias("eda7"), RemoteClient)
+    assert isinstance(Client.by_hostname("192.0.2.10"), RemoteClient)
+    assert LocalClient.allow_multiple_instances is True
+    assert RemoteClient.allow_multiple_instances is False
+
+
+def test_active_instances_is_a_live_registry_snapshot(tmp_path) -> None:
+    client = Client.local(runtime=tmp_path)
+    assert client.active_instances() == ()
+
+    first = Instance(client, "AAAA0001")
+    second = Instance(client, "BBBB0002")
+    assert client.active_instances() == (first, second)
+
+    first.close()
+    assert client.active_instances() == (second,)
+
+    client.close()
+    assert client.active_instances() == ()
+
+
+def test_instance_binds_by_label_and_session_requeries_sessions() -> None:
+    client, transport = _client()
+    instance = client.instance(label="main#1")
+    assert instance.code == "ABCD2345"
+
+    session = client.sessions()[0]
+    assert session.instance() is instance
+
+    assert [item["type"] for item in transport.sent] == [
+        protocol.HELLO,
+        protocol.LIST,
+        protocol.LIST,
+        protocol.LIST,
+    ]
+
+
+def test_closed_client_rejects_discovery_and_binding() -> None:
+    client, _ = _client()
+    client.close()
+
+    assert client.active_instances() == ()
+    with pytest.raises(ClientClosed):
+        client.sessions()
+    with pytest.raises(ClientClosed):
+        client.instance("ABCD2345")
+
+
 def test_session_instance_delegates_to_client() -> None:
     class FakeClient:
         def __init__(self) -> None:
@@ -88,7 +178,7 @@ def test_client_context_manager_closes() -> None:
 
 def test_instance_close_is_reserved_hook() -> None:
     # 目前 Instance 不持有连接/引用，close() 是留给 Instance 级并发的释放钩子。
-    client = Client.local()
+    client, _ = _client()
     try:
         inst = client.instance("ABCD-2345")
         inst.close()
@@ -98,7 +188,7 @@ def test_instance_close_is_reserved_hook() -> None:
 
 
 def test_instance_context_manager_closes_instance() -> None:
-    client = Client.local()
+    client, _ = _client()
     try:
         with client.instance("ABCD-2345") as inst:
             assert inst.code == "ABCD2345"

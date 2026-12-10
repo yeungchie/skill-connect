@@ -9,7 +9,7 @@ Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
 ```
 
 - 单帧上限默认 4 MiB；内联预算默认 256 KiB。
-- Bridge 在 stdout 上先写一行 `SKILL-CONNECT/1\n`，客户端跳过 SSH banner 后按 magic 对齐。
+- Bridge 在 stdout 上先写一行 `SKILL-CONNECT/2\n`，客户端跳过 SSH banner 后按 magic 对齐。
 - Agent 的 unix socket 不写 magic，连接后直接发帧。
 
 ## 消息
@@ -18,6 +18,7 @@ Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
 | --- | --- | --- |
 | `HELLO` / `HELLO_ACK` | 双向 | 协议版本与会话协商 |
 | `LIST` / `LIST_RESULT` | Client ↔ Bridge | 列出当前用户的存活实例 |
+| `DETACH` | Client → Bridge | 丢弃指定实例的 AgentLink，不关闭 SSH |
 | `EXEC` | Client → Agent | 提交 SKILL 代码 |
 | `OP` | Client → Agent | 结构化对象操作（函数、变量、属性、方法、`~>`） |
 | `ARG_BEGIN` / `ARG_CHUNK` / `ARG_END` | Client → Agent | 大参数上传 |
@@ -134,8 +135,8 @@ list/string 改为：
 
 ```text
 RES_BEGIN {"request_id":"r_...","kind":"list","total":100000}
-RES_CHUNK {"seq":0,"items":[...]}
-RES_CHUNK {"seq":1,"items":[...]}
+RES_CHUNK {"request_id":"r_...","seq":0,"items":[...]}
+RES_CHUNK {"request_id":"r_...","seq":1,"items":[...]}
 RES_END   {"request_id":"r_...","status":"ok","chunks":2,
            "queue_ms":1,"exec_ms":40,"transfer_ms":82,"duration_ms":123}
 ```
@@ -145,7 +146,7 @@ RES_END   {"request_id":"r_...","status":"ok","chunks":2,
 | `list` | `{"seq":n,"items":[...]}` | 依次 `extend` |
 | `string` | `{"seq":n,"text":"..."}` | 依次拼接 |
 
-- `seq` 只属于 `RES_CHUNK`；`RES_END` 只带最终状态、块数与耗时；
+- `RES_CHUNK` 带 `request_id` 与 `seq`；`RES_END` 只带最终状态、块数与耗时；
 - table 不再整体传输，统一返回 kind=table 的 `$ref`；客户端仍保留旧式 table 分块的解析能力；
 - 客户端总是拼成完整原生对象后返回；分块只发生在传输层；
 - string 分块按 UTF-8 字节边界切分；
@@ -344,8 +345,9 @@ Agent 的 HELLO 额外带 `runtime`、`transport`、`state`、`started_at`、`lo
 未下发时用默认 64 KiB。客户端也用同一个值切分上传参数，保证上下行节奏一致。
 Bridge 先接住客户端的 `HELLO`，在建立到 Agent 的 `AgentLink` 时把同一个 `inline` 放进
 Agent 的 `HELLO`，`chunk` 走同一条路径；因此客户端 `HELLO` 不会直接到达 Agent。
-每个 transport 对应一个 Bridge/session；开启 `instance_concurrency` 后，Client 为每个
-Instance 建立独立数据 transport，并额外保留一条控制 transport 供 `sessions()` / label 发现。
+每个远程 Client 只有一条 transport，对应一个 Bridge/session；同一时刻最多绑定一个
+活跃 Instance。切换实例时 Client 发送 `DETACH`，Bridge 丢弃旧 AgentLink；local Client
+则为每个 code 建立一条独立的本地 transport，可同时绑定多个实例。
 
 `XFER_NEXT` 的会话 ID 用于校验归属。归属不匹配时 CIW 回
 `XFER_ERR`（`XFER_DENIED`），不会推进其他会话的传输。`CANCEL_XFER` 只按随机传输 ID
@@ -370,5 +372,6 @@ Instance 建立独立数据 transport，并额外保留一条控制 transport �
 
 已实现：内联与分块结果、`$ref` / `$xfer` / `$arg`、`ARG_*` 上传、`OP`、`RELEASE_BATCH`、
 `SkillObject`、`SkillList` 活列表、`inst.namespace`、`inst.namespace().function` / `inst.namespace().variable`、`SkillPlist`、`DPL`、队列/busy/uncertain 回执、实例失联快速失败。
-真实 GUI CIW 等遗留项见 `docs/leftovers.md`。
+单远程实例模型（一条 SSH / `DETACH`）已在真实 GUI CIW 完成验收；其余遗留项见
+`docs/leftovers.md`。
 

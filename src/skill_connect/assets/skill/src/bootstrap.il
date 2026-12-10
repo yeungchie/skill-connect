@@ -1,5 +1,8 @@
 useNamespace("ycSkillConnect")
 
+; CurrentFile 只在加载期间可用；在文件最前面取一次，供默认脚本路径推断。
+_ycSkillConnectFile = ycPathLib::CurrentFile()->absolute()
+
 ; 重新加载时保留旧 Agent 的句柄，避免同一 CIW 里留下无法管理的孤儿进程。
 unless(boundp('_ycSkillConnectJob)
     _ycSkillConnectJob = nil
@@ -208,6 +211,20 @@ procedure(_CiwPid()  ; -> str
 )
 
 
+procedure(_AbsPath(t_path "t")  ; -> str
+    ; 展开用户目录并转为绝对路径。
+    ;
+    ; **参数**
+    ;   t_path  (str) - 用户提供的脚本、runtime 或日志路径
+    ;
+    ; **返回**
+    ;   (str) - 可直接传给 subprocess 的绝对路径
+    ; absolute 而不是 resolve：保留用户给出的符号链接路径（例如
+    ; ~/.skill-connect/server/run-agent.sh 需要让脚本自己看到这一层链接）。
+    ycPathLib::Path(t_path)->expandUser()->absolute()->str()
+)
+
+
 procedure(_Start(l_args "l")  ; -> AsyncJob
     ; 启动 Agent；已有活动任务时先终止旧 Agent。
     ;
@@ -243,8 +260,8 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
     ;   ?label      (str|nil) - 实例标签；默认 <cwd>#<ciw-pid>
     ;   ?code       (str|nil) - 实例 code；省略时由 Agent 生成并随 HELLO 返回
     ;   ?transport  (str|nil) - unix 或 tcp；默认 unix
-    ;   ?runtime    (str|nil) - runtime 目录绝对路径；默认由 Agent 决定
-    ;   ?logDir      (str|nil) - 日志根目录；默认 ~/.skill-connect/logs
+    ;   ?runtime    (str|nil) - runtime 目录；相对路径按当前工作目录解析，默认由 Agent 决定
+    ;   ?logDir      (str|nil) - 日志根目录；相对路径按当前工作目录解析，默认 ~/.skill-connect/logs
     ;   ?logLevel    (str|nil) - debug / info / warning / error；默认 info
     ;   ?logMaxBytes (int|nil) - 单段日志上限；Agent 默认 50 MiB
     ;   ?logCode     (t|nil) - 是否记录生成的 SKILL 代码；默认 t
@@ -256,7 +273,11 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
             error("ycSkillConnect::Start: agent is already running; call ycSkillConnect::Stop() first")
         )
         script_path = if(script script _ycSkillConnectScript)
-        unless(script_path && script_path != "" && isFile(script_path)
+        ; 多参数 subprocess 会给 "~" 加引号导致 shell 不展开，必须提前转成绝对路径。
+        when(script_path && script_path != ""
+            script_path = _AbsPath(script_path)
+        )
+        unless(script_path && script_path != "" && ycPathLib::Path(script_path)->isFile()
             error(
                 "ycSkillConnect::Start: run-agent.sh not found at %A; run skill-connect-server install or set SKILL_CONNECT_AGENT_SCRIPT"
                 script_path
@@ -281,7 +302,7 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
         )
         when(runtime
             args = tconc(args "--runtime-dir")
-            args = tconc(args runtime)
+            args = tconc(args _AbsPath(runtime))
         )
         when(label
             args = tconc(args "--label")
@@ -289,7 +310,7 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
         )
         when(logDir
             args = tconc(args "--log-dir")
-            args = tconc(args logDir)
+            args = tconc(args _AbsPath(logDir))
         )
         when(logLevel
             args = tconc(args "--log-level")
@@ -448,15 +469,14 @@ procedure(LogFile()  ; -> str
 )
 
 
-let((self_path script_dir script_path)
+let((script_path)
     script_path = getShellEnvVar("SKILL_CONNECT_AGENT_SCRIPT")
-    unless(script_path && script_path != ""
-        self_path = get_filename(piport)
-        unless(pcreMatchp("/" self_path)
-            self_path = strcat("./" self_path)
-        )
-        script_dir = pcreReplace(pcreCompile("(?<=/)[^/]+/*$") self_path "" 0)
-        script_path = strcat(script_dir "../../run-agent.sh")
+    if(script_path && script_path != ""
+    then
+        script_path = _AbsPath(script_path)
+    else
+        ; src/bootstrap.il -> src -> skill -> assets，run-agent.sh 与 skill/ 同级。
+        script_path = _ycSkillConnectFile->parent()->parent()->parent()->join("run-agent.sh")->str()
     )
     _ycSkillConnectScript = script_path
 )

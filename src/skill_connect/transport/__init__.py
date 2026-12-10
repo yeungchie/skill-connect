@@ -1,5 +1,6 @@
 """Client transports."""
 
+import queue
 from typing import Any, Protocol
 
 
@@ -7,6 +8,10 @@ class Transport(Protocol):
     def send(self, message: dict[str, Any]) -> None: ...
 
     def recv(self, timeout: float | None = None) -> dict[str, Any] | None: ...
+
+    def expect(self, key: str) -> queue.Queue[Any]: ...
+
+    def release(self, key: str) -> None: ...
 
     def close(self) -> None: ...
 

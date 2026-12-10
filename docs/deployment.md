@@ -139,6 +139,9 @@ ycSkillConnect::Serve(?timeout 60)  ; 最多服务 60 秒
 再次 `Start()` 会得到新的 code。显式指定时用 4–16 位字母或数字（可带连字符）；
 同一个服务端用户下已存活的 code 不能重复使用，冲突时 Agent 报 `CODE_IN_USE`。
 
+`?script`、`?runtime`、`?logDir` 接受 `~` 与相对路径；相对路径按 CIW 当前工作目录解析，
+启动前统一转成绝对路径再交给 Agent。
+
 从源码树直接加载时，默认使用同目录的 `assets/run-agent.sh`；需要换入口时仍可设置：
 
 ```lisp

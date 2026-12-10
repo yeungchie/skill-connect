@@ -450,6 +450,11 @@ class Bridge:
             return True
         if kind == protocol.BYE:
             return False
+        if kind == protocol.DETACH:
+            code = normalize_code(str(message.get("instance") or ""))
+            if code:
+                self._drop(code, reason="client detached", notify=False)
+            return True
         code = normalize_code(str(message.get("instance") or ""))
         link = self._link(code, request_id=message.get("request_id"))
         if link is None:

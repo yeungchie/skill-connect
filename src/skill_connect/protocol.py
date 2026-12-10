@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover - installed script mode
     FrameTooLarge = _errors.FrameTooLarge
     WireError = _errors.WireError
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 DEFAULT_MAX_FRAME = 4 * 1024 * 1024
 DEFAULT_INLINE_BUDGET = 256 * 1024
 MIN_INLINE_BUDGET = 4 * 1024
@@ -33,12 +33,13 @@ MIN_CHUNK_SIZE = 4 * 1024
 # 512 KiB 为 JSON 最坏转义（约 6 倍）和帧头留出余量，避免单块超过 4 MiB 帧上限。
 MAX_CHUNK_SIZE = 512 * 1024
 MAX_MAGIC_SCAN = 64 * 1024
-MAGIC = b"SKILL-CONNECT/1\n"
+MAGIC = b"SKILL-CONNECT/2\n"
 
 HELLO = "HELLO"
 HELLO_ACK = "HELLO_ACK"
 LIST = "LIST"
 LIST_RESULT = "LIST_RESULT"
+DETACH = "DETACH"
 EXEC = "EXEC"
 OP = "OP"
 ARG_BEGIN = "ARG_BEGIN"

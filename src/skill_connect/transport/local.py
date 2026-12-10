@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import queue
 import socket
 import threading
 from pathlib import Path
@@ -86,6 +87,12 @@ class LocalTransport:
 
     def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
         return self._pump.recv(timeout)
+
+    def expect(self, key: str) -> queue.Queue[Any]:
+        return self._pump.expect(key)
+
+    def release(self, key: str) -> None:
+        self._pump.release(key)
 
     def close(self) -> None:
         self._pump.close()

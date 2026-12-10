@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import queue
 import secrets
 import threading
 import time
@@ -10,7 +11,7 @@ import weakref
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from . import protocol
 from .convert import from_wire, to_wire
@@ -18,6 +19,9 @@ from .errors import (
     AmbiguousInstance,
     ArgTooLarge,
     BusyError,
+    ClientClosed,
+    InstanceAlreadyActive,
+    InstanceGone,
     InstanceNotFound,
     ProtocolError,
     SessionGone,
@@ -41,6 +45,10 @@ from .objects import (
 from .refs import BoundSymbol, SkillList, SkillTable, Symbol, WireRef, XferRef
 from .transport import LocalTransport, ParamikoTransport, SSHTransport, Transport
 from .transport.local import default_runtime_dir, list_instances, normalize_code
+
+if TYPE_CHECKING:
+    from .local_client import LocalClient
+    from .remote_client import RemoteClient
 
 
 @dataclass
@@ -138,6 +146,8 @@ class Client:
     alias/hostname/local 这些互斥参数。
     """
 
+    allow_multiple_instances = False
+
     def __init__(
         self,
         *,
@@ -152,7 +162,6 @@ class Client:
         runtime: str | os.PathLike[str] | None = None,
         inline: int | None = None,
         chunk: int | None = None,
-        instance_concurrency: bool = False,
         _local: bool | None = None,
         _transport: Transport | None = None,
         **kwargs: Any,
@@ -186,19 +195,22 @@ class Client:
         self._runtime = default_runtime_dir() if runtime is None else local_path(runtime)
         self.inline = protocol.clamp_inline_budget(inline)
         self.chunk = protocol.clamp_chunk_size(chunk)
-        self.instance_concurrency = bool(instance_concurrency)
         self._ssh: Transport | None = None
         self._injected = _transport
         self._injected_ready = False
-        self._control: Transport | None = None
-        self._control_lock = threading.RLock()
         self.server_version: str | None = None
-        # Instance 级并发模式下，每个 code 的数据连接独立注册；关闭时统一回收。
-        self._transports: dict[str, Transport] = {}
-        self._transports_lock = threading.RLock()
         self._local: dict[str, LocalTransport] = {}
+        self._local_lock = threading.RLock()
         self._instances: weakref.WeakSet[Instance] = weakref.WeakSet()
         self._instances_lock = threading.Lock()
+        self._bind_lock = threading.RLock()
+        # 首次建立连接的互斥：并发 _remote() 只能创建一条 SSH。
+        self._remote_lock = threading.Lock()
+        # 资源清理只做一次；失败路径可能先置 _closed，close() 仍需完成清理。
+        self._cleanup_lock = threading.Lock()
+        self._cleaned = False
+        # 当前活跃的 Instance，按 code 索引；remote 模式最多一个，local 可多个。
+        self._active: dict[str, Instance] = {}
         self._session_id: str | None = None
         self._closed = False
         self.trace: Callable[[dict[str, Any]], None] | None = None
@@ -210,15 +222,14 @@ class Client:
         runtime: str | os.PathLike[str] | None = None,
         inline: int | None = None,
         chunk: int | None = None,
-        instance_concurrency: bool = False,
-    ) -> Self:
+    ) -> "LocalClient":
         """本机模式：直接访问同一台机器上的 Agent，不建立 SSH 连接。"""
-        return cls(
-            _local=True,
+        from .local_client import LocalClient
+
+        return LocalClient(
             runtime=runtime,
             inline=inline,
             chunk=chunk,
-            instance_concurrency=instance_concurrency,
         )
 
     @classmethod
@@ -234,11 +245,12 @@ class Client:
         remote_command: str | None = None,
         inline: int | None = None,
         chunk: int | None = None,
-        instance_concurrency: bool = False,
-    ) -> Self:
+    ) -> "RemoteClient":
         """按 ``~/.ssh/config`` 中的 Host 别名连接。"""
-        return cls(
-            _alias=alias,
+        from .remote_client import RemoteClient
+
+        return RemoteClient(
+            alias=alias,
             user=user,
             password=password,
             key=key,
@@ -247,8 +259,6 @@ class Client:
             remote_command=remote_command,
             inline=inline,
             chunk=chunk,
-            instance_concurrency=instance_concurrency,
-            _local=False,
         )
 
     @classmethod
@@ -264,11 +274,12 @@ class Client:
         remote_command: str | None = None,
         inline: int | None = None,
         chunk: int | None = None,
-        instance_concurrency: bool = False,
-    ) -> Self:
+    ) -> "RemoteClient":
         """按字面主机名或 IP 连接，不把它当 ssh 别名解析。"""
-        return cls(
-            _hostname=hostname,
+        from .remote_client import RemoteClient
+
+        return RemoteClient(
+            hostname=hostname,
             user=user,
             password=password,
             key=key,
@@ -277,8 +288,6 @@ class Client:
             remote_command=remote_command,
             inline=inline,
             chunk=chunk,
-            instance_concurrency=instance_concurrency,
-            _local=False,
         )
 
     @classmethod
@@ -288,15 +297,14 @@ class Client:
         *,
         inline: int | None = None,
         chunk: int | None = None,
-        instance_concurrency: bool = False,
-    ) -> Self:
+    ) -> "RemoteClient":
         """内部/测试用：注入已经建立的 transport，不再创建新连接。"""
-        return cls(
+        from .remote_client import RemoteClient
+
+        return RemoteClient(
             _transport=transport,
-            _local=False,
             inline=inline,
             chunk=chunk,
-            instance_concurrency=instance_concurrency,
         )
 
     # ---------- connection ----------
@@ -330,52 +338,31 @@ class Client:
 
     def _remote(self) -> Transport:
         if self._closed:
-            raise SessionGone("client is closed")
-        if self._injected is not None:
-            if not self._injected_ready:
-                self._handshake(self._injected)
-                self._injected_ready = True
-            return self._injected
-        if self._ssh is not None:
-            return self._ssh
-        transport = self._make_remote_transport()
-        try:
-            self._handshake(transport)
-        except Exception:
-            transport.close()
-            raise
-        self._ssh = transport
-        return transport
+            raise ClientClosed("client is closed")
+        # 并发首次调用只允许建立一条连接；握手期间也持锁，避免两条 SSH 互相覆盖。
+        with self._remote_lock:
+            if self._closed:
+                raise ClientClosed("client is closed")
+            if self._injected is not None:
+                if not self._injected_ready:
+                    self._handshake(self._injected)
+                    self._injected_ready = True
+                return self._injected
+            if self._ssh is not None:
+                return self._ssh
+            transport = self._make_remote_transport()
+            try:
+                self._handshake(transport)
+            except Exception:
+                transport.close()
+                raise
+            self._ssh = transport
+            return transport
 
     def _control_transport(self) -> Transport:
-        """远程模式的控制连接。
+        """sessions() 使用的连接；远程 Client 只有一条 SSH。"""
 
-        默认（非 Instance 并发）沿用原来的单一连接；开启实例并发后，
-        ``sessions()`` / label 发现使用独立控制连接，不占用任何实例的数据连接。
-        """
-
-        if not self.instance_concurrency:
-            return self._remote()
-        if self._closed:
-            raise SessionGone("client is closed")
-        if self._injected is not None:
-            # 测试可把注入连接当控制连接；数据连接由 _make_data_transport 提供。
-            if not self._injected_ready:
-                self._handshake(self._injected)
-                self._injected_ready = True
-            return self._injected
-        if self._control is not None:
-            return self._control
-        with self._control_lock:
-            if self._control is None:
-                transport = self._make_remote_transport()
-                try:
-                    self._handshake(transport)
-                except Exception:
-                    transport.close()
-                    raise
-                self._control = transport
-            return self._control
+        return self._remote()
 
     def _handshake(self, transport: Transport) -> dict[str, Any]:
         hello = {
@@ -408,78 +395,66 @@ class Client:
             self.trace(frame)
 
     def _transport_for(self, code: str) -> Transport:
-        """兼容路径：默认模式下所有 Instance 共享同一数据连接。"""
+        """返回指定实例使用的 transport。"""
 
         if not self.is_local:
             return self._remote()
         key = normalize_code(code)
-        transport = self._local.get(key)
-        if transport is None:
-            transport = LocalTransport(key, runtime=self._runtime)
-            self._handshake(transport)
-            self._local[key] = transport
-        return transport
-
-    def _make_data_transport(self, code: str) -> Transport:
-        """为 Instance 并发模式建立一个独立数据连接。"""
-
-        if self.is_local:
-            return LocalTransport(code, runtime=self._runtime)
-        if self._injected is not None:
-            raise TransportError(
-                "instance_concurrency cannot create multiple data transports "
-                "from a single injected transport"
-            )
-        return self._make_remote_transport()
+        with self._local_lock:
+            transport = self._local.get(key)
+            if transport is None:
+                transport = LocalTransport(key, runtime=self._runtime)
+                self._handshake(transport)
+                self._local[key] = transport
+            return transport
 
     def _transport_for_instance(self, instance: "Instance") -> Transport:
-        if not self.instance_concurrency:
-            transport = self._transport_for(instance.code)
-            instance._transport_obj = transport
-            instance._session_id = self._session_id
-            return transport
-        if self._closed or instance._closed:
-            raise SessionGone("instance is closed")
-        code = instance.code
-        with self._transports_lock:
-            transport = self._transports.get(code)
-            if transport is not None:
-                instance._transport_obj = transport
-                return transport
-
-        transport = self._make_data_transport(code)
-        try:
-            reply = self._handshake(transport)
-            with self._transports_lock:
-                if self._closed or instance._closed:
-                    raise SessionGone("instance is closed")
-                existing = self._transports.get(code)
-                if existing is not None:
-                    # 两个线程同时懒建时只保留先注册的连接。
-                    transport.close()
-                    instance._transport_obj = existing
-                    return existing
-                self._transports[code] = transport
-                instance._transport_obj = transport
-                instance._session_id = reply.get("session_id")
-                return transport
-        except Exception:
-            transport.close()
-            raise
+        transport = self._transport_for(instance.code)
+        instance._transport_obj = transport
+        instance._session_id = self._session_id
+        return transport
 
     def _close_instance_transport(self, code: str, transport: Transport) -> None:
-        with self._transports_lock:
-            if self._transports.get(code) is transport:
-                self._transports.pop(code, None)
+        with self._local_lock:
+            if self._local.get(code) is transport:
+                self._local.pop(code, None)
         transport.close()
+
+    def _abandon_instance(self, instance: "Instance") -> None:
+        """实例已确认不可用：只摘除该实例，不关闭 Client。
+
+        本地模式下还会关闭它自己的 socket；远程模式共享 SSH，不能在这里关闭。
+        """
+
+        instance._closed = True
+        with self._bind_lock:
+            if self._active.get(instance.code) is instance:
+                self._active.pop(instance.code, None)
+        transport = instance._transport_obj
+        instance._transport_obj = None
+        if transport is not None and self.is_local:
+            self._close_instance_transport(instance.code, transport)
+        with instance._release_lock:
+            instance._releases.clear()
+
+    def _detach_instance(self, instance: "Instance") -> None:
+        """远程 Client 收到 Instance.close() 后的钩子；本机模式无操作。"""
 
     def _register_instance(self, instance: "Instance") -> None:
         with self._instances_lock:
             self._instances.add(instance)
+        with self._bind_lock:
+            self._active[instance.code] = instance
 
     def _instance_snapshot(self) -> list["Instance"]:
         with self._instances_lock:
             return list(self._instances)
+
+    def active_instances(self) -> tuple["Instance", ...]:
+        """返回当前活跃 Instance 的不可变快照。"""
+
+        with self._bind_lock:
+            return tuple(instance for instance in self._active.values() if not instance._closed)
 
     # ---------- reference release ----------
 
@@ -505,6 +480,8 @@ class Client:
     # ---------- discovery ----------
 
     def sessions(self) -> list[SessionInfo]:
+        if self._closed:
+            raise ClientClosed("client is closed")
         if self.is_local:
             sessions = [
                 _session_from_registry(entry)
@@ -514,30 +491,106 @@ class Client:
         else:
             transport = self._control_transport()
             request_id = protocol.new_request_id()
-            transport.send({"type": protocol.LIST, "request_id": request_id})
-            reply = self._wait_for(transport, request_id, {protocol.LIST_RESULT}, timeout=10.0)
+            reply = self._roundtrip(
+                transport,
+                {"type": protocol.LIST, "request_id": request_id},
+                {protocol.LIST_RESULT},
+                timeout=10.0,
+            )
             sessions = [_session_from_registry(item) for item in reply.get("instances", [])]
         for session in sessions:
             session._client = self
         return sessions
 
     def instance(self, code: str | None = None, *, label: str | None = None) -> "Instance":
-        if code is not None:
-            return Instance(self, normalize_code(code), label=None)
-        if label is None:
+        if code is None and label is None:
             raise TypeError("instance() needs code or label")
-        matches = [item for item in self.sessions() if item.label == label]
-        if not matches:
-            raise InstanceNotFound(f"no instance with label {label!r}")
-        if len(matches) > 1:
-            raise AmbiguousInstance(f"{len(matches)} instances share label {label!r}; use the code")
-        return Instance(self, matches[0].code, label=matches[0].label)
+
+        with self._bind_lock:
+            if self._closed:
+                raise ClientClosed("client is closed")
+
+            if code is not None:
+                key = normalize_code(code)
+                existing = self._active.get(key)
+                sessions = self.sessions()
+                matches = [item for item in sessions if item.code == key]
+                if not matches:
+                    raise InstanceNotFound(f"no live instance matched code {code!r}")
+                if len(matches) > 1:
+                    raise AmbiguousInstance(f"{len(matches)} instances share code {key!r}")
+                if existing is not None and not existing._closed:
+                    return existing
+                # 先确认 code 真实存在，再检查单活跃实例限制。
+                self._reject_other_active(key)
+                return self._bind_session(matches[0])
+
+            sessions = self.sessions()
+            matches = [item for item in sessions if item.label == label]
+            if not matches:
+                raise InstanceNotFound(f"no live instance matched label {label!r}")
+            if len(matches) > 1:
+                raise AmbiguousInstance(
+                    f"{len(matches)} instances share label {label!r}; use the code"
+                )
+            session = matches[0]
+            existing = self._active.get(session.code)
+            if existing is not None and not existing._closed:
+                return existing
+            self._reject_other_active(session.code)
+            return self._bind_session(session)
+
+    def _reject_other_active(self, code: str) -> None:
+        if self.allow_multiple_instances or not self._active:
+            return
+        active = next(iter(self._active.values()))
+        if active.code == code:
+            return
+        raise InstanceAlreadyActive(
+            f"client already has active instance {active.code!r}; close it before binding {code!r}"
+        )
+
+    def _bind_session(self, session: SessionInfo) -> "Instance":
+        return Instance(self, session.code, label=session.label)
 
     # ---------- protocol helpers ----------
 
-    def _wait_for(
+    def _roundtrip(
         self,
         transport: Transport,
+        message: dict[str, Any],
+        types: set[str],
+        *,
+        timeout: float,
+        instance: "Instance | None" = None,
+    ) -> dict[str, Any]:
+        """发送一条请求并等待指定回复；先注册路由，避免应答早到被投进默认队列。"""
+
+        request_id = str(message["request_id"])
+        replies = transport.expect(request_id)
+        try:
+            self._trace(message)
+            try:
+                transport.send(message)
+            except (TransportError, WireError):
+                if instance is not None and self.is_local:
+                    self._abandon_instance(instance)
+                else:
+                    self._on_transport_failure()
+                raise
+            return self._wait_for(
+                replies,
+                request_id,
+                types,
+                timeout=timeout,
+                instance=instance,
+            )
+        finally:
+            transport.release(request_id)
+
+    def _wait_for(
+        self,
+        replies: "queue.Queue[Any]",
         request_id: str,
         types: set[str],
         *,
@@ -549,15 +602,7 @@ class Client:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TransportError(f"timed out waiting for {sorted(types)}")
-            message = (
-                instance._recv(transport, remaining)
-                if instance is not None
-                else transport.recv(timeout=remaining)
-            )
-            if message is None:
-                raise SessionGone("connection closed while waiting for a reply")
-            if message.get("request_id") != request_id:
-                continue
+            message = self._next_reply(replies, remaining, instance=instance)
             if message.get("type") == protocol.ERROR:
                 error = message.get("error") or {}
                 raise exception_for(
@@ -570,33 +615,78 @@ class Client:
             if message.get("type") in types:
                 return message
 
+    def _next_reply(
+        self,
+        replies: "queue.Queue[Any]",
+        timeout: float,
+        *,
+        instance: "Instance | None" = None,
+    ) -> dict[str, Any]:
+        """从请求专属队列取一帧，并把超时/断开统一转成异常。"""
+
+        try:
+            message = replies.get(timeout=timeout)
+        except queue.Empty as exc:
+            raise TransportError("timed out waiting for a reply") from exc
+        if message is None:
+            if instance is not None and (instance._closed or self._closed):
+                raise SessionGone("instance is closed")
+            if instance is not None and self.is_local:
+                # 本地 Agent 随 CIW 退出时没有 Bridge 补 INSTANCE_GONE，
+                # 直接按实例失联处理，Client 保持可用。
+                self._abandon_instance(instance)
+                raise InstanceGone(f"instance {instance.display} is gone (connection closed)")
+            self._on_transport_failure()
+            raise SessionGone("connection closed while waiting for a reply")
+        if isinstance(message, BaseException):
+            if instance is not None and self.is_local:
+                self._abandon_instance(instance)
+            else:
+                self._on_transport_failure()
+            if isinstance(message, WireError):
+                raise message
+            raise TransportError(str(message)) from message
+        return message
+
     def close(self) -> None:
-        if self._closed:
-            return
-        # 先尽量把待释放引用送达，再断开连接；失败时随会话结束由服务端统一回收。
-        with contextlib.suppress(Exception):
-            self.flush_releases()
-        self._closed = True
-        # 先关闭所有 Instance（含各自的数据连接与待释放引用），再清理注册表。
-        for instance in self._instance_snapshot():
-            instance.close()
-        with self._transports_lock:
-            transports = list(self._transports.values())
-            self._transports.clear()
-        for transport in transports:
+        # 先在锁内封闭 Client 并摘除活跃实例，避免并发 instance() 在关闭过程中重新绑定。
+        with self._bind_lock:
+            first = not self._closed
+            self._closed = True
+            instances = list(self._active.values())
+            self._active.clear()
+        if first:
+            # 关闭所有 Instance（含各自的数据连接与待释放引用）。
+            for instance in instances:
+                instance.close()
+        # 失败路径可能已把 _closed 置位；资源清理仍须完成且只做一次。
+        self._cleanup_transports()
+
+    def _cleanup_transports(self) -> None:
+        with self._cleanup_lock:
+            if self._cleaned:
+                return
+            self._cleaned = True
+            with self._local_lock:
+                local_transports = list(self._local.values())
+                self._local.clear()
+            injected, self._injected = self._injected, None
+            ssh, self._ssh = self._ssh, None
+        for transport in local_transports:
             transport.close()
-        for transport in self._local.values():
-            transport.close()
-        self._local.clear()
-        if self._control is not None:
-            self._control.close()
-            self._control = None
-        if self._injected is not None:
-            self._injected.close()
-            self._injected = None
-        if self._ssh is not None:
-            self._ssh.close()
-            self._ssh = None
+        if injected is not None:
+            injected.close()
+        if ssh is not None:
+            ssh.close()
+
+    def _on_transport_failure(self) -> None:
+        """连接层失败时封闭 Client，后续操作不再复用坏连接。"""
+
+        with self._bind_lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._active.clear()
 
     def __enter__(self) -> Self:
         return self
@@ -611,8 +701,7 @@ class Instance:
         self.code = normalize_code(code)
         self.display = protocol.display_code(self.code)
         self.label = label
-        # 同一 Instance 的请求、上传与 namespace 缓存共用这把可重入锁；
-        # 不同 Instance 在开启 instance_concurrency 后各自持有独立连接，可并行。
+        # 同一 Instance 的请求、上传与 namespace 缓存共用这把可重入锁。
         self._lock = threading.RLock()
         self._closed = False
         self._transport_obj: Transport | None = None
@@ -648,18 +737,12 @@ class Instance:
         except (TransportError, WireError) as exc:
             if self._closed or self.client._closed:
                 raise SessionGone("instance is closed") from exc
+            if self.client.is_local:
+                # 本地实例的 socket 断了只影响它自己；其它实例仍可继续使用。
+                self.client._abandon_instance(self)
+            else:
+                self.client._on_transport_failure()
             raise
-
-    def _recv(self, transport: Transport, timeout: float | None) -> dict[str, Any] | None:
-        try:
-            message = transport.recv(timeout)
-        except (TransportError, WireError) as exc:
-            if self._closed or self.client._closed:
-                raise SessionGone("instance is closed") from exc
-            raise
-        if message is None and (self._closed or self.client._closed):
-            raise SessionGone("instance is closed")
-        return message
 
     def _release(self, ref_id: str, *, flush: bool = False) -> None:
         """把引用 ID 排入本 Instance 的队列，攒批后发送。"""
@@ -745,11 +828,9 @@ class Instance:
                 "instance": self.display,
                 "timeout": float(timeout),
             }
-            self.client._trace(frame)
-            self._send(transport, frame)
-            message = self.client._wait_for(
+            message = self.client._roundtrip(
                 transport,
-                request_id,
+                frame,
                 {protocol.BUSY},
                 timeout=timeout + 5.0,
                 instance=self,
@@ -784,54 +865,56 @@ class Instance:
         # 先送出积压的引用释放，保证服务端槽位在本次请求前尽快回收。
         self.flush_releases()
         transport = self._transport()
-        self.client._trace(message)
-        self._send(transport, message)
-        deadline = time.monotonic() + timeout
-        stream: _StreamAssembler | None = None
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TransportError(f"timed out waiting for {request_id}")
-            reply = self._recv(transport, remaining)
-            if reply is None:
-                raise SessionGone("connection closed while waiting for a reply")
-            self.client._trace(reply)
-            kind = reply.get("type")
-            if kind == protocol.ARG_ACK:
-                return Result(status=protocol.STATUS_OK, value=reply)
-            if reply.get("request_id") != request_id:
-                continue
-            if kind == protocol.RES_DATA:
-                result = _result_from_message(reply, self.display)
-                result.value = _bind(result.value, self)
-                return result
-            if kind in {protocol.ERROR, protocol.BUSY}:
-                return _result_from_message(reply, self.display)
-            if kind == protocol.RES_BEGIN:
-                stream = _StreamAssembler(
-                    str(reply.get("kind", "list")),
-                    _int_or_none(reply.get("total")),
-                )
-                continue
-            if kind == protocol.RES_CHUNK:
-                if stream is None:
-                    stream = _StreamAssembler("list", None)
-                stream.add(reply.get("data") or {})
-                continue
-            if kind == protocol.RES_END:
-                value = stream.finish() if stream is not None else None
-                return Result(
-                    status=str(reply.get("status", protocol.STATUS_OK)),
-                    value=_bind(value, self),
-                    request_id=request_id,
-                    instance=self.display,
-                    queue_ms=int(reply.get("queue_ms", 0)),
-                    exec_ms=int(reply.get("exec_ms", 0)),
-                    transfer_ms=int(reply.get("transfer_ms", 0)),
-                    duration_ms=int(reply.get("duration_ms", 0)),
-                    executed=bool(reply.get("executed", True)),
-                    chunked=bool(reply.get("chunked", False)) or stream is not None,
-                )
+        replies = transport.expect(request_id)
+        try:
+            self.client._trace(message)
+            self._send(transport, message)
+            deadline = time.monotonic() + timeout
+            stream: _StreamAssembler | None = None
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TransportError(f"timed out waiting for {request_id}")
+                reply = self.client._next_reply(replies, remaining, instance=self)
+                self.client._trace(reply)
+                kind = reply.get("type")
+                if kind == protocol.RES_DATA:
+                    result = _result_from_message(reply, self.display)
+                    result.value = _bind(result.value, self)
+                    return result
+                if kind in {protocol.ERROR, protocol.BUSY}:
+                    result = _result_from_message(reply, self.display)
+                    if result.error is not None and result.error.code == "INSTANCE_GONE":
+                        # 服务端已确认实例失联；自动摘除，避免阻塞后续绑定。
+                        self.client._abandon_instance(self)
+                    return result
+                if kind == protocol.RES_BEGIN:
+                    stream = _StreamAssembler(
+                        str(reply.get("kind", "list")),
+                        _int_or_none(reply.get("total")),
+                    )
+                    continue
+                if kind == protocol.RES_CHUNK:
+                    if stream is None:
+                        stream = _StreamAssembler("list", None)
+                    stream.add(reply.get("data") or {})
+                    continue
+                if kind == protocol.RES_END:
+                    value = stream.finish() if stream is not None else None
+                    return Result(
+                        status=str(reply.get("status", protocol.STATUS_OK)),
+                        value=_bind(value, self),
+                        request_id=request_id,
+                        instance=self.display,
+                        queue_ms=int(reply.get("queue_ms", 0)),
+                        exec_ms=int(reply.get("exec_ms", 0)),
+                        transfer_ms=int(reply.get("transfer_ms", 0)),
+                        duration_ms=int(reply.get("duration_ms", 0)),
+                        executed=bool(reply.get("executed", True)),
+                        chunked=bool(reply.get("chunked", False)) or stream is not None,
+                    )
+        finally:
+            transport.release(request_id)
 
     def _op(
         self,
@@ -991,46 +1074,48 @@ class Instance:
             raise SkillConnectError("argument is too large to upload")
         arg_id = "a_" + secrets.token_hex(8)
         transport = self._transport()
-        begin = {
-            "type": protocol.ARG_BEGIN,
-            "instance": self.display,
-            "arg_id": arg_id,
-            "kind": kind,
-            "total": total,
-        }
-        self.client._trace(begin)
-        self._send(transport, begin)
-        for seq, chunk in enumerate(_arg_chunks(kind, wire, self.client.chunk)):
-            frame = {
-                "type": protocol.ARG_CHUNK,
+        # 上传应答只带 arg_id（不带 request_id），按 arg_id 单独收帧。
+        replies = transport.expect(arg_id)
+        try:
+            begin = {
+                "type": protocol.ARG_BEGIN,
                 "instance": self.display,
                 "arg_id": arg_id,
-                "seq": seq,
-                "data": chunk,
+                "kind": kind,
+                "total": total,
             }
-            self.client._trace(frame)
-            self._send(transport, frame)
-            self._wait_arg(arg_id, seq)
-        end = {
-            "type": protocol.ARG_END,
-            "instance": self.display,
-            "arg_id": arg_id,
-        }
-        self.client._trace(end)
-        self._send(transport, end)
-        self._wait_arg(arg_id, -1)
+            self.client._trace(begin)
+            self._send(transport, begin)
+            for seq, chunk in enumerate(_arg_chunks(kind, wire, self.client.chunk)):
+                frame = {
+                    "type": protocol.ARG_CHUNK,
+                    "instance": self.display,
+                    "arg_id": arg_id,
+                    "seq": seq,
+                    "data": chunk,
+                }
+                self.client._trace(frame)
+                self._send(transport, frame)
+                self._wait_arg(arg_id, seq, replies)
+            end = {
+                "type": protocol.ARG_END,
+                "instance": self.display,
+                "arg_id": arg_id,
+            }
+            self.client._trace(end)
+            self._send(transport, end)
+            self._wait_arg(arg_id, -1, replies)
+        finally:
+            transport.release(arg_id)
         return {"$arg": arg_id, "kind": kind}
 
-    def _wait_arg(self, arg_id: str, seq: int) -> None:
-        transport = self._transport()
+    def _wait_arg(self, arg_id: str, seq: int, replies: "queue.Queue[Any]") -> None:
         deadline = time.monotonic() + 30.0
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TransportError(f"timed out waiting for argument {arg_id}")
-            reply = self._recv(transport, remaining)
-            if reply is None:
-                raise SessionGone("connection closed during argument upload")
+            reply = self.client._next_reply(replies, remaining, instance=self)
             self.client._trace(reply)
             if (
                 reply.get("type") == protocol.ARG_ACK
@@ -1068,9 +1153,8 @@ class Instance:
     def close(self) -> None:
         """释放该 Instance 独占的数据连接与待释放引用。
 
-        默认模式下连接由 Client 共享，这里只清理本地状态；开启
-        ``instance_concurrency`` 后每个 Instance 拥有自己的连接，关闭会同时
-        让该连接上的在途请求以 ``SessionGone`` 失败。
+        远程模式下连接由 Client 共享，这里只清理本地状态；本地模式下每个
+        Instance 拥有自己的 Agent socket，关闭会让该连接上的在途请求失败。
         """
 
         if self._closed:
@@ -1081,7 +1165,14 @@ class Instance:
         self._closed = True
         transport = self._transport_obj
         self._transport_obj = None
-        if transport is not None and self.client.instance_concurrency:
+        with self.client._bind_lock:
+            if self.client._active.get(self.code) is self:
+                self.client._active.pop(self.code, None)
+            # 在绑定锁内发送 DETACH：保证它先于同 code 的重新绑定到达 Bridge，
+            # 否则迟到的 DETACH 会误删新建立的 AgentLink。
+            if transport is not None and not self.client.is_local and not self.client._closed:
+                self.client._detach_instance(self)
+        if transport is not None and self.client.is_local:
             self.client._close_instance_transport(self.code, transport)
         with self._release_lock:
             self._releases.clear()
