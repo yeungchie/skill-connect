@@ -7,10 +7,11 @@ import pytest
 from fakes.routed import RoutedReplies
 
 from skill_connect import protocol
-from skill_connect.client import Client
+from skill_connect.client import Client, Instance
 from skill_connect.errors import (
     ConnectionClosed,
     InstanceAlreadyActive,
+    InstanceGone,
     InstanceNotFound,
     SessionGone,
 )
@@ -296,5 +297,80 @@ def test_missing_code_reports_not_found_before_single_instance_check() -> None:
         client.instance("AAAA0001")
         with pytest.raises(InstanceNotFound):
             client.instance("NOSUCH01")
+    finally:
+        client.close()
+
+
+class DeadTransport:
+    """本地实例的 socket 已断开：send 静默成功，recv 立即 EOF。"""
+
+    def __init__(self) -> None:
+        self.closed = threading.Event()
+
+    def send(self, message: dict[str, Any]) -> None:
+        pass
+
+    def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
+        return None
+
+    def expect(self, key: str) -> queue.Queue[Any]:
+        target: queue.Queue[Any] = queue.Queue()
+        target.put(None)
+        return target
+
+    def release(self, key: str) -> None:
+        pass
+
+    def close(self) -> None:
+        self.closed.set()
+
+
+def test_local_instance_death_does_not_close_client(tmp_path) -> None:
+    client = Client.local(runtime=tmp_path)
+    transport = DeadTransport()
+    client._transport_for = lambda code: transport  # type: ignore[method-assign]
+    instance = Instance(client, "AAAA0001")
+    try:
+        with pytest.raises(InstanceGone):
+            instance.exec("1")
+        assert client._closed is False
+        assert instance._closed is True
+        assert client.active_instances() == ()
+        assert transport.closed.is_set()
+    finally:
+        client.close()
+
+
+class InstanceGoneTransport(GateTransport):
+    def send(self, message: dict[str, Any]) -> None:
+        if message.get("type") == protocol.EXEC:
+            self.sent.append(message)
+            self.replies.deliver(
+                {
+                    "type": protocol.ERROR,
+                    "request_id": message.get("request_id"),
+                    "status": protocol.STATUS_ERROR,
+                    "error": {
+                        "code": "INSTANCE_GONE",
+                        "message": "instance is gone",
+                        "repr": "instance is gone",
+                    },
+                }
+            )
+            return
+        super().send(message)
+
+
+def test_remote_instance_gone_releases_instance() -> None:
+    transport = InstanceGoneTransport()
+    client = Client._for_transport(transport)
+    instance = client.instance("AAAA0001")
+    try:
+        result = instance.exec("1")
+        assert result.status == protocol.STATUS_ERROR
+        assert result.error is not None and result.error.code == "INSTANCE_GONE"
+        assert instance._closed is True
+        assert client.active_instances() == ()
+        assert client._closed is False
     finally:
         client.close()

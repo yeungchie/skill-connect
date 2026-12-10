@@ -21,6 +21,7 @@ from .errors import (
     BusyError,
     ClientClosed,
     InstanceAlreadyActive,
+    InstanceGone,
     InstanceNotFound,
     ProtocolError,
     SessionGone,
@@ -419,6 +420,23 @@ class Client:
                 self._local.pop(code, None)
         transport.close()
 
+    def _abandon_instance(self, instance: "Instance") -> None:
+        """实例已确认不可用：只摘除该实例，不关闭 Client。
+
+        本地模式下还会关闭它自己的 socket；远程模式共享 SSH，不能在这里关闭。
+        """
+
+        instance._closed = True
+        with self._bind_lock:
+            if self._active.get(instance.code) is instance:
+                self._active.pop(instance.code, None)
+        transport = instance._transport_obj
+        instance._transport_obj = None
+        if transport is not None and self.is_local:
+            self._close_instance_transport(instance.code, transport)
+        with instance._release_lock:
+            instance._releases.clear()
+
     def _detach_instance(self, instance: "Instance") -> None:
         """远程 Client 收到 Instance.close() 后的钩子；本机模式无操作。"""
 
@@ -555,7 +573,10 @@ class Client:
             try:
                 transport.send(message)
             except (TransportError, WireError):
-                self._on_transport_failure()
+                if instance is not None and self.is_local:
+                    self._abandon_instance(instance)
+                else:
+                    self._on_transport_failure()
                 raise
             return self._wait_for(
                 replies,
@@ -610,10 +631,18 @@ class Client:
         if message is None:
             if instance is not None and (instance._closed or self._closed):
                 raise SessionGone("instance is closed")
+            if instance is not None and self.is_local:
+                # 本地 Agent 随 CIW 退出时没有 Bridge 补 INSTANCE_GONE，
+                # 直接按实例失联处理，Client 保持可用。
+                self._abandon_instance(instance)
+                raise InstanceGone(f"instance {instance.display} is gone (connection closed)")
             self._on_transport_failure()
             raise SessionGone("connection closed while waiting for a reply")
         if isinstance(message, BaseException):
-            self._on_transport_failure()
+            if instance is not None and self.is_local:
+                self._abandon_instance(instance)
+            else:
+                self._on_transport_failure()
             if isinstance(message, WireError):
                 raise message
             raise TransportError(str(message)) from message
@@ -708,7 +737,11 @@ class Instance:
         except (TransportError, WireError) as exc:
             if self._closed or self.client._closed:
                 raise SessionGone("instance is closed") from exc
-            self.client._on_transport_failure()
+            if self.client.is_local:
+                # 本地实例的 socket 断了只影响它自己；其它实例仍可继续使用。
+                self.client._abandon_instance(self)
+            else:
+                self.client._on_transport_failure()
             raise
 
     def _release(self, ref_id: str, *, flush: bool = False) -> None:
@@ -850,7 +883,11 @@ class Instance:
                     result.value = _bind(result.value, self)
                     return result
                 if kind in {protocol.ERROR, protocol.BUSY}:
-                    return _result_from_message(reply, self.display)
+                    result = _result_from_message(reply, self.display)
+                    if result.error is not None and result.error.code == "INSTANCE_GONE":
+                        # 服务端已确认实例失联；自动摘除，避免阻塞后续绑定。
+                        self.client._abandon_instance(self)
+                    return result
                 if kind == protocol.RES_BEGIN:
                     stream = _StreamAssembler(
                         str(reply.get("kind", "list")),
