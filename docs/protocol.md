@@ -135,8 +135,8 @@ list/string 改为：
 
 ```text
 RES_BEGIN {"request_id":"r_...","kind":"list","total":100000}
-RES_CHUNK {"seq":0,"items":[...]}
-RES_CHUNK {"seq":1,"items":[...]}
+RES_CHUNK {"request_id":"r_...","seq":0,"items":[...]}
+RES_CHUNK {"request_id":"r_...","seq":1,"items":[...]}
 RES_END   {"request_id":"r_...","status":"ok","chunks":2,
            "queue_ms":1,"exec_ms":40,"transfer_ms":82,"duration_ms":123}
 ```
@@ -146,7 +146,7 @@ RES_END   {"request_id":"r_...","status":"ok","chunks":2,
 | `list` | `{"seq":n,"items":[...]}` | 依次 `extend` |
 | `string` | `{"seq":n,"text":"..."}` | 依次拼接 |
 
-- `seq` 只属于 `RES_CHUNK`；`RES_END` 只带最终状态、块数与耗时；
+- `RES_CHUNK` 带 `request_id` 与 `seq`；`RES_END` 只带最终状态、块数与耗时；
 - table 不再整体传输，统一返回 kind=table 的 `$ref`；客户端仍保留旧式 table 分块的解析能力；
 - 客户端总是拼成完整原生对象后返回；分块只发生在传输层；
 - string 分块按 UTF-8 字节边界切分；
