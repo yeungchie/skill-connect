@@ -1725,7 +1725,8 @@ def main(argv: list[str] | None = None) -> int:
         config.get("runtime_dir"),
     )
     agent = Agent(
-        runtime=Path(runtime) if runtime else None,
+        # shell 不会替命令行参数展开 "~"，这里统一处理。
+        runtime=Path(runtime).expanduser() if runtime else None,
         transport=args.transport,
         label=args.label,
         code=args.code,

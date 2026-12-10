@@ -123,6 +123,7 @@ addToNamespace("ycSkillConnect"
         LogDir
         LogFile
         _CiwPid
+        _AbsPath
         _Start
         _HandleLine
         _AfterSpaces
