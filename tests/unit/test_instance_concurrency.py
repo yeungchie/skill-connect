@@ -107,6 +107,7 @@ def test_remote_client_reuses_one_transport() -> None:
     first = client.instance("AAAA0001")
     with pytest.raises(InstanceAlreadyActive):
         client.instance("BBBB0002")
+    assert first._transport() is transport
     first.close()
     second = client.instance("BBBB0002")
 
@@ -114,6 +115,7 @@ def test_remote_client_reuses_one_transport() -> None:
     assert [item["type"] for item in transport.sent] == [
         protocol.HELLO,
         protocol.LIST,
+        protocol.DETACH,
         protocol.LIST,
     ]
 
@@ -174,6 +176,7 @@ def test_instance_close_keeps_remote_transport_open() -> None:
             protocol.HELLO,
             protocol.LIST,
             protocol.EXEC,
+            protocol.DETACH,
         ]
     finally:
         client.close()

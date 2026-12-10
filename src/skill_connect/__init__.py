@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from .remote_client import RemoteClient
 
 __version__ = "0.1.0"
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 
 __all__ = [
     "__version__",

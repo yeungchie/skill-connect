@@ -4,13 +4,20 @@ import pytest
 
 from skill_connect.errors import FrameTooLarge, WireError
 from skill_connect.protocol import (
+    DETACH,
     MAGIC,
+    PROTOCOL_VERSION,
     FrameReader,
     FrameWriter,
     decode_frame,
     display_code,
     encode_frame,
 )
+
+
+def test_protocol_v2_exposes_detach() -> None:
+    assert PROTOCOL_VERSION == 2
+    assert DETACH == "DETACH"
 
 
 def test_frame_roundtrip() -> None:

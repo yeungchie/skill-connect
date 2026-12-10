@@ -290,11 +290,12 @@ class Client:
         *,
         inline: int | None = None,
         chunk: int | None = None,
-    ) -> Self:
+    ) -> "RemoteClient":
         """内部/测试用：注入已经建立的 transport，不再创建新连接。"""
-        return cls(
+        from .remote_client import RemoteClient
+
+        return RemoteClient(
             _transport=transport,
-            _local=False,
             inline=inline,
             chunk=chunk,
         )
@@ -407,6 +408,9 @@ class Client:
             if self._local.get(code) is transport:
                 self._local.pop(code, None)
         transport.close()
+
+    def _detach_instance(self, instance: "Instance") -> None:
+        """远程 Client 收到 Instance.close() 后的钩子；本机模式无操作。"""
 
     def _register_instance(self, instance: "Instance") -> None:
         with self._instances_lock:
@@ -1061,6 +1065,8 @@ class Instance:
         self._transport_obj = None
         if transport is not None and self.client.is_local:
             self.client._close_instance_transport(self.code, transport)
+        elif transport is not None and not self.client._closed:
+            self.client._detach_instance(self)
         with self._release_lock:
             self._releases.clear()
 

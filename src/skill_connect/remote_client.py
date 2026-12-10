@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from typing import Any
 
+from . import protocol
 from .client import Client
 
 
@@ -39,4 +40,17 @@ class RemoteClient(Client):
             chunk=chunk,
             _local=False,
             _transport=_transport,
+        )
+
+    def _detach_instance(self, instance: Any) -> None:
+        """通知 Bridge 丢弃该实例的 AgentLink，不关闭整条 SSH。"""
+
+        transport = self._injected if self._injected is not None else self._ssh
+        if transport is None or self._closed:
+            return
+        transport.send(
+            {
+                "type": protocol.DETACH,
+                "instance": instance.display,
+            }
         )

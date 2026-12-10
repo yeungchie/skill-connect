@@ -68,9 +68,11 @@ def test_bridge_lists_and_forwards(stack, tmp_path: Path) -> None:
     try:
         sessions = client.sessions()
         assert [item.code for item in sessions] == ["ABCD2345"]
-        result = client.instance("ABCD2345").exec("1 + 2", timeout=5.0)
+        instance = client.instance("ABCD2345")
+        result = instance.exec("1 + 2", timeout=5.0)
         assert result.ok, transport.stderr
         assert result.value == 3
+        instance.close()
     finally:
         client.close()
 
@@ -80,6 +82,10 @@ def test_bridge_lists_and_forwards(stack, tmp_path: Path) -> None:
     names = [event["event"] for event in events]
     assert "event_bridge_start" in names
     assert "event_bridge_link_start" in names
+    assert any(
+        event.get("event") == "event_bridge_link_stop" and event.get("reason") == "client detached"
+        for event in events
+    )
 
 
 def test_bridge_fails_inflight_request_when_agent_disappears(tmp_path: Path) -> None:

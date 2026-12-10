@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover - installed script mode
     FrameTooLarge = _errors.FrameTooLarge
     WireError = _errors.WireError
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 DEFAULT_MAX_FRAME = 4 * 1024 * 1024
 DEFAULT_INLINE_BUDGET = 256 * 1024
 MIN_INLINE_BUDGET = 4 * 1024
@@ -39,6 +39,7 @@ HELLO = "HELLO"
 HELLO_ACK = "HELLO_ACK"
 LIST = "LIST"
 LIST_RESULT = "LIST_RESULT"
+DETACH = "DETACH"
 EXEC = "EXEC"
 OP = "OP"
 ARG_BEGIN = "ARG_BEGIN"
