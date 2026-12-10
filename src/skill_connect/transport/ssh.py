@@ -3,6 +3,7 @@
 import collections
 import contextlib
 import os
+import queue
 import shlex
 import subprocess
 import threading
@@ -126,6 +127,12 @@ class SSHTransport:
             return self._pump.recv(timeout)
         except WireError as exc:
             raise TransportError(self._error_text()) from exc
+
+    def expect(self, key: str) -> queue.Queue[Any]:
+        return self._pump.expect(key)
+
+    def release(self, key: str) -> None:
+        self._pump.release(key)
 
     def _error_text(self) -> str:
         detail = "\n".join(self._stderr)

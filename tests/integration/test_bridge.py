@@ -37,6 +37,12 @@ class PipeTransport:
     def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
         return self.pump.recv(timeout)
 
+    def expect(self, key: str) -> Any:
+        return self.pump.expect(key)
+
+    def release(self, key: str) -> None:
+        self.pump.release(key)
+
     def close(self) -> None:
         with contextlib.suppress(Exception):
             self.writer.write({"type": protocol.BYE})

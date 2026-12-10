@@ -1,4 +1,5 @@
 import json
+import queue
 from typing import Any
 
 import pytest
@@ -44,8 +45,28 @@ class ScriptedTransport:
     def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
         return self.messages.pop(0) if self.messages else None
 
+    def expect(self, key: str) -> Any:
+        # 这些用例串行执行：所有请求共用一个取帧通道即可。
+        return _RecvQueue(self)
+
+    def release(self, key: str) -> None:
+        pass
+
     def close(self) -> None:
         pass
+
+
+class _RecvQueue:
+    """把假 transport 的串行 recv() 适配成请求队列接口。"""
+
+    def __init__(self, transport: ScriptedTransport) -> None:
+        self.transport = transport
+
+    def get(self, timeout: float | None = None) -> Any:
+        item = self.transport.recv(timeout)
+        if item is None:
+            raise queue.Empty
+        return item
 
 
 def _hello() -> dict[str, Any]:

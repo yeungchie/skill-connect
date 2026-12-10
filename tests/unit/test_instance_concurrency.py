@@ -4,10 +4,16 @@ import time
 from typing import Any
 
 import pytest
+from fakes.routed import RoutedReplies
 
 from skill_connect import protocol
 from skill_connect.client import Client
-from skill_connect.errors import ConnectionClosed, InstanceAlreadyActive, SessionGone
+from skill_connect.errors import (
+    ConnectionClosed,
+    InstanceAlreadyActive,
+    InstanceNotFound,
+    SessionGone,
+)
 
 
 class GateTransport:
@@ -29,9 +35,9 @@ class GateTransport:
             {"instance_id": "BBBB0002", "label": "main#2"},
         ]
         self.sent: list[dict[str, Any]] = []
-        self.inbox: queue.Queue[dict[str, Any] | None] = queue.Queue()
+        self.replies = RoutedReplies()
         self.started = threading.Event()
-        self.release = threading.Event()
+        self.release_exec = threading.Event()
         self.closed = threading.Event()
 
     def send(self, message: dict[str, Any]) -> None:
@@ -40,7 +46,7 @@ class GateTransport:
         self.sent.append(message)
         kind = message.get("type")
         if kind == protocol.HELLO:
-            self.inbox.put(
+            self.replies.deliver(
                 {
                     "type": protocol.HELLO_ACK,
                     "protocol": protocol.PROTOCOL_VERSION,
@@ -49,7 +55,7 @@ class GateTransport:
             )
             return
         if kind == protocol.LIST:
-            self.inbox.put(
+            self.replies.deliver(
                 {
                     "type": protocol.LIST_RESULT,
                     "request_id": message.get("request_id"),
@@ -58,7 +64,7 @@ class GateTransport:
             )
             return
         if kind == protocol.BUSY:
-            self.inbox.put(
+            self.replies.deliver(
                 {
                     "type": protocol.BUSY,
                     "request_id": message.get("request_id"),
@@ -70,10 +76,10 @@ class GateTransport:
             return
         self.started.set()
         if self.block_exec:
-            self.release.wait(timeout=5.0)
+            self.release_exec.wait(timeout=5.0)
         if self.closed.is_set():
             raise ConnectionClosed("fake transport closed")
-        self.inbox.put(
+        self.replies.deliver(
             {
                 "type": protocol.RES_DATA,
                 "request_id": message.get("request_id"),
@@ -82,15 +88,18 @@ class GateTransport:
         )
 
     def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
-        try:
-            return self.inbox.get(timeout=timeout)
-        except queue.Empty:
-            return None
+        return self.replies.recv(timeout)
+
+    def expect(self, key: str) -> queue.Queue[Any]:
+        return self.replies.expect(key)
+
+    def release(self, key: str) -> None:
+        self.replies.release(key)
 
     def close(self) -> None:
         self.closed.set()
-        self.release.set()
-        self.inbox.put(None)
+        self.release_exec.set()
+        self.replies.close(None)
 
 
 def _run(instance, code: str, results: list[Any], errors: list[BaseException]) -> None:
@@ -112,8 +121,10 @@ def test_remote_client_reuses_one_transport() -> None:
     second = client.instance("BBBB0002")
 
     assert second._transport() is transport
+    # 第二个实例先经过 sessions() 校验（此时仍未 close），随后才报 InstanceAlreadyActive。
     assert [item["type"] for item in transport.sent] == [
         protocol.HELLO,
+        protocol.LIST,
         protocol.LIST,
         protocol.DETACH,
         protocol.LIST,
@@ -138,7 +149,7 @@ def test_same_instance_requests_are_serialized() -> None:
             protocol.LIST,
             protocol.EXEC,
         ]
-        transport.release.set()
+        transport.release_exec.set()
         first.join(2.0)
         second.join(2.0)
         assert errors == []
@@ -181,3 +192,109 @@ def test_instance_close_keeps_remote_transport_open() -> None:
     finally:
         client.close()
     assert transport.closed.is_set()
+
+
+class InterleavedTransport(GateTransport):
+    """EXEC 延迟回复、LIST 写完后故意停顿，制造旧实现抢走应答的窗口。"""
+
+    def send(self, message: dict[str, Any]) -> None:
+        if message.get("type") == protocol.EXEC:
+            self.sent.append(message)
+            self.started.set()
+            threading.Timer(
+                0.3,
+                lambda: self.replies.deliver(
+                    {
+                        "type": protocol.RES_DATA,
+                        "request_id": message.get("request_id"),
+                        "value": 7,
+                    }
+                ),
+            ).start()
+            return
+        super().send(message)
+        if message.get("type") == protocol.LIST:
+            time.sleep(0.05)
+
+
+def test_sessions_during_exec_keeps_both_replies() -> None:
+    transport = InterleavedTransport(value=7)
+    client = Client._for_transport(transport)
+    instance = client.instance("AAAA0001")
+    outcome: dict[str, Any] = {}
+
+    def run_exec() -> None:
+        try:
+            outcome["value"] = instance.exec("1", timeout=5.0).value
+        except BaseException as exc:  # noqa: BLE001 - 线程需要带回真实异常
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=run_exec)
+    worker.start()
+    assert transport.started.wait(1.0)
+    try:
+        sessions = client.sessions()
+        assert [item.code for item in sessions] == ["AAAA0001", "BBBB0002"]
+    finally:
+        worker.join(5.0)
+        client.close()
+    assert outcome.get("value") == 7
+    assert "error" not in outcome
+
+
+class FailingDetach(GateTransport):
+    def send(self, message: dict[str, Any]) -> None:
+        if message.get("type") == protocol.DETACH:
+            raise ConnectionClosed("detach failed")
+        super().send(message)
+
+
+def test_detach_failure_is_best_effort() -> None:
+    transport = FailingDetach(value=3)
+    client = Client._for_transport(transport)
+    instance = client.instance("AAAA0001")
+    try:
+        instance.exec("1")
+        instance.close()  # 不应抛异常
+        assert client.active_instances() == ()
+    finally:
+        client.close()
+
+
+class SendFailTransport(GateTransport):
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.close_calls = 0
+        self.fail_next_exec = True
+
+    def send(self, message: dict[str, Any]) -> None:
+        if message.get("type") == protocol.EXEC and self.fail_next_exec:
+            self.fail_next_exec = False
+            raise ConnectionClosed("connection lost")
+        super().send(message)
+
+    def close(self) -> None:
+        self.close_calls += 1
+        super().close()
+
+
+def test_client_close_after_transport_failure_still_closes_transport() -> None:
+    transport = SendFailTransport(value=3)
+    client = Client._for_transport(transport)
+    instance = client.instance("AAAA0001")
+    with pytest.raises(ConnectionClosed):
+        instance.exec("1")
+    client.close()
+    assert transport.close_calls == 1
+    assert transport.closed.is_set()
+
+
+def test_missing_code_reports_not_found_before_single_instance_check() -> None:
+    transport = GateTransport()
+    client = Client._for_transport(transport)
+    try:
+        client.instance("AAAA0001")
+        with pytest.raises(InstanceNotFound):
+            client.instance("NOSUCH01")
+    finally:
+        client.close()

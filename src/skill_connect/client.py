@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import queue
 import secrets
 import threading
 import time
@@ -202,6 +203,11 @@ class Client:
         self._instances: weakref.WeakSet[Instance] = weakref.WeakSet()
         self._instances_lock = threading.Lock()
         self._bind_lock = threading.RLock()
+        # 首次建立连接的互斥：并发 _remote() 只能创建一条 SSH。
+        self._remote_lock = threading.Lock()
+        # 资源清理只做一次；失败路径可能先置 _closed，close() 仍需完成清理。
+        self._cleanup_lock = threading.Lock()
+        self._cleaned = False
         # 当前活跃的 Instance，按 code 索引；remote 模式最多一个，local 可多个。
         self._active: dict[str, Instance] = {}
         self._session_id: str | None = None
@@ -332,21 +338,25 @@ class Client:
     def _remote(self) -> Transport:
         if self._closed:
             raise ClientClosed("client is closed")
-        if self._injected is not None:
-            if not self._injected_ready:
-                self._handshake(self._injected)
-                self._injected_ready = True
-            return self._injected
-        if self._ssh is not None:
-            return self._ssh
-        transport = self._make_remote_transport()
-        try:
-            self._handshake(transport)
-        except Exception:
-            transport.close()
-            raise
-        self._ssh = transport
-        return transport
+        # 并发首次调用只允许建立一条连接；握手期间也持锁，避免两条 SSH 互相覆盖。
+        with self._remote_lock:
+            if self._closed:
+                raise ClientClosed("client is closed")
+            if self._injected is not None:
+                if not self._injected_ready:
+                    self._handshake(self._injected)
+                    self._injected_ready = True
+                return self._injected
+            if self._ssh is not None:
+                return self._ssh
+            transport = self._make_remote_transport()
+            try:
+                self._handshake(transport)
+            except Exception:
+                transport.close()
+                raise
+            self._ssh = transport
+            return transport
 
     def _control_transport(self) -> Transport:
         """sessions() 使用的连接；远程 Client 只有一条 SSH。"""
@@ -463,8 +473,12 @@ class Client:
         else:
             transport = self._control_transport()
             request_id = protocol.new_request_id()
-            transport.send({"type": protocol.LIST, "request_id": request_id})
-            reply = self._wait_for(transport, request_id, {protocol.LIST_RESULT}, timeout=10.0)
+            reply = self._roundtrip(
+                transport,
+                {"type": protocol.LIST, "request_id": request_id},
+                {protocol.LIST_RESULT},
+                timeout=10.0,
+            )
             sessions = [_session_from_registry(item) for item in reply.get("instances", [])]
         for session in sessions:
             session._client = self
@@ -481,7 +495,6 @@ class Client:
             if code is not None:
                 key = normalize_code(code)
                 existing = self._active.get(key)
-                self._reject_other_active(key)
                 sessions = self.sessions()
                 matches = [item for item in sessions if item.code == key]
                 if not matches:
@@ -490,6 +503,8 @@ class Client:
                     raise AmbiguousInstance(f"{len(matches)} instances share code {key!r}")
                 if existing is not None and not existing._closed:
                     return existing
+                # 先确认 code 真实存在，再检查单活跃实例限制。
+                self._reject_other_active(key)
                 return self._bind_session(matches[0])
 
             sessions = self.sessions()
@@ -522,9 +537,39 @@ class Client:
 
     # ---------- protocol helpers ----------
 
-    def _wait_for(
+    def _roundtrip(
         self,
         transport: Transport,
+        message: dict[str, Any],
+        types: set[str],
+        *,
+        timeout: float,
+        instance: "Instance | None" = None,
+    ) -> dict[str, Any]:
+        """发送一条请求并等待指定回复；先注册路由，避免应答早到被投进默认队列。"""
+
+        request_id = str(message["request_id"])
+        replies = transport.expect(request_id)
+        try:
+            self._trace(message)
+            try:
+                transport.send(message)
+            except (TransportError, WireError):
+                self._on_transport_failure()
+                raise
+            return self._wait_for(
+                replies,
+                request_id,
+                types,
+                timeout=timeout,
+                instance=instance,
+            )
+        finally:
+            transport.release(request_id)
+
+    def _wait_for(
+        self,
+        replies: "queue.Queue[Any]",
         request_id: str,
         types: set[str],
         *,
@@ -536,15 +581,7 @@ class Client:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TransportError(f"timed out waiting for {sorted(types)}")
-            message = (
-                instance._recv(transport, remaining)
-                if instance is not None
-                else transport.recv(timeout=remaining)
-            )
-            if message is None:
-                raise SessionGone("connection closed while waiting for a reply")
-            if message.get("request_id") != request_id:
-                continue
+            message = self._next_reply(replies, remaining, instance=instance)
             if message.get("type") == protocol.ERROR:
                 error = message.get("error") or {}
                 raise exception_for(
@@ -557,28 +594,61 @@ class Client:
             if message.get("type") in types:
                 return message
 
+    def _next_reply(
+        self,
+        replies: "queue.Queue[Any]",
+        timeout: float,
+        *,
+        instance: "Instance | None" = None,
+    ) -> dict[str, Any]:
+        """从请求专属队列取一帧，并把超时/断开统一转成异常。"""
+
+        try:
+            message = replies.get(timeout=timeout)
+        except queue.Empty as exc:
+            raise TransportError("timed out waiting for a reply") from exc
+        if message is None:
+            if instance is not None and (instance._closed or self._closed):
+                raise SessionGone("instance is closed")
+            self._on_transport_failure()
+            raise SessionGone("connection closed while waiting for a reply")
+        if isinstance(message, BaseException):
+            self._on_transport_failure()
+            if isinstance(message, WireError):
+                raise message
+            raise TransportError(str(message)) from message
+        return message
+
     def close(self) -> None:
         # 先在锁内封闭 Client 并摘除活跃实例，避免并发 instance() 在关闭过程中重新绑定。
         with self._bind_lock:
-            if self._closed:
-                return
+            first = not self._closed
             self._closed = True
             instances = list(self._active.values())
             self._active.clear()
-        # 关闭所有 Instance（含各自的数据连接与待释放引用），再清理本地 transport。
-        for instance in instances:
-            instance.close()
-        with self._local_lock:
-            local_transports = list(self._local.values())
-            self._local.clear()
+        if first:
+            # 关闭所有 Instance（含各自的数据连接与待释放引用）。
+            for instance in instances:
+                instance.close()
+        # 失败路径可能已把 _closed 置位；资源清理仍须完成且只做一次。
+        self._cleanup_transports()
+
+    def _cleanup_transports(self) -> None:
+        with self._cleanup_lock:
+            if self._cleaned:
+                return
+            self._cleaned = True
+            with self._local_lock:
+                local_transports = list(self._local.values())
+                self._local.clear()
+            injected, self._injected = self._injected, None
+            ssh, self._ssh = self._ssh, None
         for transport in local_transports:
             transport.close()
-        if self._injected is not None:
-            self._injected.close()
-            self._injected = None
-        if self._ssh is not None:
-            self._ssh.close()
-            self._ssh = None
+        if injected is not None:
+            injected.close()
+        if ssh is not None:
+            ssh.close()
 
     def _on_transport_failure(self) -> None:
         """连接层失败时封闭 Client，后续操作不再复用坏连接。"""
@@ -640,21 +710,6 @@ class Instance:
                 raise SessionGone("instance is closed") from exc
             self.client._on_transport_failure()
             raise
-
-    def _recv(self, transport: Transport, timeout: float | None) -> dict[str, Any] | None:
-        try:
-            message = transport.recv(timeout)
-        except (TransportError, WireError) as exc:
-            if self._closed or self.client._closed:
-                raise SessionGone("instance is closed") from exc
-            self.client._on_transport_failure()
-            raise
-        if message is None and (self._closed or self.client._closed):
-            raise SessionGone("instance is closed")
-        if message is None:
-            self.client._on_transport_failure()
-            raise SessionGone("connection closed while waiting for a reply")
-        return message
 
     def _release(self, ref_id: str, *, flush: bool = False) -> None:
         """把引用 ID 排入本 Instance 的队列，攒批后发送。"""
@@ -740,11 +795,9 @@ class Instance:
                 "instance": self.display,
                 "timeout": float(timeout),
             }
-            self.client._trace(frame)
-            self._send(transport, frame)
-            message = self.client._wait_for(
+            message = self.client._roundtrip(
                 transport,
-                request_id,
+                frame,
                 {protocol.BUSY},
                 timeout=timeout + 5.0,
                 instance=self,
@@ -779,54 +832,52 @@ class Instance:
         # 先送出积压的引用释放，保证服务端槽位在本次请求前尽快回收。
         self.flush_releases()
         transport = self._transport()
-        self.client._trace(message)
-        self._send(transport, message)
-        deadline = time.monotonic() + timeout
-        stream: _StreamAssembler | None = None
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TransportError(f"timed out waiting for {request_id}")
-            reply = self._recv(transport, remaining)
-            if reply is None:
-                raise SessionGone("connection closed while waiting for a reply")
-            self.client._trace(reply)
-            kind = reply.get("type")
-            if kind == protocol.ARG_ACK:
-                return Result(status=protocol.STATUS_OK, value=reply)
-            if reply.get("request_id") != request_id:
-                continue
-            if kind == protocol.RES_DATA:
-                result = _result_from_message(reply, self.display)
-                result.value = _bind(result.value, self)
-                return result
-            if kind in {protocol.ERROR, protocol.BUSY}:
-                return _result_from_message(reply, self.display)
-            if kind == protocol.RES_BEGIN:
-                stream = _StreamAssembler(
-                    str(reply.get("kind", "list")),
-                    _int_or_none(reply.get("total")),
-                )
-                continue
-            if kind == protocol.RES_CHUNK:
-                if stream is None:
-                    stream = _StreamAssembler("list", None)
-                stream.add(reply.get("data") or {})
-                continue
-            if kind == protocol.RES_END:
-                value = stream.finish() if stream is not None else None
-                return Result(
-                    status=str(reply.get("status", protocol.STATUS_OK)),
-                    value=_bind(value, self),
-                    request_id=request_id,
-                    instance=self.display,
-                    queue_ms=int(reply.get("queue_ms", 0)),
-                    exec_ms=int(reply.get("exec_ms", 0)),
-                    transfer_ms=int(reply.get("transfer_ms", 0)),
-                    duration_ms=int(reply.get("duration_ms", 0)),
-                    executed=bool(reply.get("executed", True)),
-                    chunked=bool(reply.get("chunked", False)) or stream is not None,
-                )
+        replies = transport.expect(request_id)
+        try:
+            self.client._trace(message)
+            self._send(transport, message)
+            deadline = time.monotonic() + timeout
+            stream: _StreamAssembler | None = None
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TransportError(f"timed out waiting for {request_id}")
+                reply = self.client._next_reply(replies, remaining, instance=self)
+                self.client._trace(reply)
+                kind = reply.get("type")
+                if kind == protocol.RES_DATA:
+                    result = _result_from_message(reply, self.display)
+                    result.value = _bind(result.value, self)
+                    return result
+                if kind in {protocol.ERROR, protocol.BUSY}:
+                    return _result_from_message(reply, self.display)
+                if kind == protocol.RES_BEGIN:
+                    stream = _StreamAssembler(
+                        str(reply.get("kind", "list")),
+                        _int_or_none(reply.get("total")),
+                    )
+                    continue
+                if kind == protocol.RES_CHUNK:
+                    if stream is None:
+                        stream = _StreamAssembler("list", None)
+                    stream.add(reply.get("data") or {})
+                    continue
+                if kind == protocol.RES_END:
+                    value = stream.finish() if stream is not None else None
+                    return Result(
+                        status=str(reply.get("status", protocol.STATUS_OK)),
+                        value=_bind(value, self),
+                        request_id=request_id,
+                        instance=self.display,
+                        queue_ms=int(reply.get("queue_ms", 0)),
+                        exec_ms=int(reply.get("exec_ms", 0)),
+                        transfer_ms=int(reply.get("transfer_ms", 0)),
+                        duration_ms=int(reply.get("duration_ms", 0)),
+                        executed=bool(reply.get("executed", True)),
+                        chunked=bool(reply.get("chunked", False)) or stream is not None,
+                    )
+        finally:
+            transport.release(request_id)
 
     def _op(
         self,
@@ -986,46 +1037,48 @@ class Instance:
             raise SkillConnectError("argument is too large to upload")
         arg_id = "a_" + secrets.token_hex(8)
         transport = self._transport()
-        begin = {
-            "type": protocol.ARG_BEGIN,
-            "instance": self.display,
-            "arg_id": arg_id,
-            "kind": kind,
-            "total": total,
-        }
-        self.client._trace(begin)
-        self._send(transport, begin)
-        for seq, chunk in enumerate(_arg_chunks(kind, wire, self.client.chunk)):
-            frame = {
-                "type": protocol.ARG_CHUNK,
+        # 上传应答只带 arg_id（不带 request_id），按 arg_id 单独收帧。
+        replies = transport.expect(arg_id)
+        try:
+            begin = {
+                "type": protocol.ARG_BEGIN,
                 "instance": self.display,
                 "arg_id": arg_id,
-                "seq": seq,
-                "data": chunk,
+                "kind": kind,
+                "total": total,
             }
-            self.client._trace(frame)
-            self._send(transport, frame)
-            self._wait_arg(arg_id, seq)
-        end = {
-            "type": protocol.ARG_END,
-            "instance": self.display,
-            "arg_id": arg_id,
-        }
-        self.client._trace(end)
-        self._send(transport, end)
-        self._wait_arg(arg_id, -1)
+            self.client._trace(begin)
+            self._send(transport, begin)
+            for seq, chunk in enumerate(_arg_chunks(kind, wire, self.client.chunk)):
+                frame = {
+                    "type": protocol.ARG_CHUNK,
+                    "instance": self.display,
+                    "arg_id": arg_id,
+                    "seq": seq,
+                    "data": chunk,
+                }
+                self.client._trace(frame)
+                self._send(transport, frame)
+                self._wait_arg(arg_id, seq, replies)
+            end = {
+                "type": protocol.ARG_END,
+                "instance": self.display,
+                "arg_id": arg_id,
+            }
+            self.client._trace(end)
+            self._send(transport, end)
+            self._wait_arg(arg_id, -1, replies)
+        finally:
+            transport.release(arg_id)
         return {"$arg": arg_id, "kind": kind}
 
-    def _wait_arg(self, arg_id: str, seq: int) -> None:
-        transport = self._transport()
+    def _wait_arg(self, arg_id: str, seq: int, replies: "queue.Queue[Any]") -> None:
         deadline = time.monotonic() + 30.0
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TransportError(f"timed out waiting for argument {arg_id}")
-            reply = self._recv(transport, remaining)
-            if reply is None:
-                raise SessionGone("connection closed during argument upload")
+            reply = self.client._next_reply(replies, remaining, instance=self)
             self.client._trace(reply)
             if (
                 reply.get("type") == protocol.ARG_ACK
@@ -1073,15 +1126,17 @@ class Instance:
         with contextlib.suppress(Exception):
             self.flush_releases()
         self._closed = True
+        transport = self._transport_obj
+        self._transport_obj = None
         with self.client._bind_lock:
             if self.client._active.get(self.code) is self:
                 self.client._active.pop(self.code, None)
-        transport = self._transport_obj
-        self._transport_obj = None
+            # 在绑定锁内发送 DETACH：保证它先于同 code 的重新绑定到达 Bridge，
+            # 否则迟到的 DETACH 会误删新建立的 AgentLink。
+            if transport is not None and not self.client.is_local and not self.client._closed:
+                self.client._detach_instance(self)
         if transport is not None and self.client.is_local:
             self.client._close_instance_transport(self.code, transport)
-        elif transport is not None and not self.client._closed:
-            self.client._detach_instance(self)
         with self._release_lock:
             self._releases.clear()
 

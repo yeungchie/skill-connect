@@ -1,10 +1,12 @@
 """远程 Client：通过一条 SSH/Bridge 访问服务端实例。"""
 
+import contextlib
 from collections.abc import Sequence
 from typing import Any
 
 from . import protocol
 from .client import Client
+from .errors import TransportError, WireError
 
 
 class RemoteClient(Client):
@@ -54,4 +56,7 @@ class RemoteClient(Client):
         }
         # 与其它请求一致走 trace，便于客户端侧观察 DETACH 是否发出。
         self._trace(frame)
-        transport.send(frame)
+        # 连接已断时 DETACH 无法送达，服务端会随会话结束统一回收；
+        # close() 不应因此抛异常或中断后续清理。
+        with contextlib.suppress(TransportError, WireError):
+            transport.send(frame)
