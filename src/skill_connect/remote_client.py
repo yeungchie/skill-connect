@@ -48,9 +48,10 @@ class RemoteClient(Client):
         transport = self._injected if self._injected is not None else self._ssh
         if transport is None or self._closed:
             return
-        transport.send(
-            {
-                "type": protocol.DETACH,
-                "instance": instance.display,
-            }
-        )
+        frame = {
+            "type": protocol.DETACH,
+            "instance": instance.display,
+        }
+        # 与其它请求一致走 trace，便于客户端侧观察 DETACH 是否发出。
+        self._trace(frame)
+        transport.send(frame)
