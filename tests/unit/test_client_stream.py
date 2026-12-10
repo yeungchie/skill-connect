@@ -4,7 +4,7 @@ from typing import Any
 import pytest
 
 from skill_connect import protocol
-from skill_connect.client import Client, RemoteRef, SessionInfo
+from skill_connect.client import Client, Instance, RemoteRef, SessionInfo
 from skill_connect.errors import InstanceGone, ProtocolError, SessionGone, exception_for
 from skill_connect.refs import BoundSymbol, SkillTable, Symbol
 
@@ -58,6 +58,21 @@ def test_client_keeps_alias_and_hostname_distinct() -> None:
     assert by_hostname.alias is None
     assert by_hostname.hostname == "192.0.2.10"
     assert by_hostname.is_local is False
+
+
+def test_active_instances_is_a_live_registry_snapshot(tmp_path) -> None:
+    client = Client.local(runtime=tmp_path)
+    assert client.active_instances() == ()
+
+    first = Instance(client, "AAAA0001")
+    second = Instance(client, "BBBB0002")
+    assert client.active_instances() == (first, second)
+
+    first.close()
+    assert client.active_instances() == (second,)
+
+    client.close()
+    assert client.active_instances() == ()
 
 
 def test_session_instance_delegates_to_client() -> None:

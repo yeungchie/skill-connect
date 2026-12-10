@@ -199,6 +199,9 @@ class Client:
         self._local: dict[str, LocalTransport] = {}
         self._instances: weakref.WeakSet[Instance] = weakref.WeakSet()
         self._instances_lock = threading.Lock()
+        self._bind_lock = threading.RLock()
+        # 当前活跃的 Instance，按 code 索引；remote 模式最多一个，local 可多个。
+        self._active: dict[str, Instance] = {}
         self._session_id: str | None = None
         self._closed = False
         self.trace: Callable[[dict[str, Any]], None] | None = None
@@ -476,10 +479,18 @@ class Client:
     def _register_instance(self, instance: "Instance") -> None:
         with self._instances_lock:
             self._instances.add(instance)
+        with self._bind_lock:
+            self._active[instance.code] = instance
 
     def _instance_snapshot(self) -> list["Instance"]:
         with self._instances_lock:
             return list(self._instances)
+
+    def active_instances(self) -> tuple["Instance", ...]:
+        """返回当前活跃 Instance 的不可变快照。"""
+
+        with self._bind_lock:
+            return tuple(instance for instance in self._active.values() if not instance._closed)
 
     # ---------- reference release ----------
 
@@ -580,6 +591,8 @@ class Client:
         # 先关闭所有 Instance（含各自的数据连接与待释放引用），再清理注册表。
         for instance in self._instance_snapshot():
             instance.close()
+        with self._bind_lock:
+            self._active.clear()
         with self._transports_lock:
             transports = list(self._transports.values())
             self._transports.clear()
@@ -1079,6 +1092,9 @@ class Instance:
         with contextlib.suppress(Exception):
             self.flush_releases()
         self._closed = True
+        with self.client._bind_lock:
+            if self.client._active.get(self.code) is self:
+                self.client._active.pop(self.code, None)
         transport = self._transport_obj
         self._transport_obj = None
         if transport is not None and self.client.instance_concurrency:

@@ -75,6 +75,14 @@ class AmbiguousInstance(SkillConnectError):
     code = "AMBIGUOUS_INSTANCE"
 
 
+class ClientClosed(SkillConnectError):
+    code = "CLIENT_CLOSED"
+
+
+class InstanceAlreadyActive(SkillConnectError):
+    code = "INSTANCE_ALREADY_ACTIVE"
+
+
 class NamespaceNotFound(SkillConnectError):
     code = "NAMESPACE_NOT_FOUND"
 
@@ -162,6 +170,8 @@ _BY_CODE: dict[str, type[SkillConnectError]] = {
         InstanceGone,
         InstanceNotFound,
         AmbiguousInstance,
+        ClientClosed,
+        InstanceAlreadyActive,
         NamespaceNotFound,
         SkillError,
         SkillEvalError,
