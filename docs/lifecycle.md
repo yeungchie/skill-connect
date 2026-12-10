@@ -31,10 +31,11 @@
 - `inst.exec()` 返回 `Result`，错误码为 `INSTANCE_GONE`；`raise_for_status()` 抛
   `InstanceGone`。结构化接口（`inst.namespace().function` /
   `inst.namespace().variable` / `SkillObject` 操作）在内部直接抛该异常。
-- 开启 `instance_concurrency=True` 后，每个 `Instance` 拥有独立的 transport/session
-  与请求锁；不同实例并行，同一实例串行。`Instance.close()` 只关闭自己的连接，
-  `Client.close()` 关闭全部实例并使在途请求以 `SessionGone` 失败。远程模式还会为
-  `sessions()` / label 发现保留一条独立控制连接。
+- 非 local 的 `Client` 只有一条 SSH/Bridge/session，同时最多一个活跃 `Instance`；
+  `Instance.close()` 发送 `DETACH` 丢弃对应 AgentLink，不关闭 SSH，Client 仍可绑定
+  下一个实例。`Client.close()` 关闭整条 SSH，并使在途请求以 `SessionGone` 失败。
+- local 的 `Client` 为每个 code 建立独立 transport，可同时绑定多个实例；关闭一个
+  Instance 只关闭它自己的本地 socket。
 
 ## 无头解释器的 IPC 泵
 

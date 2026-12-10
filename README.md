@@ -241,6 +241,11 @@ with Client.by_alias("eda-01", user="B") as client:
 三个入口构造，不再直接调用 `Client(...)`。
 `Client` 与 `Instance` 都支持 `with`，退出时自动调用 `close()`。
 
+非 local 的 `Client` 只有一条 SSH，同时最多绑定一个活跃 `Instance`；需要切换实例时
+先 `inst.close()`，Client 会保留 SSH 供下一次绑定。需要同时操作多个远程实例时，
+创建多个 `Client`。local 模式下每个实例一条本地 Agent socket，可以同时绑定多个。
+`Client.active_instances()` 返回当前活跃实例的 tuple 快照。
+
 `inst.namespace` 是访问器的唯一入口：`inst.namespace()` 是全局作用域，
 `inst.namespace.ycGeom`（等价于 `inst.namespace("ycGeom")` / `inst.namespace["ycGeom"]`）
 是命名空间作用域；两者都提供 `.function` / `.variable` / `.plist` / `.dpl`。
@@ -325,9 +330,11 @@ CLI 的 `exec` 子命令是原始 SKILL 调试入口，不作为日常 API 使�
   `skill-connect server add ... --inline 65536` 可把该值写进配置；
 - 三个构造入口也接受 `chunk=131072`，控制分块传输的单块大小（默认 64 KiB，范围 4 KiB–512 KiB）；
   `skill-connect server add ... --chunk 131072` 可把该值写进配置；
-- 三个构造入口都接受 `instance_concurrency=True`：每个 `Instance` 使用独立的数据连接，
-  不同实例可并行；远程模式另保留一条控制连接用于 `sessions()` / label 发现。
-  默认 `False` 保持共享单连接；开启后资源数为 N 条实例连接 + 1 条控制连接。
+- 非 local：一个 Client 一条 SSH、最多一个活跃 Instance；远程切换实例时发送 `DETACH`，
+  Bridge 丢弃旧 AgentLink，Client 和 SSH 保持可用；
+- local：一个 Client 可以同时绑定多个 code，每个 code 一条本地 Agent socket；
+- `Client.sessions()` 每次重新查询；`Client.instance(code/label)` 与
+  `SessionInfo.instance()` 都会在绑定前重新查询并校验当前存活实例；
 - `skill-connect.toml` 由 `skill-connect init` 生成，后续在当前目录及其父目录中查找；
 - 服务端不上传或安装客户端第三方依赖；客户端不上传服务端文件。
 
