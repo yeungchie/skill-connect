@@ -16,12 +16,10 @@ class LocalClient(Client):
         runtime: str | os.PathLike[str] | None = None,
         inline: int | None = None,
         chunk: int | None = None,
-        instance_concurrency: bool = False,
     ) -> None:
         super().__init__(
             _local=True,
             runtime=runtime,
             inline=inline,
             chunk=chunk,
-            instance_concurrency=instance_concurrency,
         )

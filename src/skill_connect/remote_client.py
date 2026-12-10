@@ -24,7 +24,6 @@ class RemoteClient(Client):
         remote_command: str | None = None,
         inline: int | None = None,
         chunk: int | None = None,
-        instance_concurrency: bool = False,
         _transport: Any | None = None,
     ) -> None:
         super().__init__(
@@ -38,7 +37,6 @@ class RemoteClient(Client):
             remote_command=remote_command,
             inline=inline,
             chunk=chunk,
-            instance_concurrency=instance_concurrency,
             _local=False,
             _transport=_transport,
         )

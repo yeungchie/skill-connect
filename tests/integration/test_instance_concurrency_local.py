@@ -50,7 +50,7 @@ def _wait_line(ciw: FakeCiw, prefix: str, timeout: float = 5.0) -> None:
 def test_local_instances_run_in_parallel(tmp_path: Path) -> None:
     agent_a, ciw_a = _start_agent(tmp_path, "AAAA0001")
     agent_b, ciw_b = _start_agent(tmp_path, "BBBB0002")
-    client = Client.local(runtime=tmp_path, instance_concurrency=True)
+    client = Client.local(runtime=tmp_path)
     results: list[int] = []
     errors: list[BaseException] = []
     try:
@@ -90,7 +90,7 @@ def test_local_instances_run_in_parallel(tmp_path: Path) -> None:
 
 def test_local_client_close_fails_in_flight_request(tmp_path: Path) -> None:
     agent, ciw = _start_agent(tmp_path, "AAAA0001")
-    client = Client.local(runtime=tmp_path, instance_concurrency=True)
+    client = Client.local(runtime=tmp_path)
     errors: list[BaseException] = []
     try:
         instance = client.instance("AAAA0001")
@@ -120,7 +120,7 @@ def test_local_client_close_fails_in_flight_request(tmp_path: Path) -> None:
 def test_local_instance_close_only_affects_its_own_session(tmp_path: Path) -> None:
     agent_a, ciw_a = _start_agent(tmp_path, "AAAA0001")
     agent_b, ciw_b = _start_agent(tmp_path, "BBBB0002")
-    client = Client.local(runtime=tmp_path, instance_concurrency=True)
+    client = Client.local(runtime=tmp_path)
     errors: list[BaseException] = []
     try:
         inst_a = client.instance("AAAA0001")

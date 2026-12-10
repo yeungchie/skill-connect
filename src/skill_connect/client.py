@@ -156,7 +156,6 @@ class Client:
         runtime: str | os.PathLike[str] | None = None,
         inline: int | None = None,
         chunk: int | None = None,
-        instance_concurrency: bool = False,
         _local: bool | None = None,
         _transport: Transport | None = None,
         **kwargs: Any,
@@ -190,17 +189,12 @@ class Client:
         self._runtime = default_runtime_dir() if runtime is None else local_path(runtime)
         self.inline = protocol.clamp_inline_budget(inline)
         self.chunk = protocol.clamp_chunk_size(chunk)
-        self.instance_concurrency = bool(instance_concurrency)
         self._ssh: Transport | None = None
         self._injected = _transport
         self._injected_ready = False
-        self._control: Transport | None = None
-        self._control_lock = threading.RLock()
         self.server_version: str | None = None
-        # Instance 级并发模式下，每个 code 的数据连接独立注册；关闭时统一回收。
-        self._transports: dict[str, Transport] = {}
-        self._transports_lock = threading.RLock()
         self._local: dict[str, LocalTransport] = {}
+        self._local_lock = threading.RLock()
         self._instances: weakref.WeakSet[Instance] = weakref.WeakSet()
         self._instances_lock = threading.Lock()
         self._bind_lock = threading.RLock()
@@ -217,7 +211,6 @@ class Client:
         runtime: str | os.PathLike[str] | None = None,
         inline: int | None = None,
         chunk: int | None = None,
-        instance_concurrency: bool = False,
     ) -> "LocalClient":
         """本机模式：直接访问同一台机器上的 Agent，不建立 SSH 连接。"""
         from .local_client import LocalClient
@@ -226,7 +219,6 @@ class Client:
             runtime=runtime,
             inline=inline,
             chunk=chunk,
-            instance_concurrency=instance_concurrency,
         )
 
     @classmethod
@@ -242,7 +234,6 @@ class Client:
         remote_command: str | None = None,
         inline: int | None = None,
         chunk: int | None = None,
-        instance_concurrency: bool = False,
     ) -> "RemoteClient":
         """按 ``~/.ssh/config`` 中的 Host 别名连接。"""
         from .remote_client import RemoteClient
@@ -257,7 +248,6 @@ class Client:
             remote_command=remote_command,
             inline=inline,
             chunk=chunk,
-            instance_concurrency=instance_concurrency,
         )
 
     @classmethod
@@ -273,7 +263,6 @@ class Client:
         remote_command: str | None = None,
         inline: int | None = None,
         chunk: int | None = None,
-        instance_concurrency: bool = False,
     ) -> "RemoteClient":
         """按字面主机名或 IP 连接，不把它当 ssh 别名解析。"""
         from .remote_client import RemoteClient
@@ -288,7 +277,6 @@ class Client:
             remote_command=remote_command,
             inline=inline,
             chunk=chunk,
-            instance_concurrency=instance_concurrency,
         )
 
     @classmethod
@@ -298,7 +286,6 @@ class Client:
         *,
         inline: int | None = None,
         chunk: int | None = None,
-        instance_concurrency: bool = False,
     ) -> Self:
         """内部/测试用：注入已经建立的 transport，不再创建新连接。"""
         return cls(
@@ -306,7 +293,6 @@ class Client:
             _local=False,
             inline=inline,
             chunk=chunk,
-            instance_concurrency=instance_concurrency,
         )
 
     # ---------- connection ----------
@@ -358,34 +344,9 @@ class Client:
         return transport
 
     def _control_transport(self) -> Transport:
-        """远程模式的控制连接。
+        """sessions() 使用的连接；远程 Client 只有一条 SSH。"""
 
-        默认（非 Instance 并发）沿用原来的单一连接；开启实例并发后，
-        ``sessions()`` / label 发现使用独立控制连接，不占用任何实例的数据连接。
-        """
-
-        if not self.instance_concurrency:
-            return self._remote()
-        if self._closed:
-            raise SessionGone("client is closed")
-        if self._injected is not None:
-            # 测试可把注入连接当控制连接；数据连接由 _make_data_transport 提供。
-            if not self._injected_ready:
-                self._handshake(self._injected)
-                self._injected_ready = True
-            return self._injected
-        if self._control is not None:
-            return self._control
-        with self._control_lock:
-            if self._control is None:
-                transport = self._make_remote_transport()
-                try:
-                    self._handshake(transport)
-                except Exception:
-                    transport.close()
-                    raise
-                self._control = transport
-            return self._control
+        return self._remote()
 
     def _handshake(self, transport: Transport) -> dict[str, Any]:
         hello = {
@@ -418,69 +379,29 @@ class Client:
             self.trace(frame)
 
     def _transport_for(self, code: str) -> Transport:
-        """兼容路径：默认模式下所有 Instance 共享同一数据连接。"""
+        """返回指定实例使用的 transport。"""
 
         if not self.is_local:
             return self._remote()
         key = normalize_code(code)
-        transport = self._local.get(key)
-        if transport is None:
-            transport = LocalTransport(key, runtime=self._runtime)
-            self._handshake(transport)
-            self._local[key] = transport
-        return transport
-
-    def _make_data_transport(self, code: str) -> Transport:
-        """为 Instance 并发模式建立一个独立数据连接。"""
-
-        if self.is_local:
-            return LocalTransport(code, runtime=self._runtime)
-        if self._injected is not None:
-            raise TransportError(
-                "instance_concurrency cannot create multiple data transports "
-                "from a single injected transport"
-            )
-        return self._make_remote_transport()
+        with self._local_lock:
+            transport = self._local.get(key)
+            if transport is None:
+                transport = LocalTransport(key, runtime=self._runtime)
+                self._handshake(transport)
+                self._local[key] = transport
+            return transport
 
     def _transport_for_instance(self, instance: "Instance") -> Transport:
-        if not self.instance_concurrency:
-            transport = self._transport_for(instance.code)
-            instance._transport_obj = transport
-            instance._session_id = self._session_id
-            return transport
-        if self._closed or instance._closed:
-            raise SessionGone("instance is closed")
-        code = instance.code
-        with self._transports_lock:
-            transport = self._transports.get(code)
-            if transport is not None:
-                instance._transport_obj = transport
-                return transport
-
-        transport = self._make_data_transport(code)
-        try:
-            reply = self._handshake(transport)
-            with self._transports_lock:
-                if self._closed or instance._closed:
-                    raise SessionGone("instance is closed")
-                existing = self._transports.get(code)
-                if existing is not None:
-                    # 两个线程同时懒建时只保留先注册的连接。
-                    transport.close()
-                    instance._transport_obj = existing
-                    return existing
-                self._transports[code] = transport
-                instance._transport_obj = transport
-                instance._session_id = reply.get("session_id")
-                return transport
-        except Exception:
-            transport.close()
-            raise
+        transport = self._transport_for(instance.code)
+        instance._transport_obj = transport
+        instance._session_id = self._session_id
+        return transport
 
     def _close_instance_transport(self, code: str, transport: Transport) -> None:
-        with self._transports_lock:
-            if self._transports.get(code) is transport:
-                self._transports.pop(code, None)
+        with self._local_lock:
+            if self._local.get(code) is transport:
+                self._local.pop(code, None)
         transport.close()
 
     def _register_instance(self, instance: "Instance") -> None:
@@ -600,17 +521,11 @@ class Client:
             instance.close()
         with self._bind_lock:
             self._active.clear()
-        with self._transports_lock:
-            transports = list(self._transports.values())
-            self._transports.clear()
-        for transport in transports:
+        with self._local_lock:
+            local_transports = list(self._local.values())
+            self._local.clear()
+        for transport in local_transports:
             transport.close()
-        for transport in self._local.values():
-            transport.close()
-        self._local.clear()
-        if self._control is not None:
-            self._control.close()
-            self._control = None
         if self._injected is not None:
             self._injected.close()
             self._injected = None
@@ -631,8 +546,7 @@ class Instance:
         self.code = normalize_code(code)
         self.display = protocol.display_code(self.code)
         self.label = label
-        # 同一 Instance 的请求、上传与 namespace 缓存共用这把可重入锁；
-        # 不同 Instance 在开启 instance_concurrency 后各自持有独立连接，可并行。
+        # 同一 Instance 的请求、上传与 namespace 缓存共用这把可重入锁。
         self._lock = threading.RLock()
         self._closed = False
         self._transport_obj: Transport | None = None
@@ -1088,9 +1002,8 @@ class Instance:
     def close(self) -> None:
         """释放该 Instance 独占的数据连接与待释放引用。
 
-        默认模式下连接由 Client 共享，这里只清理本地状态；开启
-        ``instance_concurrency`` 后每个 Instance 拥有自己的连接，关闭会同时
-        让该连接上的在途请求以 ``SessionGone`` 失败。
+        远程模式下连接由 Client 共享，这里只清理本地状态；本地模式下每个
+        Instance 拥有自己的 Agent socket，关闭会让该连接上的在途请求失败。
         """
 
         if self._closed:
@@ -1104,7 +1017,7 @@ class Instance:
                 self.client._active.pop(self.code, None)
         transport = self._transport_obj
         self._transport_obj = None
-        if transport is not None and self.client.instance_concurrency:
+        if transport is not None and self.client.is_local:
             self.client._close_instance_transport(self.code, transport)
         with self._release_lock:
             self._releases.clear()
