@@ -6,7 +6,9 @@ import pytest
 from skill_connect import protocol
 from skill_connect.client import Client, Instance, RemoteRef, SessionInfo
 from skill_connect.errors import InstanceGone, ProtocolError, SessionGone, exception_for
+from skill_connect.local_client import LocalClient
 from skill_connect.refs import BoundSymbol, SkillTable, Symbol
+from skill_connect.remote_client import RemoteClient
 
 
 class ScriptedTransport:
@@ -58,6 +60,14 @@ def test_client_keeps_alias_and_hostname_distinct() -> None:
     assert by_hostname.alias is None
     assert by_hostname.hostname == "192.0.2.10"
     assert by_hostname.is_local is False
+
+
+def test_client_factories_return_concrete_classes() -> None:
+    assert isinstance(Client.local(), LocalClient)
+    assert isinstance(Client.by_alias("eda7"), RemoteClient)
+    assert isinstance(Client.by_hostname("192.0.2.10"), RemoteClient)
+    assert LocalClient.allow_multiple_instances is True
+    assert RemoteClient.allow_multiple_instances is False
 
 
 def test_active_instances_is_a_live_registry_snapshot(tmp_path) -> None:

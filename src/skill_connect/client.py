@@ -10,7 +10,7 @@ import weakref
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from . import protocol
 from .convert import from_wire, to_wire
@@ -41,6 +41,10 @@ from .objects import (
 from .refs import BoundSymbol, SkillList, SkillTable, Symbol, WireRef, XferRef
 from .transport import LocalTransport, ParamikoTransport, SSHTransport, Transport
 from .transport.local import default_runtime_dir, list_instances, normalize_code
+
+if TYPE_CHECKING:
+    from .local_client import LocalClient
+    from .remote_client import RemoteClient
 
 
 @dataclass
@@ -214,10 +218,11 @@ class Client:
         inline: int | None = None,
         chunk: int | None = None,
         instance_concurrency: bool = False,
-    ) -> Self:
+    ) -> "LocalClient":
         """本机模式：直接访问同一台机器上的 Agent，不建立 SSH 连接。"""
-        return cls(
-            _local=True,
+        from .local_client import LocalClient
+
+        return LocalClient(
             runtime=runtime,
             inline=inline,
             chunk=chunk,
@@ -238,10 +243,12 @@ class Client:
         inline: int | None = None,
         chunk: int | None = None,
         instance_concurrency: bool = False,
-    ) -> Self:
+    ) -> "RemoteClient":
         """按 ``~/.ssh/config`` 中的 Host 别名连接。"""
-        return cls(
-            _alias=alias,
+        from .remote_client import RemoteClient
+
+        return RemoteClient(
+            alias=alias,
             user=user,
             password=password,
             key=key,
@@ -251,7 +258,6 @@ class Client:
             inline=inline,
             chunk=chunk,
             instance_concurrency=instance_concurrency,
-            _local=False,
         )
 
     @classmethod
@@ -268,10 +274,12 @@ class Client:
         inline: int | None = None,
         chunk: int | None = None,
         instance_concurrency: bool = False,
-    ) -> Self:
+    ) -> "RemoteClient":
         """按字面主机名或 IP 连接，不把它当 ssh 别名解析。"""
-        return cls(
-            _hostname=hostname,
+        from .remote_client import RemoteClient
+
+        return RemoteClient(
+            hostname=hostname,
             user=user,
             password=password,
             key=key,
@@ -281,7 +289,6 @@ class Client:
             inline=inline,
             chunk=chunk,
             instance_concurrency=instance_concurrency,
-            _local=False,
         )
 
     @classmethod
