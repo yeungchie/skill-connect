@@ -17,8 +17,19 @@ class ScriptedTransport:
         self.sent: list[dict[str, Any]] = []
 
     def send(self, message: dict[str, Any]) -> None:
-        index = len(self.sent)
+        # LIST 由 Client.instance 的绑定校验自动发送，不占用脚本响应的序号。
+        index = len([item for item in self.sent if item.get("type") != protocol.LIST])
         self.sent.append(message)
+        if message.get("type") == protocol.LIST:
+            self.messages.insert(
+                0,
+                {
+                    "type": protocol.LIST_RESULT,
+                    "request_id": message.get("request_id"),
+                    "instances": [{"instance_id": "ABCD2345", "label": "main#1"}],
+                },
+            )
+            return
         for queued in self.messages:
             if queued.get("_req") == index:
                 queued.pop("_req")
@@ -85,6 +96,22 @@ def test_active_instances_is_a_live_registry_snapshot(tmp_path) -> None:
     assert client.active_instances() == ()
 
 
+def test_instance_binds_by_label_and_session_requeries_sessions() -> None:
+    client, transport = _client()
+    instance = client.instance(label="main#1")
+    assert instance.code == "ABCD2345"
+
+    session = client.sessions()[0]
+    assert session.instance() is instance
+
+    assert [item["type"] for item in transport.sent] == [
+        protocol.HELLO,
+        protocol.LIST,
+        protocol.LIST,
+        protocol.LIST,
+    ]
+
+
 def test_session_instance_delegates_to_client() -> None:
     class FakeClient:
         def __init__(self) -> None:
@@ -113,7 +140,7 @@ def test_client_context_manager_closes() -> None:
 
 def test_instance_close_is_reserved_hook() -> None:
     # 目前 Instance 不持有连接/引用，close() 是留给 Instance 级并发的释放钩子。
-    client = Client.local()
+    client, _ = _client()
     try:
         inst = client.instance("ABCD-2345")
         inst.close()
@@ -123,7 +150,7 @@ def test_instance_close_is_reserved_hook() -> None:
 
 
 def test_instance_context_manager_closes_instance() -> None:
-    client = Client.local()
+    client, _ = _client()
     try:
         with client.instance("ABCD-2345") as inst:
             assert inst.code == "ABCD2345"

@@ -18,6 +18,8 @@ from .errors import (
     AmbiguousInstance,
     ArgTooLarge,
     BusyError,
+    ClientClosed,
+    InstanceAlreadyActive,
     InstanceNotFound,
     ProtocolError,
     SessionGone,
@@ -141,6 +143,8 @@ class Client:
     ``Client.by_hostname()`` 三个构造入口，避免用户直接组合
     alias/hostname/local 这些互斥参数。
     """
+
+    allow_multiple_instances = False
 
     def __init__(
         self,
@@ -461,16 +465,54 @@ class Client:
         return sessions
 
     def instance(self, code: str | None = None, *, label: str | None = None) -> "Instance":
-        if code is not None:
-            return Instance(self, normalize_code(code), label=None)
-        if label is None:
+        if code is None and label is None:
             raise TypeError("instance() needs code or label")
-        matches = [item for item in self.sessions() if item.label == label]
-        if not matches:
-            raise InstanceNotFound(f"no instance with label {label!r}")
-        if len(matches) > 1:
-            raise AmbiguousInstance(f"{len(matches)} instances share label {label!r}; use the code")
-        return Instance(self, matches[0].code, label=matches[0].label)
+
+        with self._bind_lock:
+            if self._closed:
+                raise ClientClosed("client is closed")
+
+            if code is not None:
+                key = normalize_code(code)
+                existing = self._active.get(key)
+                self._reject_other_active(key)
+                sessions = self.sessions()
+                matches = [item for item in sessions if item.code == key]
+                if not matches:
+                    raise InstanceNotFound(f"no live instance matched code {code!r}")
+                if len(matches) > 1:
+                    raise AmbiguousInstance(f"{len(matches)} instances share code {key!r}")
+                if existing is not None and not existing._closed:
+                    return existing
+                return self._bind_session(matches[0])
+
+            sessions = self.sessions()
+            matches = [item for item in sessions if item.label == label]
+            if not matches:
+                raise InstanceNotFound(f"no live instance matched label {label!r}")
+            if len(matches) > 1:
+                raise AmbiguousInstance(
+                    f"{len(matches)} instances share label {label!r}; use the code"
+                )
+            session = matches[0]
+            existing = self._active.get(session.code)
+            if existing is not None and not existing._closed:
+                return existing
+            self._reject_other_active(session.code)
+            return self._bind_session(session)
+
+    def _reject_other_active(self, code: str) -> None:
+        if self.allow_multiple_instances or not self._active:
+            return
+        active = next(iter(self._active.values()))
+        if active.code == code:
+            return
+        raise InstanceAlreadyActive(
+            f"client already has active instance {active.code!r}; close it before binding {code!r}"
+        )
+
+    def _bind_session(self, session: SessionInfo) -> "Instance":
+        return Instance(self, session.code, label=session.label)
 
     # ---------- protocol helpers ----------
 

@@ -3,9 +3,11 @@ import threading
 import time
 from typing import Any
 
+import pytest
+
 from skill_connect import protocol
 from skill_connect.client import Client
-from skill_connect.errors import ConnectionClosed, SessionGone
+from skill_connect.errors import ConnectionClosed, InstanceAlreadyActive, SessionGone
 
 
 class GateTransport:
@@ -22,7 +24,10 @@ class GateTransport:
         self.session_id = session_id
         self.block_exec = block_exec
         self.value = value
-        self.sessions = sessions or []
+        self.sessions = sessions or [
+            {"instance_id": "AAAA0001", "label": "main#1"},
+            {"instance_id": "BBBB0002", "label": "main#2"},
+        ]
         self.sent: list[dict[str, Any]] = []
         self.inbox: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self.started = threading.Event()
@@ -100,11 +105,17 @@ def test_remote_client_reuses_one_transport() -> None:
     client = Client._for_transport(transport)
 
     first = client.instance("AAAA0001")
+    with pytest.raises(InstanceAlreadyActive):
+        client.instance("BBBB0002")
+    first.close()
     second = client.instance("BBBB0002")
 
-    assert first._transport() is transport
     assert second._transport() is transport
-    assert [item["type"] for item in transport.sent] == [protocol.HELLO]
+    assert [item["type"] for item in transport.sent] == [
+        protocol.HELLO,
+        protocol.LIST,
+        protocol.LIST,
+    ]
 
 
 def test_same_instance_requests_are_serialized() -> None:
@@ -120,7 +131,11 @@ def test_same_instance_requests_are_serialized() -> None:
         assert transport.started.wait(1.0)
         second.start()
         time.sleep(0.1)
-        assert [item["type"] for item in transport.sent] == [protocol.HELLO, protocol.EXEC]
+        assert [item["type"] for item in transport.sent] == [
+            protocol.HELLO,
+            protocol.LIST,
+            protocol.EXEC,
+        ]
         transport.release.set()
         first.join(2.0)
         second.join(2.0)
@@ -155,7 +170,11 @@ def test_instance_close_keeps_remote_transport_open() -> None:
         assert instance.exec("1").value == 3
         instance.close()
         assert not transport.closed.is_set()
-        assert [item["type"] for item in transport.sent] == [protocol.HELLO, protocol.EXEC]
+        assert [item["type"] for item in transport.sent] == [
+            protocol.HELLO,
+            protocol.LIST,
+            protocol.EXEC,
+        ]
     finally:
         client.close()
     assert transport.closed.is_set()
