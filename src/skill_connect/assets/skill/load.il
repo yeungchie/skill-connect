@@ -12,7 +12,7 @@ ycNamespace::AssertFunction('Path "skill-connect: skill-oo pathlib module is not
 ; CurrentFile 只在加载期间有效，先取一次；Path->load 自带存在性预检。
 ; 用 absolute 而不是 resolve：保留调用方给的符号链接路径。
 let((t_dir)
-    t_dir = ycPathLib::CurrentFile()->absolute()->parent()
+    t_dir = ycPathLib::CurrentFile()->expandUser()->absolute()->parent()
     ycNamespace::AssertFunction('Encode "skill-connect: skill-oo json module is not loaded" ?namespace "ycJson")
     ycNamespace::AssertVariable('Missing "skill-connect: skill-oo codec module is not loaded" ?namespace "ycCodec")
     ycNamespace::AssertFunction('CreateJob "skill-connect: skill-oo subprocess module is not loaded" ?namespace "ycSubProcess")
