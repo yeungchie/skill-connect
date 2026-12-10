@@ -372,5 +372,6 @@ Agent 的 `HELLO`，`chunk` 走同一条路径；因此客户端 `HELLO` 不会�
 
 已实现：内联与分块结果、`$ref` / `$xfer` / `$arg`、`ARG_*` 上传、`OP`、`RELEASE_BATCH`、
 `SkillObject`、`SkillList` 活列表、`inst.namespace`、`inst.namespace().function` / `inst.namespace().variable`、`SkillPlist`、`DPL`、队列/busy/uncertain 回执、实例失联快速失败。
-真实 GUI CIW 等遗留项见 `docs/leftovers.md`。
+单远程实例模型（一条 SSH / `DETACH`）已在真实 GUI CIW 完成验收；其余遗留项见
+`docs/leftovers.md`。
 
