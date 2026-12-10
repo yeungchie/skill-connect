@@ -135,6 +135,7 @@ addToNamespace("ycSkillConnect"
         _ycSkillConnectStatusId
         _ycSkillConnectStatusReply
         _ycSkillConnectScript
+        _ycSkillConnectFile
     ))
 )
 

@@ -1,5 +1,8 @@
 useNamespace("ycSkillConnect")
 
+; CurrentFile 只在加载期间可用；在文件最前面取一次，供默认脚本路径推断。
+_ycSkillConnectFile = ycPathLib::CurrentFile()->absolute()
+
 ; 重新加载时保留旧 Agent 的句柄，避免同一 CIW 里留下无法管理的孤儿进程。
 unless(boundp('_ycSkillConnectJob)
     _ycSkillConnectJob = nil
@@ -209,14 +212,16 @@ procedure(_CiwPid()  ; -> str
 
 
 procedure(_AbsPath(t_path "t")  ; -> str
-    ; 展开用户目录并把路径规范为绝对路径。
+    ; 展开用户目录并转为绝对路径。
     ;
     ; **参数**
     ;   t_path  (str) - 用户提供的脚本、runtime 或日志路径
     ;
     ; **返回**
     ;   (str) - 可直接传给 subprocess 的绝对路径
-    ycPathLib::Path(t_path)->expandUser()->resolve()->str()
+    ; absolute 而不是 resolve：保留用户给出的符号链接路径（例如
+    ; ~/.skill-connect/server/run-agent.sh 需要让脚本自己看到这一层链接）。
+    ycPathLib::Path(t_path)->expandUser()->absolute()->str()
 )
 
 
@@ -272,7 +277,7 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
         when(script_path && script_path != ""
             script_path = _AbsPath(script_path)
         )
-        unless(script_path && script_path != "" && isFile(script_path)
+        unless(script_path && script_path != "" && ycPathLib::Path(script_path)->isFile()
             error(
                 "ycSkillConnect::Start: run-agent.sh not found at %A; run skill-connect-server install or set SKILL_CONNECT_AGENT_SCRIPT"
                 script_path
@@ -471,7 +476,7 @@ let((script_path)
         script_path = _AbsPath(script_path)
     else
         ; src/bootstrap.il -> src -> skill -> assets，run-agent.sh 与 skill/ 同级。
-        script_path = ycPathLib::Path(get_filename(piport))->expandUser()->resolve()->parent()->parent()->parent()->join("run-agent.sh")->str()
+        script_path = _ycSkillConnectFile->parent()->parent()->parent()->join("run-agent.sh")->str()
     )
     _ycSkillConnectScript = script_path
 )
