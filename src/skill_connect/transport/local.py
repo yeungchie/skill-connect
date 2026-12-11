@@ -2,34 +2,20 @@
 
 import contextlib
 import json
-import os
 import queue
 import socket
 import threading
 from pathlib import Path
 from typing import Any
 
-from .. import protocol
+from .. import _runtime, protocol
 from ..errors import InstanceNotFound, SessionGone
 from ._pump import ReaderPump
 
-
-def default_runtime_dir() -> Path:
-    override = os.environ.get("SKILL_CONNECT_RUNTIME_DIR")
-    if override:
-        return Path(override)
-    xdg = os.environ.get("XDG_RUNTIME_DIR")
-    if xdg:
-        return Path(xdg) / "skill-connect"
-    uid = os.getuid() if hasattr(os, "getuid") else 0
-    run_user = Path(f"/run/user/{uid}")
-    if run_user.is_dir() and os.access(run_user, os.W_OK):
-        return run_user / "skill-connect"
-    return Path(f"/tmp/skill-connect-{uid}")
-
-
-def normalize_code(code: str) -> str:
-    return code.replace("-", "").replace(" ", "").upper()
+# 保持原有名字，client.py 与测试不需要跟着换导入。
+default_runtime_dir = _runtime.runtime_dir
+normalize_code = _runtime.normalize_code
+list_instances = _runtime.read_instances
 
 
 def read_instance(code: str, runtime: Path | None = None) -> dict[str, Any]:
@@ -42,22 +28,6 @@ def read_instance(code: str, runtime: Path | None = None) -> dict[str, Any]:
     except (OSError, json.JSONDecodeError) as exc:
         raise SessionGone(f"instance registry entry is unreadable: {path}") from exc
     return data
-
-
-def list_instances(runtime: Path | None = None) -> list[dict[str, Any]]:
-    runtime = runtime or default_runtime_dir()
-    directory = runtime / "instances"
-    if not directory.is_dir():
-        return []
-    entries: list[dict[str, Any]] = []
-    for path in sorted(directory.glob("*.json")):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        data.setdefault("instance_id", path.stem)
-        entries.append(data)
-    return entries
 
 
 class LocalTransport:

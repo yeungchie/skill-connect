@@ -6,7 +6,6 @@ other frame to the Agent that owns the requested instance.
 
 import argparse
 import contextlib
-import json
 import os
 import secrets
 import socket
@@ -17,10 +16,11 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 if __package__:
-    from . import protocol, server_config, server_log
+    from . import _runtime, protocol, server_config, server_log
 else:  # pragma: no cover - exercised by `python path/to/bridge.py`
     from importlib import import_module
 
+    _runtime = import_module("_runtime")
     protocol = import_module("protocol")
     server_config = import_module("server_config")
     server_log = import_module("server_log")
@@ -44,77 +44,13 @@ TERMINAL_FRAME_KINDS = {
     "ARG_ABORT",
 }
 
-
-def default_runtime_dir() -> Path:
-    override = os.environ.get("SKILL_CONNECT_RUNTIME_DIR")
-    if override:
-        return Path(override)
-    xdg = os.environ.get("XDG_RUNTIME_DIR")
-    if xdg:
-        return Path(xdg) / "skill-connect"
-    uid = os.getuid() if hasattr(os, "getuid") else 0
-    run_user = Path(f"/run/user/{uid}")
-    if run_user.is_dir() and os.access(run_user, os.W_OK):
-        return run_user / "skill-connect"
-    return Path(f"/tmp/skill-connect-{uid}")
-
-
-def normalize_code(code: str) -> str:
-    return code.replace("-", "").replace(" ", "").upper()
-
-
-def process_start_ticks(pid: int) -> int | None:
-    """Read /proc/<pid>/stat field 22 so a recycled PID is not mistaken for a live one."""
-    try:
-        text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-    except OSError:
-        return None
-    end = text.rfind(")")
-    if end < 0:
-        return None
-    fields = text[end + 2 :].split()
-    try:
-        return int(fields[19])
-    except (IndexError, ValueError):
-        return None
-
-
-def process_alive(pid: int | None, start_ticks: int | None = None) -> bool | None:
-    """Return True/False, or None when the OS does not let us decide.
-
-    ``None`` must be treated as "still alive": a permission or /proc access
-    problem is not evidence that the instance exited.
-    """
-    if pid is None or pid <= 0:
-        return None
-    if os.name == "nt":
-        import ctypes
-
-        handle = ctypes.windll.kernel32.OpenProcess(0x1000, 0, pid)
-        if not handle:
-            # ERROR_ACCESS_DENIED: the process exists but we may not query it.
-            if ctypes.windll.kernel32.GetLastError() == 5:
-                return None
-            return False
-        ctypes.windll.kernel32.CloseHandle(handle)
-        return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return None
-    except OSError:
-        return None
-    if start_ticks is not None:
-        current = process_start_ticks(pid)
-        if current is not None and current != start_ticks:
-            return False
-    return True
-
-
-def pid_alive(pid: int | None) -> bool:
-    return process_alive(pid) is True
+# 共享实现见 _runtime；这里保留原名字，避免调用点和测试跟着改。
+default_runtime_dir = _runtime.runtime_dir
+normalize_code = _runtime.normalize_code
+process_start_ticks = _runtime.process_start_ticks
+process_alive = _runtime.process_alive
+read_instances = _runtime.read_instances
+find_instance = _runtime.find_instance
 
 
 def entry_alive(entry: dict[str, Any]) -> tuple[bool, bool]:
@@ -128,32 +64,6 @@ def entry_alive(entry: dict[str, Any]) -> tuple[bool, bool]:
         _as_int(entry.get("ciw_start_ticks")),
     )
     return agent is not False, ciw is not False
-
-
-def read_instances(runtime: Path) -> list[dict[str, Any]]:
-    directory = runtime / "instances"
-    if not directory.is_dir():
-        return []
-    result: list[dict[str, Any]] = []
-    for path in sorted(directory.glob("*.json")):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        data.setdefault("instance_id", path.stem)
-        result.append(data)
-    return result
-
-
-def find_instance(runtime: Path, code: str) -> dict[str, Any] | None:
-    wanted = normalize_code(code)
-    path = runtime / "instances" / f"{wanted}.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    data.setdefault("instance_id", wanted)
-    return data
 
 
 def connect_socket(address: str) -> socket.socket:

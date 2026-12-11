@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import PROTOCOL_VERSION
+from . import PROTOCOL_VERSION, _runtime
 from . import __version__ as VERSION
 
 MIN_PYTHON = (3, 12)
@@ -48,22 +48,6 @@ def _toml_template(prefix: Path, runtime_dir: Path) -> str:
         "# log_code = true\n"
         f'runtime_dir = "{runtime_dir}"\n'
     )
-
-
-def _runtime_dir() -> Path:
-    """与 Agent/Bridge 的默认解析保持一致，生成实际运行期目录。"""
-
-    override = os.environ.get("SKILL_CONNECT_RUNTIME_DIR")
-    if override:
-        return Path(override).expanduser()
-    xdg = os.environ.get("XDG_RUNTIME_DIR")
-    if xdg:
-        return Path(xdg) / "skill-connect"
-    uid = os.getuid() if hasattr(os, "getuid") else 0
-    run_user = Path(f"/run/user/{uid}")
-    if run_user.is_dir() and os.access(run_user, os.W_OK):
-        return run_user / "skill-connect"
-    return Path(f"/tmp/skill-connect-{uid}")
 
 
 @dataclass(frozen=True)
@@ -370,7 +354,7 @@ def install(
     toml_path = server_dir / TOML_NAME
     toml_created = _ensure_server_toml(
         toml_path,
-        _toml_template(prefix, _runtime_dir()),
+        _toml_template(prefix, _runtime.runtime_dir()),
         file_mode,
     )
 
