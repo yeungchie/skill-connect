@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from .convert import to_wire
 from .errors import SkillConnectError
-from .refs import SkillTable
+from .values import SkillTable
 
 if TYPE_CHECKING:
     import tomlkit

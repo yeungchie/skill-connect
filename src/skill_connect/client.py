@@ -34,17 +34,22 @@ from .errors import (
     WireError,
     exception_for,
 )
-from .objects import (
+from .transport import LocalTransport, ParamikoTransport, SSHTransport, Transport
+from .transport.local import default_runtime_dir, list_instances, normalize_code
+from .values import (
     DPL,
+    BoundSymbol,
     NamespaceCollection,
+    SkillList,
     SkillNamespace,
     SkillObject,
     SkillPlist,
+    SkillTable,
+    Symbol,
+    WireRef,
+    XferRef,
     list2dpl,
 )
-from .refs import BoundSymbol, SkillList, SkillTable, Symbol, WireRef, XferRef
-from .transport import LocalTransport, ParamikoTransport, SSHTransport, Transport
-from .transport.local import default_runtime_dir, list_instances, normalize_code
 
 if TYPE_CHECKING:
     from .local_client import LocalClient

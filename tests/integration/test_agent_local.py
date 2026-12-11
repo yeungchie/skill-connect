@@ -6,7 +6,7 @@ import pytest
 
 from skill_connect.client import Client
 from skill_connect.errors import SkillConnectError, SkillEvalError
-from skill_connect.refs import SkillTable
+from skill_connect.values import SkillTable
 
 
 def test_exec_roundtrip_over_local_transport(stack) -> None:

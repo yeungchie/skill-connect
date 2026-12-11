@@ -11,7 +11,7 @@ import time
 from typing import Any, BinaryIO
 
 from skill_connect.convert import to_wire
-from skill_connect.refs import Symbol, WireRef
+from skill_connect.values import Symbol, WireRef
 
 
 class FakeCiw:

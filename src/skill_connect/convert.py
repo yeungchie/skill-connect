@@ -1,13 +1,13 @@
 """Python <-> wire value conversion.
 
 Wire envelopes are defined in the protocol document; this module implements the
-subset needed by M1 and leaves object references to ``refs.py``.
+subset needed by M1 and leaves object references to the ``values`` package.
 """
 
 import base64
 from typing import Any
 
-from .refs import Opaque, SkillTable, Symbol, WireRef, XferRef
+from .values import Opaque, SkillTable, Symbol, WireRef, XferRef
 
 
 def to_wire(value: Any, *, expand_tables: bool = False) -> Any:

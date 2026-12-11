@@ -14,8 +14,8 @@ from skill_connect.errors import (
     exception_for,
 )
 from skill_connect.local_client import LocalClient
-from skill_connect.refs import BoundSymbol, SkillTable, Symbol
 from skill_connect.remote_client import RemoteClient
+from skill_connect.values import BoundSymbol, SkillTable, Symbol
 
 
 class ScriptedTransport:

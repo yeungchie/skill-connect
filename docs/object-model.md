@@ -87,7 +87,7 @@ table.release()  # 提前释放 $ref；不调用则由对象回收自动批量�
 Python 端也可以直接构造 `SkillTable`，传给 SKILL 后会还原成一个新的原生 table：
 
 ```python
-from skill_connect.refs import SkillTable, Symbol
+from skill_connect.values import SkillTable, Symbol
 
 cfg = SkillTable(
     [

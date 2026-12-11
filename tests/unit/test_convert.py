@@ -5,7 +5,7 @@ import pytest
 from skill_connect._interfaces import InstanceLike
 from skill_connect.convert import from_wire, to_wire
 from skill_connect.errors import TableKeyNotConvertible
-from skill_connect.refs import Opaque, SkillTable, Symbol, WireRef, XferRef
+from skill_connect.values import Opaque, SkillTable, Symbol, WireRef, XferRef
 
 
 def test_wire_roundtrip_scalars() -> None:

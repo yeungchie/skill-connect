@@ -4,8 +4,7 @@ from typing import Any
 import pytest
 
 from skill_connect.errors import ListIndexError, ListValueError
-from skill_connect.objects import SkillObject
-from skill_connect.refs import ListLocation, SkillList, SkillTable, Symbol, WireRef
+from skill_connect.values import ListLocation, SkillList, SkillObject, SkillTable, Symbol, WireRef
 
 
 class FakeInstance:

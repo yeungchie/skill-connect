@@ -6,18 +6,22 @@ from skill_connect.errors import (
     SkillError,
     UnboundVariable,
 )
-from skill_connect.objects import (
+from skill_connect.values import (
     DPL,
+    BoundSymbol,
     DPLAccessor,
     FunctionNamespace,
     NamespaceCollection,
     PlistNamespace,
     SkillObject,
     SkillPlist,
+    SkillTable,
+    Symbol,
     VariableNamespace,
+    WireRef,
+    key_identity,
     list2dpl,
 )
-from skill_connect.refs import BoundSymbol, SkillTable, Symbol, WireRef, key_identity
 
 
 def _dpl_key(value):
