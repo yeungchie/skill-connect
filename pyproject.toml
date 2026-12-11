@@ -20,7 +20,7 @@ full = [
 
 [project.scripts]
 skill-connect = "skill_connect.cli:main"
-skill-connect-server = "skill_connect.server.install:main"
+skill-connect-server = "skill_connect.server:main"
 
 [dependency-groups]
 dev = [

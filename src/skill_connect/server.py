@@ -18,11 +18,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .. import PROTOCOL_VERSION
-from .. import __version__ as VERSION
+from . import PROTOCOL_VERSION
+from . import __version__ as VERSION
 
 MIN_PYTHON = (3, 12)
-ASSETS = Path(__file__).resolve().parent.parent / "assets"
+ASSETS = Path(__file__).resolve().parent / "assets"
 SERVER_DIR_NAME = "server"
 ENTRYPOINT_NAME = "run-python.sh"
 TOML_NAME = "server.toml"
@@ -530,3 +530,7 @@ def main(argv: list[str] | None = None) -> int:
         print(load_line())
         return 0
     return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

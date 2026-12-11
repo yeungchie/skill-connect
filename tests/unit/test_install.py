@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-import skill_connect.server.install as install_module
-from skill_connect.server.install import (
+import skill_connect.server as install_module
+from skill_connect.server import (
     ASSETS,
     Interpreter,
     _entrypoint_argv,
