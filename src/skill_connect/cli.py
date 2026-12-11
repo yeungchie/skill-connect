@@ -20,7 +20,8 @@ from .values import SkillTable
 if TYPE_CHECKING:
     import tomlkit
 
-    from .client import Client, Result
+    from .client import Client
+    from .result import Result
 
 CONFIG_NAME = "skill-connect.toml"
 

@@ -14,6 +14,8 @@ from .plist import PlistNamespace, SkillPlist
 from .table import SkillTable
 from .wire import BoundSymbol, Opaque, Symbol, WireRef, XferRef, key_identity
 
+RemoteRef = SkillObject
+
 __all__ = [
     "MISSING",
     "BoundSymbol",
@@ -24,6 +26,7 @@ __all__ = [
     "NamespaceCollection",
     "Opaque",
     "PlistNamespace",
+    "RemoteRef",
     "SkillList",
     "SkillNamespace",
     "SkillObject",

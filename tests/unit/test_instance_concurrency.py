@@ -7,7 +7,7 @@ import pytest
 from fakes.routed import RoutedReplies
 
 from skill_connect import protocol
-from skill_connect.client import Client, Instance
+from skill_connect.client import Client
 from skill_connect.errors import (
     ConnectionClosed,
     InstanceAlreadyActive,
@@ -15,6 +15,7 @@ from skill_connect.errors import (
     InstanceNotFound,
     SessionGone,
 )
+from skill_connect.instance import Instance
 
 
 class GateTransport:

@@ -1,0 +1,636 @@
+"""Instance handle: requests, wire assembly and argument upload."""
+
+import contextlib
+import json
+import queue
+import secrets
+import threading
+import time
+from collections.abc import Iterator, Sequence
+from typing import TYPE_CHECKING, Any, Self
+
+from . import protocol
+from ._runtime import normalize_code
+from .convert import from_wire, to_wire
+from .errors import (
+    ArgTooLarge,
+    ProtocolError,
+    SessionGone,
+    SkillConnectError,
+    TransportError,
+    WireError,
+    exception_for,
+)
+from .result import BusyStatus, Result, _int_or_none, _result_from_message
+from .transport import Transport
+from .values import (
+    BoundSymbol,
+    NamespaceCollection,
+    SkillList,
+    SkillObject,
+    SkillTable,
+    Symbol,
+    WireRef,
+    XferRef,
+)
+
+if TYPE_CHECKING:
+    from .client import Client
+
+
+def wrap_code(code: str) -> str:
+    return f"progn(\n{code}\n)"
+
+
+_RELEASE_BATCH_SIZE = 256
+
+
+class Instance:
+    def __init__(self, client: "Client", code: str, label: str | None = None) -> None:
+        self.client = client
+        self.code = normalize_code(code)
+        self.display = protocol.display_code(self.code)
+        self.label = label
+        # 同一 Instance 的请求、上传与 namespace 缓存共用这把可重入锁。
+        self._lock = threading.RLock()
+        self._closed = False
+        self._transport_obj: Transport | None = None
+        self._session_id: str | None = None
+        self._releases: list[str] = []
+        self._release_lock = threading.Lock()
+        self._namespace = NamespaceCollection(self)
+        client._register_instance(self)
+
+    @property
+    def namespace(self) -> NamespaceCollection:
+        return self._namespace
+
+    @property
+    def session_id(self) -> str | None:
+        """该 Instance 数据连接的会话 ID；尚未连接时为 None。"""
+
+        return self._session_id
+
+    def _ensure_open(self) -> None:
+        if self._closed or self.client._closed:
+            raise SessionGone("instance is closed")
+
+    def _transport(self) -> Transport:
+        self._ensure_open()
+        if self._transport_obj is not None:
+            return self._transport_obj
+        return self.client._transport_for_instance(self)
+
+    def _send(self, transport: Transport, message: dict[str, Any]) -> None:
+        try:
+            transport.send(message)
+        except (TransportError, WireError) as exc:
+            if self._closed or self.client._closed:
+                raise SessionGone("instance is closed") from exc
+            if self.client.is_local:
+                # 本地实例的 socket 断了只影响它自己；其它实例仍可继续使用。
+                self.client._abandon_instance(self)
+            else:
+                self.client._on_transport_failure()
+            raise
+
+    def _release(self, ref_id: str, *, flush: bool = False) -> None:
+        """把引用 ID 排入本 Instance 的队列，攒批后发送。"""
+
+        with self._release_lock:
+            if self._closed or self.client._closed:
+                return
+            self._releases.append(ref_id)
+            if not flush and len(self._releases) < _RELEASE_BATCH_SIZE:
+                return
+            batch = self._releases[:]
+            self._releases.clear()
+        self._flush_release_batch(batch)
+
+    def flush_releases(self) -> None:
+        with self._release_lock:
+            if self._closed or self.client._closed or not self._releases:
+                return
+            batch = self._releases[:]
+            self._releases.clear()
+        self._flush_release_batch(batch)
+
+    def _flush_release_batch(self, ref_ids: list[str]) -> None:
+        if not ref_ids:
+            return
+        transport = self._transport_obj
+        if transport is None:
+            # 还没建立连接就说明服务端没有该会话的引用，直接丢弃即可。
+            return
+        # 引用释放不能阻塞在另一个线程的请求上；拿不到锁就留待下一次请求前冲刷。
+        if not self._lock.acquire(blocking=False):
+            with self._release_lock:
+                self._releases[0:0] = ref_ids
+            return
+        try:
+            frame = {
+                "type": protocol.RELEASE_BATCH,
+                "instance": self.display,
+                "ref_ids": ref_ids,
+            }
+            self.client._trace(frame)
+            transport.send(frame)
+        except Exception:
+            # 断连、解释器退出或 transport 已关闭时无需补救：
+            # 会话结束时服务端会通过 RELEASE_SESSION 统一回收。
+            pass
+        finally:
+            self._lock.release()
+
+    def exec(
+        self,
+        code: str,
+        *,
+        timeout: float = 30.0,
+        queue: bool = True,
+        wrap: bool = True,
+    ) -> Result:
+        request_id = protocol.new_request_id()
+        payload = wrap_code(code) if wrap else code
+        return self._request(
+            {
+                "type": protocol.EXEC,
+                "request_id": request_id,
+                "instance": self.display,
+                "code": payload,
+                "expr": code,
+                "wrap": False,
+                "timeout": float(timeout),
+                "queue": bool(queue),
+            },
+            timeout=timeout + 60.0,
+        )
+
+    def busy(self, timeout: float = 1.0) -> BusyStatus:
+        with self._lock:
+            self._ensure_open()
+            request_id = protocol.new_request_id()
+            self.flush_releases()
+            transport = self._transport()
+            frame = {
+                "type": protocol.BUSY,
+                "request_id": request_id,
+                "instance": self.display,
+                "timeout": float(timeout),
+            }
+            message = self.client._roundtrip(
+                transport,
+                frame,
+                {protocol.BUSY},
+                timeout=timeout + 5.0,
+                instance=self,
+            )
+            return BusyStatus(
+                state=str(message.get("state", "unknown")),
+                queue_depth=int(message.get("queue_depth", 0)),
+                running_request=message.get("running_request"),
+                waited_ms=int(message.get("waited_ms", 0)),
+            )
+
+    def query(self, request_id: str) -> Result:
+        return self._request(
+            {
+                "type": protocol.QUERY,
+                "request_id": request_id,
+                "instance": self.display,
+            },
+            timeout=15.0,
+        )
+
+    # ---------- streaming and structured operations ----------
+
+    def _request(self, message: dict[str, Any], *, timeout: float) -> Result:
+        with self._lock:
+            self._ensure_open()
+            return self._request_locked(message, timeout=timeout)
+
+    def _request_locked(self, message: dict[str, Any], *, timeout: float) -> Result:
+        request_id = str(message.get("request_id") or protocol.new_request_id())
+        message["request_id"] = request_id
+        # 先送出积压的引用释放，保证服务端槽位在本次请求前尽快回收。
+        self.flush_releases()
+        transport = self._transport()
+        replies = transport.expect(request_id)
+        try:
+            self.client._trace(message)
+            self._send(transport, message)
+            deadline = time.monotonic() + timeout
+            stream: _StreamAssembler | None = None
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TransportError(f"timed out waiting for {request_id}")
+                reply = self.client._next_reply(replies, remaining, instance=self)
+                self.client._trace(reply)
+                kind = reply.get("type")
+                if kind == protocol.RES_DATA:
+                    result = _result_from_message(reply, self.display)
+                    result.value = _bind(result.value, self)
+                    return result
+                if kind in {protocol.ERROR, protocol.BUSY}:
+                    result = _result_from_message(reply, self.display)
+                    if result.error is not None and result.error.code == "INSTANCE_GONE":
+                        # 服务端已确认实例失联；自动摘除，避免阻塞后续绑定。
+                        self.client._abandon_instance(self)
+                    return result
+                if kind == protocol.RES_BEGIN:
+                    stream = _StreamAssembler(
+                        str(reply.get("kind", "list")),
+                        _int_or_none(reply.get("total")),
+                    )
+                    continue
+                if kind == protocol.RES_CHUNK:
+                    if stream is None:
+                        stream = _StreamAssembler("list", None)
+                    stream.add(reply.get("data") or {})
+                    continue
+                if kind == protocol.RES_END:
+                    value = stream.finish() if stream is not None else None
+                    return Result(
+                        status=str(reply.get("status", protocol.STATUS_OK)),
+                        value=_bind(value, self),
+                        request_id=request_id,
+                        instance=self.display,
+                        queue_ms=int(reply.get("queue_ms", 0)),
+                        exec_ms=int(reply.get("exec_ms", 0)),
+                        transfer_ms=int(reply.get("transfer_ms", 0)),
+                        duration_ms=int(reply.get("duration_ms", 0)),
+                        executed=bool(reply.get("executed", True)),
+                        chunked=bool(reply.get("chunked", False)) or stream is not None,
+                    )
+        finally:
+            transport.release(request_id)
+
+    def _op(
+        self,
+        op: str,
+        *,
+        name: str = "",
+        ref: str = "",
+        loc: dict[str, Any] | None = None,
+        namespace: str = "",
+        args: Sequence[Any] = (),
+        kwargs: dict[str, Any] | None = None,
+        value: Any = None,
+        queue: bool = True,
+        timeout: float = 30.0,
+        response_timeout: float | None = None,
+    ) -> Any:
+        with self._lock:
+            self._ensure_open()
+            return self._op_locked(
+                op,
+                name=name,
+                ref=ref,
+                loc=loc,
+                namespace=namespace,
+                args=args,
+                kwargs=kwargs,
+                value=value,
+                queue=queue,
+                timeout=timeout,
+                response_timeout=response_timeout,
+            )
+
+    def _op_locked(
+        self,
+        op: str,
+        *,
+        name: str = "",
+        ref: str = "",
+        loc: dict[str, Any] | None = None,
+        namespace: str = "",
+        args: Sequence[Any] = (),
+        kwargs: dict[str, Any] | None = None,
+        value: Any = None,
+        queue: bool = True,
+        timeout: float = 30.0,
+        response_timeout: float | None = None,
+    ) -> Any:
+        wire_args = [self._maybe_upload(item) for item in args]
+        kw_wire: list[list[Any]] = []
+        for key, item in (kwargs or {}).items():
+            keyword = key if key.startswith("?") else "?" + key
+            kw_wire.append([keyword, self._maybe_upload(item)])
+        message = {
+            "type": protocol.OP,
+            "request_id": protocol.new_request_id(),
+            "instance": self.display,
+            "op": op,
+            "name": name,
+            "args": wire_args,
+            "kwargs": {"$t": "table", "v": kw_wire},
+            # queue=False 供 REPL 补全等“拿不到就放弃”的场景；普通调用仍默认排队。
+            "timeout": float(timeout),
+            "queue": bool(queue),
+        }
+        if ref:
+            message["ref"] = ref
+        if loc is not None:
+            message["loc"] = loc
+        if namespace:
+            message["namespace"] = namespace
+        if value is not None:
+            message["value"] = self._maybe_upload(value)
+        result = self._request(
+            message,
+            timeout=(
+                response_timeout
+                if response_timeout is not None
+                else timeout + (60.0 if queue else 5.0)
+            ),
+        )
+        self._raise_unsupported_op(result, op)
+        result.raise_for_status()
+        return result.value
+
+    def _raise_unsupported_op(self, result: Result, op: str) -> None:
+        """给旧服务端的 ``unsupported OP`` 补上 OP 名和修复步骤。
+
+        旧版 SKILL 资产只回 ``unsupported OP``，用户看不到是哪个 OP。
+        服务端升级后已经会带上 OP 名；这里专门兜住旧服务端，确保客户端
+        至少把本次请求的 op 打出来。
+        """
+
+        error = result.error
+        if error is None or error.code != "PROTOCOL_ERROR":
+            return
+        if error.message.strip() != "unsupported OP":
+            return
+        raise ProtocolError(
+            f"server rejected OP {op!r} on instance {self.display}: "
+            f"{error.message}. The loaded SKILL assets are older than this client; "
+            "run `skill-connect-server install` from the matching checkout, then in CIW call "
+            "`ycSkillConnect::Stop()`, reload the bootstrap, and `Start()`.",
+            details={**error.details, "op": op},
+            request_id=result.request_id,
+        )
+
+    def _maybe_upload(self, value: Any) -> Any:
+        wire = to_wire(value)
+        uploadable = isinstance(wire, (list, str)) or (
+            isinstance(wire, dict) and wire.get("$t") == "table"
+        )
+        if not uploadable:
+            return wire
+        if self._wire_size(wire) <= self.client.inline:
+            return wire
+        prepared = self._prepare_arg(wire)
+        if self._wire_size(prepared) <= self.client.inline:
+            return prepared
+        return self._upload_arg(prepared)
+
+    @staticmethod
+    def _wire_size(wire: Any) -> int:
+        return len(json.dumps(wire, ensure_ascii=False, separators=(",", ":")))
+
+    def _prepare_arg(self, wire: Any, *, nested: bool = False) -> Any:
+        if isinstance(wire, str):
+            if nested and self._wire_size(wire) + 32 > self.client.chunk - 1024:
+                return self._upload_arg(wire)
+            return wire
+        if isinstance(wire, list):
+            prepared: Any = [self._prepare_arg(item, nested=True) for item in wire]
+        elif isinstance(wire, dict) and wire.get("$t") == "table":
+            prepared = {
+                "$t": "table",
+                "v": [
+                    [
+                        self._prepare_arg(key, nested=True),
+                        self._prepare_arg(item, nested=True),
+                    ]
+                    for key, item in wire.get("v", [])
+                ],
+            }
+        else:
+            return wire
+        if self._wire_size(prepared) + 32 > self.client.chunk - 1024:
+            return self._upload_arg(prepared)
+        return prepared
+
+    def _upload_arg(self, wire: Any) -> dict[str, Any]:
+        if isinstance(wire, list):
+            kind, total = "list", len(wire)
+        elif isinstance(wire, str):
+            kind, total = "string", len(wire)
+        elif isinstance(wire, dict) and wire.get("$t") == "table":
+            kind, total = "table", len(wire.get("v", []))
+        else:
+            raise SkillConnectError("argument is too large to upload")
+        arg_id = "a_" + secrets.token_hex(8)
+        transport = self._transport()
+        # 上传应答只带 arg_id（不带 request_id），按 arg_id 单独收帧。
+        replies = transport.expect(arg_id)
+        try:
+            begin = {
+                "type": protocol.ARG_BEGIN,
+                "instance": self.display,
+                "arg_id": arg_id,
+                "kind": kind,
+                "total": total,
+            }
+            self.client._trace(begin)
+            self._send(transport, begin)
+            for seq, chunk in enumerate(_arg_chunks(kind, wire, self.client.chunk)):
+                frame = {
+                    "type": protocol.ARG_CHUNK,
+                    "instance": self.display,
+                    "arg_id": arg_id,
+                    "seq": seq,
+                    "data": chunk,
+                }
+                self.client._trace(frame)
+                self._send(transport, frame)
+                self._wait_arg(arg_id, seq, replies)
+            end = {
+                "type": protocol.ARG_END,
+                "instance": self.display,
+                "arg_id": arg_id,
+            }
+            self.client._trace(end)
+            self._send(transport, end)
+            self._wait_arg(arg_id, -1, replies)
+        finally:
+            transport.release(arg_id)
+        return {"$arg": arg_id, "kind": kind}
+
+    def _wait_arg(self, arg_id: str, seq: int, replies: "queue.Queue[Any]") -> None:
+        deadline = time.monotonic() + 30.0
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TransportError(f"timed out waiting for argument {arg_id}")
+            reply = self.client._next_reply(replies, remaining, instance=self)
+            self.client._trace(reply)
+            if (
+                reply.get("type") == protocol.ARG_ACK
+                and reply.get("arg_id") == arg_id
+                and (seq < 0 or int(reply.get("seq", seq)) == seq)
+            ):
+                return
+            if reply.get("type") == protocol.ERROR and reply.get("request_id") == arg_id:
+                raise exception_for(
+                    str((reply.get("error") or {}).get("code", "ARG_ERROR")),
+                    str((reply.get("error") or {}).get("message", "argument upload failed")),
+                )
+
+    def _fetch_xfer(self, reference: XferRef) -> Any:
+        result = self._request(
+            {
+                "type": protocol.XFER_GET,
+                "request_id": protocol.new_request_id(),
+                "instance": self.display,
+                "xfer_id": reference.xfer_id,
+                "kind": reference.kind,
+                "total": reference.total if reference.total is not None else "-",
+            },
+            timeout=120.0,
+        )
+        result.raise_for_status()
+        return result.value
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """释放该 Instance 独占的数据连接与待释放引用。
+
+        远程模式下连接由 Client 共享，这里只清理本地状态；本地模式下每个
+        Instance 拥有自己的 Agent socket，关闭会让该连接上的在途请求失败。
+        """
+
+        if self._closed:
+            return
+        # 关闭前尽量送出待释放引用；若另一线程正占用数据锁则留给会话回收。
+        with contextlib.suppress(Exception):
+            self.flush_releases()
+        self._closed = True
+        transport = self._transport_obj
+        self._transport_obj = None
+        with self.client._bind_lock:
+            if self.client._active.get(self.code) is self:
+                self.client._active.pop(self.code, None)
+            # 在绑定锁内发送 DETACH：保证它先于同 code 的重新绑定到达 Bridge，
+            # 否则迟到的 DETACH 会误删新建立的 AgentLink。
+            if transport is not None and not self.client.is_local and not self.client._closed:
+                self.client._detach_instance(self)
+        if transport is not None and self.client.is_local:
+            self.client._close_instance_transport(self.code, transport)
+        with self._release_lock:
+            self._releases.clear()
+
+
+class _StreamAssembler:
+    def __init__(self, kind: str, total: int | None) -> None:
+        self.kind = kind
+        self.total = total
+        self.items: list[Any] = []
+        self.parts: list[str] = []
+        self.entries: list[tuple[Any, Any]] = []
+        self.chunks = 0
+
+    def add(self, data: dict[str, Any]) -> None:
+        self.chunks += 1
+        if self.kind == "string":
+            self.parts.append(str(data.get("text", "")))
+            return
+        if self.kind == "table":
+            for pair in data.get("entries", []):
+                if isinstance(pair, list) and len(pair) == 2:
+                    self.entries.append((from_wire(pair[0]), from_wire(pair[1])))
+            return
+        for item in data.get("items", []):
+            self.items.append(from_wire(item))
+
+    def finish(self) -> Any:
+        if self.kind == "string":
+            return "".join(self.parts)
+        if self.kind == "table":
+            return SkillTable(self.entries)
+        return self.items
+
+
+def _bind(value: Any, instance: Instance) -> Any:
+    if isinstance(value, Symbol) and not isinstance(value, BoundSymbol):
+        # 服务端返回的 symbol 绑定到实例后可以像函数名一样调用。
+        return BoundSymbol(value, instance)
+    if isinstance(value, WireRef):
+        if value.kind == "table":
+            return SkillTable(instance=instance, ref_id=value.ref_id)
+        if value.kind == "list":
+            return SkillList(instance, ref_id=value.ref_id)
+        return SkillObject(instance, value)
+    if isinstance(value, XferRef):
+        return instance._fetch_xfer(value)
+    if isinstance(value, list):
+        return [_bind(item, instance) for item in value]
+    if isinstance(value, SkillTable):
+        if value._live:
+            return value
+        return SkillTable(
+            [(_bind(key, instance), _bind(item, instance)) for key, item in value._to_entries()]
+        )
+    return value
+
+
+def _arg_chunks(kind: str, wire: Any, chunk_size: int) -> Iterator[dict[str, Any]]:
+    limit = chunk_size - 1024
+    if kind == "string":
+        pos = 0
+        while pos < len(wire):
+            take = min(max(1, limit // 2), len(wire) - pos)
+            while take > 1:
+                if (
+                    len(
+                        json.dumps(
+                            {"text": wire[pos : pos + take]},
+                            ensure_ascii=False,
+                        )
+                    )
+                    <= limit
+                ):
+                    break
+                take //= 2
+            yield {"text": wire[pos : pos + take]}
+            pos += take
+        return
+    if kind == "list":
+        items = list(wire)
+        buffer: list[Any] = []
+        size = 16
+        for item in items:
+            piece = len(json.dumps(item, ensure_ascii=False, separators=(",", ":")))
+            if piece + 32 > limit:
+                raise ArgTooLarge("one list item is too large to upload")
+            if buffer and size + piece + 1 > limit:
+                yield {"items": buffer}
+                buffer = []
+                size = 16
+            buffer.append(item)
+            size += piece + 1
+        if buffer:
+            yield {"items": buffer}
+        return
+    entries = list(wire.get("v", []))
+    buffer = []
+    size = 16
+    for pair in entries:
+        piece = len(json.dumps(pair, ensure_ascii=False, separators=(",", ":")))
+        if piece + 32 > limit:
+            raise ArgTooLarge("one table entry is too large to upload")
+        if buffer and size + piece + 1 > limit:
+            yield {"entries": buffer}
+            buffer = []
+            size = 16
+        buffer.append(pair)
+        size += piece + 1
+    if buffer:
+        yield {"entries": buffer}

@@ -3,13 +3,15 @@
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from .client import (
+    from .client import Client
+    from .instance import Instance
+    from .local_client import LocalClient
+    from .remote_client import RemoteClient
+    from .result import Result
+    from .values import (
         DPL,
-        Client,
-        Instance,
         NamespaceCollection,
         RemoteRef,
-        Result,
         SkillNamespace,
         SkillObject,
         SkillPlist,
@@ -17,8 +19,6 @@ if TYPE_CHECKING:
         Symbol,
         list2dpl,
     )
-    from .local_client import LocalClient
-    from .remote_client import RemoteClient
 
 __version__ = "0.1.0"
 PROTOCOL_VERSION = 2
@@ -52,13 +52,22 @@ def __getattr__(name: str) -> Any:
         from .remote_client import RemoteClient
 
         return RemoteClient
+    if name == "Client":
+        from .client import Client
+
+        return Client
+    if name == "Instance":
+        from .instance import Instance
+
+        return Instance
+    if name == "Result":
+        from .result import Result
+
+        return Result
     if name in {
-        "Client",
         "DPL",
-        "Instance",
         "NamespaceCollection",
         "RemoteRef",
-        "Result",
         "SkillNamespace",
         "SkillObject",
         "SkillPlist",
@@ -66,7 +75,7 @@ def __getattr__(name: str) -> Any:
         "Symbol",
         "list2dpl",
     }:
-        from . import client
+        from . import values
 
-        return getattr(client, name)
+        return getattr(values, name)
     raise AttributeError(name)
