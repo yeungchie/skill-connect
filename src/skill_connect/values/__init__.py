@@ -1,7 +1,7 @@
 """Live value views returned by the protocol."""
 
 from ._common import MISSING
-from .dpl import DPL, DPLAccessor, list2dpl
+from .dpl import DPL, DPLAccessor
 from .list import ListLocation, SkillList
 from .namespace import (
     FunctionNamespace,
@@ -37,5 +37,4 @@ __all__ = [
     "WireRef",
     "XferRef",
     "key_identity",
-    "list2dpl",
 ]

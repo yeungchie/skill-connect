@@ -7,7 +7,6 @@ from skill_connect.errors import (
     UnboundVariable,
 )
 from skill_connect.values import (
-    DPL,
     BoundSymbol,
     DPLAccessor,
     FunctionNamespace,
@@ -20,7 +19,6 @@ from skill_connect.values import (
     VariableNamespace,
     WireRef,
     key_identity,
-    list2dpl,
 )
 
 
@@ -599,40 +597,20 @@ def test_plist_accessor_supports_dot_syntax() -> None:
     assert accessor.a.x == []
 
 
-def test_dpl_view_and_errors() -> None:
-    dpl = list2dpl([None, Symbol("a"), 3, "b", 4])
-    assert isinstance(dpl, DPL)
-    assert dpl._head is None
-    assert dpl.a == 3
-    assert dpl["b"] == 4
-    assert dpl._keys() == [Symbol("a"), Symbol("b")]
-    assert dpl._to_list() == [None, Symbol("a"), 3, Symbol("b"), 4]
-    assert list2dpl([]) is None
-    assert list2dpl(None) is None
-    assert dpl.missing == []
-    with pytest.raises(DPLFormatError):
-        list2dpl([None, Symbol("a")])
-    with pytest.raises(DPLFormatError):
-        list2dpl("not a list")
-    with pytest.raises(DPLFormatError):
-        list2dpl([None, 1, 2])
-
-
 def test_dpl_members_shadow_helper_names() -> None:
-    dpl = list2dpl(
-        [
-            None,
-            Symbol("keys"),
-            1,
-            Symbol("values"),
-            2,
-            Symbol("items"),
-            3,
-            Symbol("head"),
-            4,
-        ]
-    )
-    assert dpl is not None
+    instance = FakeInstance()
+    instance.dpls["a"] = [
+        None,
+        Symbol("keys"),
+        1,
+        Symbol("values"),
+        2,
+        Symbol("items"),
+        3,
+        Symbol("head"),
+        4,
+    ]
+    dpl = DPLAccessor(instance).a
     assert dpl._head is None
     assert dpl.keys == 1
     assert dpl.values == 2
@@ -648,7 +626,6 @@ def test_dpl_live_variable_handle() -> None:
     accessor = DPLAccessor(instance)
     dpl = accessor.a
     assert accessor["a"]._to_list() == [None, Symbol("x"), 1, Symbol("y"), 2]
-    assert dpl._live is True
     assert dpl._head is None
     assert dpl.x == 1
     assert dpl["y"] == 2

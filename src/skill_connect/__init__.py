@@ -17,7 +17,6 @@ if TYPE_CHECKING:
         SkillPlist,
         SkillTable,
         Symbol,
-        list2dpl,
     )
 
 __version__ = "0.1.0"
@@ -39,7 +38,6 @@ __all__ = [
     "SkillPlist",
     "SkillTable",
     "Symbol",
-    "list2dpl",
 ]
 
 
@@ -73,7 +71,6 @@ def __getattr__(name: str) -> Any:
         "SkillPlist",
         "SkillTable",
         "Symbol",
-        "list2dpl",
     }:
         from . import values
 

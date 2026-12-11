@@ -292,12 +292,6 @@ d._head  # DPL 的 head
 d._keys()  # 属性名（symbol）
 d._items()  # [(属性名, 值), ...]
 d._to_list()  # [head, 属性名, 值, ...]
-
-dpl = list2dpl([None, Symbol("a"), 3, Symbol("b"), 4])
-dpl._head  # []
-dpl.a  # 3
-dpl["b"]  # 4
-dpl._to_list()
 ```
 
 - 这些对象的辅助方法统一以下划线开头：`_get` / `_keys` / `_values` / `_items` /
@@ -312,10 +306,6 @@ dpl._to_list()
   symbol；`putprop` 新增属性时前插到 head 之后，更新已有属性时保持位置；
 - DPL 缺失属性按 SKILL 的 `get` 结果返回 `[]`；属性名以下划线开头时用 `d["_x"]`
   访问；
-- `list2dpl(...)` 构造本地视图，不连接服务端；写入只影响该本地对象，不会回写
-  SKILL；`list2dpl([])` / `list2dpl(None)` 返回 None，结构不是 `1 + 2n` 或
-  key 不是字符串/symbol 时抛 `DPLFormatError`；
 - symbol plist 用 `inst.namespace().plist`，DPL 变量用 `inst.namespace().dpl`，
-  普通 list 需要本地视图时
-  用 `list2dpl`，三者不自动互转。
+  普通 list 保持为 Python list，三者不自动互转；DPL 只提供与 CIW 同步的活引用。
 
