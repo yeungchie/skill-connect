@@ -45,7 +45,24 @@ def test_entrypoint_writes_interpreter_and_group_read() -> None:
     text = _entrypoint_text(interpreter, group_read=True)
     assert "# interpreter: uv python 3.12" in text
     assert "export SKILL_CONNECT_LOG_GROUP_READ=1" in text
+    assert "export PYTHONDONTWRITEBYTECODE=1" in text
     assert 'exec /home/u/.local/share/uv/python/cpython-3.12/bin/python3.12 "$@"' in text
+
+
+def test_entrypoint_disables_bytecode_cache_by_default() -> None:
+    interpreter = Interpreter(argv=("/opt/python3.12",), label="python3.12")
+    text = _entrypoint_text(interpreter, group_read=True)
+    assert "# bytecode cache: disabled" in text
+    assert "export PYTHONDONTWRITEBYTECODE=1" in text
+    assert "unset PYTHONDONTWRITEBYTECODE" not in text
+
+
+def test_entrypoint_can_allow_bytecode_cache() -> None:
+    interpreter = Interpreter(argv=("/opt/python3.12",), label="python3.12")
+    text = _entrypoint_text(interpreter, group_read=True, bytecode_cache=True)
+    assert "# bytecode cache: enabled" in text
+    assert "unset PYTHONDONTWRITEBYTECODE" in text
+    assert "export PYTHONDONTWRITEBYTECODE=1" not in text
 
 
 def test_entrypoint_supports_uv_command() -> None:
@@ -95,6 +112,12 @@ def test_ssh_hardening_hint_is_opt_in() -> None:
     parser = install_module.build_parser()
     assert parser.parse_args(["install"]).print_ssh_hardening is False
     assert parser.parse_args(["install", "--print-ssh-hardening"]).print_ssh_hardening is True
+
+
+def test_bytecode_cache_is_opt_in() -> None:
+    parser = install_module.build_parser()
+    assert parser.parse_args(["install"]).bytecode_cache is False
+    assert parser.parse_args(["install", "--allow-bytecode-cache"]).bytecode_cache is True
 
 
 def test_install_output_shows_entrypoint_and_load_line(
@@ -162,9 +185,26 @@ def test_status_reads_entrypoint_config_and_links(tmp_path: Path) -> None:
     (server / "run-agent.sh").write_text("placeholder\n", encoding="utf-8")
     info = status(prefix)
     assert info["interpreter"] == "/opt/python3.12"
+    # 旧版入口没有禁用语句，状态应如实报告为“允许缓存”。
+    assert info["bytecode_cache"] is True
     assert info["config"] == {"log_level": "debug"}
     assert info["links"]["run-agent.sh"].endswith("(not a symlink)")
     assert info["links"]["run-bridge.sh"] == "missing"
+
+
+def test_status_reports_disabled_bytecode_cache(tmp_path: Path) -> None:
+    prefix = tmp_path / ".skill-connect"
+    server = prefix / "server"
+    server.mkdir(parents=True)
+    (server / "run-python.sh").write_text(
+        "#!/bin/sh\n"
+        "# interpreter: test\n"
+        "set -eu\n"
+        "export PYTHONDONTWRITEBYTECODE=1\n"
+        'exec /opt/python3.12 "$@"\n',
+        encoding="utf-8",
+    )
+    assert status(prefix)["bytecode_cache"] is False
 
 
 @pytest.mark.skipif(os.name == "nt", reason="server-side symlinks are Linux-only")
@@ -178,7 +218,9 @@ def test_install_creates_entrypoint_links_and_toml(tmp_path: Path) -> None:
     server = prefix / "server"
     entrypoint = server / "run-python.sh"
     assert entrypoint.is_file()
-    assert "exec " in entrypoint.read_text(encoding="utf-8")
+    text = entrypoint.read_text(encoding="utf-8")
+    assert "exec " in text
+    assert "export PYTHONDONTWRITEBYTECODE=1" in text
     assert (server / "server.toml").is_file()
     toml_text = (server / "server.toml").read_text(encoding="utf-8")
     assert str(prefix / "logs") in toml_text

@@ -113,6 +113,7 @@ ycSkillConnect::LogFile()
 - `--uv-python`：运行期改用 `uv run --no-project --python <版本> python`，不写死解释器路径
 - `--print-ssh-hardening`：打印可选的 authorized_keys forced-command 示例；默认不打印
 - `--no-group-read`：安装目录与文件仅属主可访问；默认同组可读，方便团队内排障
+- `--allow-bytecode-cache`：允许 Python 在服务端源码旁写 `__pycache__`；默认禁止，源码目录只读运行
 
 使用非默认 `--prefix` 时，需要在 CIW 启动环境和 SSH 登录环境中设置
 `SKILL_CONNECT_HOME` 指向该目录。

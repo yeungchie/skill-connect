@@ -49,14 +49,21 @@ python -m skill_connect.server install --uv-python 3.12
 # interpreter: /path/to/python3.12
 set -eu
 export SKILL_CONNECT_LOG_GROUP_READ=1
+export PYTHONDONTWRITEBYTECODE=1
 exec /path/to/python3.12 "$@"
 ```
 
-或：
+或（解释器部分不同，其余相同）：
 
 ```sh
+export SKILL_CONNECT_LOG_GROUP_READ=1
+export PYTHONDONTWRITEBYTECODE=1
 exec /path/to/uv run --no-project --python 3.12 python "$@"
 ```
+
+入口默认设置 `PYTHONDONTWRITEBYTECODE=1`，服务端源码目录只读运行，不产生
+`__pycache__`。需要复用字节码缓存加速启动时，安装时传 `--allow-bytecode-cache`，
+入口改为 `unset PYTHONDONTWRITEBYTECODE`。`skill-connect-server status` 会显示当前状态。
 
 `--no-project` 必须保留，否则 uv 可能在 CIW 的工作目录里创建 `.venv`。
 
