@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
 from . import protocol
-from ._runtime import normalize_code
+from ._runtime import normalize_code, process_alive
 from .errors import (
     AmbiguousInstance,
     ClientClosed,
@@ -26,6 +26,7 @@ from .errors import (
 from .instance import Instance
 from .result import SessionInfo, _int_or_none, _session_from_registry
 from .transport import LocalTransport, ParamikoTransport, SSHTransport, Transport
+from .transport._target import validate_destination
 from .transport.local import default_runtime_dir, list_instances
 
 if TYPE_CHECKING:
@@ -54,6 +55,8 @@ class Client:
         port: int | None = None,
         ssh_options: Sequence[str] | None = None,
         remote_command: str | None = None,
+        known_hosts: str | None = None,
+        host_key_policy: str = "reject",
         runtime: str | os.PathLike[str] | None = None,
         inline: int | None = None,
         chunk: int | None = None,
@@ -76,6 +79,10 @@ class Client:
             raise TypeError("pass either alias= or hostname=, not both")
         if _local and (_alias is not None or _hostname is not None):
             raise TypeError("a local Client cannot take alias= or hostname=")
+        if _alias is not None:
+            validate_destination(_alias, field="alias")
+        if _hostname is not None:
+            validate_destination(_hostname, field="hostname")
         self.alias = _alias
         self.hostname = _hostname
         self.user = user
@@ -87,6 +94,8 @@ class Client:
         self._port = port
         self._ssh_options = list(ssh_options or ())
         self._remote_command = remote_command
+        self._known_hosts = known_hosts
+        self._host_key_policy = host_key_policy
         self._runtime = default_runtime_dir() if runtime is None else local_path(runtime)
         self.inline = protocol.clamp_inline_budget(inline)
         self.chunk = protocol.clamp_chunk_size(chunk)
@@ -139,6 +148,8 @@ class Client:
         port: int | None = None,
         ssh_options: Sequence[str] | None = None,
         remote_command: str | None = None,
+        known_hosts: str | None = None,
+        host_key_policy: str = "reject",
         inline: int | None = None,
         chunk: int | None = None,
     ) -> "RemoteClient":
@@ -153,6 +164,8 @@ class Client:
             port=port,
             ssh_options=ssh_options,
             remote_command=remote_command,
+            known_hosts=known_hosts,
+            host_key_policy=host_key_policy,
             inline=inline,
             chunk=chunk,
         )
@@ -168,6 +181,8 @@ class Client:
         port: int | None = None,
         ssh_options: Sequence[str] | None = None,
         remote_command: str | None = None,
+        known_hosts: str | None = None,
+        host_key_policy: str = "reject",
         inline: int | None = None,
         chunk: int | None = None,
     ) -> "RemoteClient":
@@ -182,6 +197,8 @@ class Client:
             port=port,
             ssh_options=ssh_options,
             remote_command=remote_command,
+            known_hosts=known_hosts,
+            host_key_policy=host_key_policy,
             inline=inline,
             chunk=chunk,
         )
@@ -222,6 +239,8 @@ class Client:
                 key=self._key,
                 port=self._port,
                 remote_command=self._remote_command,
+                known_hosts=self._known_hosts,
+                host_key_policy=self._host_key_policy,
             )
         return SSHTransport(
             destination,
@@ -607,21 +626,9 @@ def _alive(entry: dict[str, Any]) -> bool:
     ciw_pid = _int_or_none(entry.get("ciw_pid"))
     if pid is None or ciw_pid is None:
         return False
-    if os.name == "nt":
-        import ctypes
-
-        for candidate in (pid, ciw_pid):
-            handle = ctypes.windll.kernel32.OpenProcess(0x1000, 0, candidate)
-            if not handle:
-                return False
-            ctypes.windll.kernel32.CloseHandle(handle)
-        return True
-    try:
-        os.kill(pid, 0)
-        os.kill(ciw_pid, 0)
-    except OSError:
-        return False
-    return True
+    agent = process_alive(pid, _int_or_none(entry.get("agent_start_ticks")))
+    ciw = process_alive(ciw_pid, _int_or_none(entry.get("ciw_start_ticks")))
+    return agent is not False and ciw is not False
 
 
 def local_path(value: str | os.PathLike[str]) -> Path:

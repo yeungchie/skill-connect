@@ -13,11 +13,17 @@ from skill_connect.protocol import (
     display_code,
     encode_frame,
 )
+from skill_connect.result import _session_from_registry
 
 
 def test_protocol_v2_exposes_detach() -> None:
     assert PROTOCOL_VERSION == 2
     assert DETACH == "DETACH"
+
+
+def test_session_registry_prefers_last_seen() -> None:
+    session = _session_from_registry({"instance_id": "ABCD2345", "start_time": 10, "last_seen": 20})
+    assert session.last_seen == 20
 
 
 def test_frame_roundtrip() -> None:

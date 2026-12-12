@@ -139,3 +139,42 @@ def test_bridge_watchdog_drops_dead_link(tmp_path: Path) -> None:
         assert link.reason == "ciw pid 123 exited"
     finally:
         bridge.log.close()
+
+
+def test_bridge_arg_begin_error_carries_arg_id(tmp_path: Path) -> None:
+    out = io.BytesIO()
+    bridge = Bridge(io.BytesIO(), out, runtime=tmp_path, log_dir=str(tmp_path / "logs"))
+    try:
+        assert bridge._handle(
+            {
+                "type": protocol.ARG_BEGIN,
+                "arg_id": "a_test",
+                "instance": "ABCD-2345",
+                "kind": "list",
+                "total": 1,
+            }
+        )
+        frame = protocol.FrameReader(io.BytesIO(out.getvalue())).read()
+        assert frame is not None
+        assert frame["type"] == protocol.ERROR
+        assert frame["request_id"] == "a_test"
+        assert frame["arg_id"] == "a_test"
+    finally:
+        bridge.log.close()
+
+
+def test_bridge_rejects_protocol_mismatch(tmp_path: Path) -> None:
+    out = io.BytesIO()
+    bridge = Bridge(io.BytesIO(), out, runtime=tmp_path, log_dir=str(tmp_path / "logs"))
+    try:
+        assert not bridge._handle(
+            {
+                "type": protocol.HELLO,
+                "protocol": protocol.PROTOCOL_VERSION + 1,
+            }
+        )
+        frame = protocol.FrameReader(io.BytesIO(out.getvalue())).read()
+        assert frame is not None
+        assert frame["error"]["code"] == "PROTOCOL_ERROR"
+    finally:
+        bridge.log.close()

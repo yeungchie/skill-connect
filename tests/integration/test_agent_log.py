@@ -56,3 +56,23 @@ def test_code_line_is_clipped(stack) -> None:
     assert fields["truncated"] is True
     assert fields["skill_code_len"] == 5000
     assert "<<< skill-connect truncated" in fields["skill_code"]
+
+
+def test_log_code_false_omits_exec_body(stack) -> None:
+    agent, _ = stack
+    agent.log_code = False
+    client = Client.local(runtime=agent.runtime)
+    try:
+        assert client.instance("ABCD2345").exec("1 + 2").status == "ok"
+    finally:
+        client.close()
+
+    events = _events(agent.runtime / "logs")
+    finish = next(
+        event
+        for event in reversed(events)
+        if event["event"] == "event_request_finish" and event.get("kind") == "EXEC"
+    )
+    assert "skill_expr" not in finish
+    assert "skill_code" not in finish
+    assert finish["skill_source"] == "client"

@@ -1,7 +1,11 @@
 import json
 from pathlib import Path
 
+import pytest
+
+from skill_connect import cli
 from skill_connect.cli import CONFIG_NAME, _make_client, _preview, _print_value, _read_config, main
+from skill_connect.result import SessionInfo
 
 
 def test_cli_config_flow(tmp_path: Path) -> None:
@@ -72,3 +76,25 @@ def test_cli_preview_and_output(tmp_path: Path) -> None:
     loaded = json.loads(output.read_text(encoding="utf-8"))
     assert loaded[0] == "x" * 300000
     assert loaded[1] == 1
+
+
+def test_cli_sessions_json_omits_private_client(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["init", str(tmp_path), "--local"]) == 0
+    path = tmp_path / CONFIG_NAME
+
+    class FakeClient:
+        def sessions(self) -> list[SessionInfo]:
+            return [SessionInfo(code="ABCD2345", label="lab", _client=object())]
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(cli, "_make_client", lambda config, profile: FakeClient())
+    assert main(["--config", str(path), "sessions", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert payload[0]["code"] == "ABCD2345"
+    assert "_client" not in payload[0]

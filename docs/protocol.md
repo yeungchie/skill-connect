@@ -118,7 +118,8 @@ null
   由客户端包装成活引用 `SkillList`；`nil` 对应 `SkillList([])`；
 - 布尔假值用 `{"$t":"false"}` 单独编码，不能与空列表混用；该标签只用于内部谓词结果；
 - 客户端上传参数时，`False` 与 `None` 仍分别编码为 `[]` 与 `null`，落到 SKILL 侧都是 `nil`；
-- `ycCodec::Null` 编码为 `null`；
+- `ycCodec::Null` 编码为 `null`；`ycCodec::True` / `ycCodec::False` 分别编码为
+  `{"$t":"t"}` / `{"$t":"false"}`；`ycCodec::Missing` 暂按 `$ref` 处理；
 - list 用 JSON 数组；Python 本地 table 字面量用 entries 数组，不用 JSON object，避免 key 类型丢失；
 - SKILL 返回的 table 登记到 `_TableRefs`，返回 `kind="table"` 的 `$ref`，由客户端按需读取；
 - 不可序列化对象登记到分类引用表（`_DbRefs` / `_PortRefs` / `_WinRefs` / `_TableRefs` /
@@ -344,7 +345,7 @@ Agent 的 HELLO 额外带 `runtime`、`transport`、`state`、`started_at`、`lo
 `bridge_id`/`bridge_pid`/`bridge_log`/`bridge_log_dir`。HELLO_ACK 返回
 `agent_log`/`agent_log_dir`/`agent_pid`/`log_code`。
 
-`INLINE` 由 Agent 在 `HELLO` 后按会话下发，设置该会话的结果内联预算（4 KiB–4 MiB）；
+`INLINE` 由 Agent 在 `HELLO` 后按会话下发，设置该会话的结果内联预算（4 KiB–(4 MiB - 64 KiB)）；
 未下发时用默认 256 KiB。预算只决定结果走 `RES_DATA` 还是 `RES_BEGIN` 分块，不影响正确性。
 `CHUNK` 同样由 Agent 在 `HELLO` 后按会话下发，设置该会话的分块大小（4 KiB–512 KiB）；
 未下发时用默认 64 KiB。客户端也用同一个值切分上传参数，保证上下行节奏一致。

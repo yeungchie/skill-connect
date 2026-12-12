@@ -8,6 +8,14 @@
 
 ## 已知限制
 
+- **同上下文嵌套加载**：从已经处于 `ycSkillConnect` 上下文的 CIW 再次加载本模块或单个
+  `src/*.il`，文件末尾的 `unuseNamespace` 会弹出该上下文；不支持这种嵌套加载。正常从
+  其他上下文（例如 `ycJson`）加载后原上下文保留。
+- **`ycCodec::Missing`**：v1 不把它映射为 `null`，跨协议时仍以 `$ref` 形式出现；需要显式
+  处理缺失 key 时请先使用 table 默认值语义。
+- **table key 查找**：`_TableHas` 仍按 key 遍历比较，结果正确但复杂度为 O(n)；大 table
+  的高频查询性能遗留见 `TODO.md`。
+
 - **交互式 MFA**：系统 SSH 以 `BatchMode=yes` 运行，不会提示密码或 keyboard-interactive/OTP；Paramiko 密码路径也不能完成 keyboard-interactive/MFA。初版要求公钥/agent，或在 skill-connect 之外建立可复用的 SSH 连接（例如 ControlMaster）。
 - **Paramiko 与 ProxyJump**：密码认证走 Paramiko，不支持 `ProxyCommand` / `ProxyJump`，检测到会直接报错；需要跳板时使用系统 SSH + 公钥，并写在 `~/.ssh/config`。
 - 非 local 的 Client 同时只能有一个活跃 Instance；需要互不干涉的多个远程实例时，

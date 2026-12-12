@@ -100,5 +100,10 @@ def test_group_read_modes(tmp_path: Path) -> None:
             file_mode_actual = stat.S_IMODE(Path(log.log_file).stat().st_mode)
             assert dir_mode_actual == dir_mode
             assert file_mode_actual == file_mode
+            current = Path(log.log_dir)
+            root = tmp_path / f"logs-{group_read}"
+            while current != root.parent:
+                assert stat.S_IMODE(current.stat().st_mode) == dir_mode
+                current = current.parent
         finally:
             log.close()

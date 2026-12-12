@@ -13,6 +13,7 @@ from typing import Any
 from .. import protocol
 from ..errors import ConnectionClosed, TransportError, WireError
 from ._pump import ReaderPump
+from ._target import validate_destination
 
 DEFAULT_REMOTE_COMMAND = "sh ~/.skill-connect/server/run-bridge.sh"
 _AUTH_FAILURE_MARKERS = (
@@ -34,6 +35,7 @@ def _build_args(
 ) -> list[str]:
     """构造系统 OpenSSH 命令行，便于单测检查认证与跳板参数。"""
 
+    destination = validate_destination(destination)
     args = [
         "ssh",
         "-T",

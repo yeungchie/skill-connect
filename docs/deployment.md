@@ -188,9 +188,9 @@ Agent 的 socket 与实例注册表放在：
 
 `install` 默认创建：
 
-- 目录 `0750`；
-- `server.toml` 等普通文件 `0640`；
-- `run-python.sh` 与 shim 链接目标 `0750`。
+- `install` 生成的目录 `0750`；
+- `server.toml` 与 `run-python.sh` 等生成文件 `0640`、脚本 `0750`；
+- `run-agent.sh` / `run-bridge.sh` 是源码 checkout 的链接，目标权限由 checkout 决定，`install` 不修改源文件权限。
 
 传 `--no-group-read` 时改为 `0700` / `0600` / `0700`。日志目录与文件沿用同一策略。
 这不是安全边界；如果 `$HOME` 本身不允许同组进入，组员仍然读不到这些文件，

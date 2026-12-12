@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import _runtime, protocol
-from ..errors import InstanceNotFound, SessionGone
+from ..errors import InstanceNotFound, SessionGone, TransportError
 from ._pump import ReaderPump
 
 # 保持原有名字，client.py 与测试不需要跟着换导入。
@@ -37,13 +37,16 @@ class LocalTransport:
         if not address:
             raise SessionGone(f"instance {code!r} has no socket address")
         self.code = normalize_code(code)
-        if address.startswith("tcp:"):
-            _, host, port = address.split(":", 2)
-            self.sock = socket.create_connection((host, int(port)), timeout=10.0)
-        else:
-            self.sock = socket.socket(protocol.unix_family(), socket.SOCK_STREAM)
-            self.sock.settimeout(10.0)
-            self.sock.connect(address)
+        try:
+            if address.startswith("tcp:"):
+                _, host, port = address.split(":", 2)
+                self.sock = socket.create_connection((host, int(port)), timeout=10.0)
+            else:
+                self.sock = socket.socket(protocol.unix_family(), socket.SOCK_STREAM)
+                self.sock.settimeout(10.0)
+                self.sock.connect(address)
+        except OSError as exc:
+            raise TransportError(f"cannot connect to instance {self.code}: {exc}") from exc
         self.sock.settimeout(None)
         self._writer = protocol.FrameWriter(self.sock.makefile("wb"), lock=threading.Lock())
         self._pump = ReaderPump(self.sock.makefile("rb"))

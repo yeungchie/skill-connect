@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from .convert import to_wire
 from .errors import SkillConnectError
-from .values import SkillTable
+from .values import SkillList, SkillTable
 
 if TYPE_CHECKING:
     import tomlkit
@@ -150,7 +150,7 @@ def _current_instance(config: dict[str, Any], explicit: str | None) -> str:
 def _short_repr(value: Any, limit: int = 120) -> str:
     if isinstance(value, str):
         text = repr(value)
-    elif isinstance(value, list):
+    elif isinstance(value, (list, SkillList)):
         head = ", ".join(_short_repr(item, 40) for item in value[:5])
         text = f"[{head}{', ...' if len(value) > 5 else ''}]"
     elif isinstance(value, SkillTable):
@@ -165,7 +165,7 @@ def _preview(value: Any) -> str:
         head = value[:200].replace("\n", "\\n")
         suffix = "..." if len(value) > 200 else ""
         return f"str len={len(value)}\n{head}{suffix}"
-    if isinstance(value, list):
+    if isinstance(value, (list, SkillList)):
         head = ", ".join(_short_repr(item, 80) for item in value[:10])
         suffix = ", ..." if len(value) > 10 else ""
         return f"list len={len(value)}\n[{head}{suffix}]"
@@ -177,11 +177,45 @@ def _preview(value: Any) -> str:
     return _short_repr(value, 500)
 
 
+def _materialize_wire(value: Any, *, seen: set[object] | None = None, depth: int = 0) -> Any:
+    """CLI 输出前物化活引用；避免把 `$ref`/`$loc` 当成用户值。"""
+
+    if depth > 100:
+        return "<max-depth>"
+    seen = set() if seen is None else seen
+    if isinstance(value, SkillList):
+        key = value._ref_id or id(value)
+        if key in seen:
+            return "<cycle>"
+        seen.add(key)
+        result = [_materialize_wire(item, seen=seen, depth=depth + 1) for item in value]
+        seen.remove(key)
+        return result
+    if isinstance(value, SkillTable):
+        return {
+            "$t": "table",
+            "v": [
+                [
+                    _materialize_wire(key, seen=seen, depth=depth + 1),
+                    _materialize_wire(item, seen=seen, depth=depth + 1),
+                ]
+                for key, item in value._to_entries()
+            ],
+        }
+    if isinstance(value, (list, tuple)):
+        return [_materialize_wire(item, seen=seen, depth=depth + 1) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _materialize_wire(item, seen=seen, depth=depth + 1) for key, item in value.items()
+        }
+    return to_wire(value, expand_tables=True)
+
+
 def _print_value(value: Any, *, full: bool, output: str | None) -> None:
     text = (
         value
         if isinstance(value, str)
-        else json.dumps(to_wire(value, expand_tables=True), ensure_ascii=False)
+        else json.dumps(_materialize_wire(value), ensure_ascii=False)
     )
     if output:
         path = Path(output).expanduser()
@@ -208,9 +242,7 @@ def _print_json_result(result: "Result") -> None:
         json.dumps(
             {
                 "status": result.status,
-                "value": (
-                    to_wire(result.value, expand_tables=True) if result.error is None else None
-                ),
+                "value": (_materialize_wire(result.value) if result.error is None else None),
                 "error": result.error.__dict__ if result.error else None,
                 "queue_ms": result.queue_ms,
                 "exec_ms": result.exec_ms,
@@ -265,7 +297,25 @@ def _cmd_sessions(args: argparse.Namespace) -> int:
     finally:
         client.close()
     if args.json:
-        print(json.dumps([item.__dict__ for item in sessions], ensure_ascii=False))
+        print(
+            json.dumps(
+                [
+                    {
+                        "code": item.code,
+                        "label": item.label,
+                        "pid": item.pid,
+                        "workdir": item.workdir,
+                        "hostname": item.hostname,
+                        "agent_alive": item.agent_alive,
+                        "ciw_alive": item.ciw_alive,
+                        "last_seen": item.last_seen,
+                        "agent_version": item.agent_version,
+                    }
+                    for item in sessions
+                ],
+                ensure_ascii=False,
+            )
+        )
         return 0
     for item in sessions:
         print(f"{item.code}\t{item.label}\t{item.workdir}")
@@ -307,10 +357,45 @@ def _cmd_status(args: argparse.Namespace) -> int:
         return 1
     config = _read_config(path)
     current = config.get("current") or {}
-    print(f"config: {path}")
-    print(f"profile: {current.get('profile', '')}")
-    print(f"instance: {current.get('instance', '')}")
-    return 0
+    profile_name = current.get("profile", "")
+    instance = current.get("instance", "")
+    profiles = config.get("profiles") or {}
+    profile = profiles.get(profile_name) or {}
+    host = profile.get("alias") or profile.get("hostname") or ""
+    payload: dict[str, Any] = {
+        "config": str(path),
+        "profile": profile_name,
+        "host": host,
+        "user": profile.get("user", ""),
+        "instance": instance,
+    }
+    status = 0
+    if args.live:
+        client = _make_client(config, args.profile)
+        try:
+            sessions = client.sessions()
+            selected = next((item for item in sessions if item.code == instance), None)
+            if instance:
+                payload["live"] = "alive" if selected else "missing"
+                payload["selected"] = bool(selected)
+            else:
+                payload["live"] = "no-instance"
+        except Exception as exc:  # noqa: BLE001 - status must report a useful failure
+            payload["live"] = "unreachable"
+            payload["error"] = str(exc)
+            status = 1
+        finally:
+            client.close()
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        for key in ("config", "profile", "host", "user", "instance"):
+            print(f"{key}: {payload[key]}")
+        if args.live:
+            print(f"live: {payload.get('live', '')}")
+            if payload.get("error"):
+                print(f"error: {payload['error']}", file=sys.stderr)
+    return status
 
 
 def _cmd_busy(args: argparse.Namespace) -> int:
@@ -455,7 +540,9 @@ def build_parser() -> argparse.ArgumentParser:
     exec_parser.add_argument("--output", default=None)
     exec_parser.add_argument("--trace", action="store_true")
 
-    sub.add_parser("status", help="show config and selection")
+    status_parser = sub.add_parser("status", help="show config and selection")
+    status_parser.add_argument("--live", action="store_true", help="query instance liveness")
+    status_parser.add_argument("--json", action="store_true")
 
     busy_parser = sub.add_parser("busy", help="query the selected instance")
     busy_parser.add_argument("--instance", default=None)

@@ -7,6 +7,7 @@ import pytest
 
 from skill_connect.agent import Agent, AgentStartError, process_start_ticks
 from skill_connect.agent import core as agent_module
+from skill_connect.agent.core import _integer_field, _number_field
 
 
 def _write_registry(runtime: Path, code: str, **fields: object) -> Path:
@@ -69,6 +70,36 @@ def test_auto_code_retries_until_unique(tmp_path: Path, monkeypatch: pytest.Monk
     agent._resolve_code_locked()
 
     assert agent.code == "AAAA0002"
+
+
+def test_stale_transfer_cursor_is_cleaned(tmp_path: Path) -> None:
+    class FakeCiw:
+        def __init__(self) -> None:
+            self.lines: list[str] = []
+
+        def send_line(self, line: str) -> None:
+            self.lines.append(line)
+
+    agent = Agent(runtime=tmp_path, transport="tcp")
+    fake = FakeCiw()
+    agent.ciw = fake  # type: ignore[assignment]
+    agent._transfers["t_old"] = {"session": object(), "started": 0.0}
+    agent._transfers["t_new"] = {"session": object(), "started": time.monotonic()}
+
+    agent._clean_transfers()
+
+    assert "t_old" not in agent._transfers
+    assert "t_new" in agent._transfers
+    assert fake.lines == ["CANCEL_XFER t_old"]
+
+
+def test_client_number_and_integer_fields_are_validated() -> None:
+    assert _integer_field("3", default=0, field="seq") == 3
+    assert _number_field("1.5", default=0.0, field="timeout") == 1.5
+    with pytest.raises(ValueError):
+        _integer_field("bad", default=0, field="seq")
+    with pytest.raises(ValueError):
+        _number_field("inf", default=0.0, field="timeout")
 
 
 def test_pid_reuse_with_different_start_ticks_is_stale(tmp_path: Path) -> None:

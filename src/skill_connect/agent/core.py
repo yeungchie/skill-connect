@@ -10,6 +10,7 @@ directly from the package (or a source checkout) without extra wheels.
 import argparse
 import contextlib
 import json
+import math
 import os
 import queue
 import re
@@ -35,8 +36,30 @@ STARTING_GRACE = 10.0
 LEGACY_MAX_AGE = 7 * 24 * 60 * 60
 RECEIPT_LIMIT = 100
 RECEIPT_TTL = 600.0
+TRANSFER_TTL = 300.0
 CIW_GRACE = 2.0
 MAX_JOBS = 256
+
+
+def _number_field(value: Any, *, default: float, field: str, minimum: float = 0.0) -> float:
+    try:
+        result = float(default if value is None else value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field} must be a number") from exc
+    if not math.isfinite(result) or result < minimum:
+        raise ValueError(f"{field} must be a finite number >= {minimum}")
+    return result
+
+
+def _integer_field(value: Any, *, default: int, field: str, minimum: int = 0) -> int:
+    try:
+        result = int(default if value is None else value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field} must be an integer") from exc
+    if result < minimum:
+        raise ValueError(f"{field} must be >= {minimum}")
+    return result
+
 
 try:
     import fcntl
@@ -184,10 +207,8 @@ def _value_bytes(value: Any) -> int:
         return 0
 
 
-def _mkdir(path: Path) -> None:
-    path.mkdir(parents=True, exist_ok=True)
-    with contextlib.suppress(OSError):
-        path.chmod(0o700)
+def _mkdir(path: Path, root: Path) -> bool:
+    return _runtime.ensure_private_dirs(path, 0o700, root=root)
 
 
 @dataclass
@@ -383,7 +404,7 @@ class Session:
                 break
             try:
                 self.writer.write(message)
-            except OSError:
+            except (OSError, protocol.WireError, protocol.FrameTooLarge):
                 break
         self.closed.set()
         with contextlib.suppress(OSError):
@@ -445,6 +466,20 @@ class Session:
         try:
             hello = self.reader.read()
             if hello is not None and hello.get("type") == protocol.HELLO:
+                if hello.get("protocol") != protocol.PROTOCOL_VERSION:
+                    self.send(
+                        {
+                            "type": protocol.ERROR,
+                            "request_id": None,
+                            "status": protocol.STATUS_REJECTED,
+                            "error": {
+                                "code": "PROTOCOL_ERROR",
+                                "message": f"protocol mismatch: agent {protocol.PROTOCOL_VERSION}, "
+                                f"client {hello.get('protocol')}",
+                            },
+                        }
+                    )
+                    return
                 inline, chunk = self.agent._apply_session_limits(self, hello)
                 self.agent._log_session_start(hello, self.session_id)
                 self.send(
@@ -464,8 +499,20 @@ class Session:
                 message = self.reader.read()
                 if message is None:
                     break
-                self.agent.handle(self, message)
-        except (OSError, protocol.WireError):
+                try:
+                    self.agent.handle(self, message)
+                except (AttributeError, KeyError, TypeError, ValueError) as exc:
+                    request_id = message.get("request_id") if isinstance(message, dict) else None
+                    self.send(
+                        {
+                            "type": protocol.ERROR,
+                            "request_id": request_id,
+                            "status": protocol.STATUS_REJECTED,
+                            "error": {"code": "PROTOCOL_ERROR", "message": str(exc)},
+                            "executed": False,
+                        }
+                    )
+        except (OSError, protocol.WireError, protocol.FrameTooLarge, TypeError, ValueError):
             pass
         finally:
             self.release()
@@ -482,6 +529,14 @@ class Session:
         if self.released.is_set():
             return
         self.released.set()
+        with self.agent._state_lock:
+            xfer_ids = [
+                xfer_id
+                for xfer_id, transfer in self.agent._transfers.items()
+                if transfer.get("session") is self
+            ]
+        for xfer_id in xfer_ids:
+            self.agent._drop_transfer(xfer_id)
         with contextlib.suppress(Exception):
             self.agent.ciw.send_line(f"RELEASE_SESSION {self.session_id}")
         self.close()
@@ -516,7 +571,12 @@ class Agent:
         self.workdir = os.getcwd()
         self.label = label or f"{Path(self.workdir).name or 'ciw'}#{self.ciw_pid}"
         self.runtime = runtime or runtime_dir()
-        self.transport = transport or os.environ.get("SKILL_CONNECT_AGENT_TRANSPORT", "unix")
+        requested_transport = transport
+        if requested_transport is None:
+            requested_transport = os.environ.get("SKILL_CONNECT_AGENT_TRANSPORT", "unix")
+            if requested_transport != "unix":
+                raise ValueError("SKILL_CONNECT_AGENT_TRANSPORT only accepts unix")
+        self.transport = requested_transport
         self._log_dir_arg = log_dir
         self._log_level_arg = log_level
         self._log_max_bytes_arg = log_max_bytes
@@ -542,8 +602,10 @@ class Agent:
     # ---------- lifecycle ----------
 
     def start(self) -> None:
-        _mkdir(self.runtime / "instances")
-        _mkdir(self.runtime / "sockets")
+        if not _mkdir(self.runtime / "instances", self.runtime):
+            raise RuntimeError(f"cannot create runtime directory under {self.runtime}")
+        if not _mkdir(self.runtime / "sockets", self.runtime):
+            raise RuntimeError(f"cannot create runtime directory under {self.runtime}")
         self._open_instance()
         self._start_logger()
         self.ciw.on_shutdown = self._shutdown
@@ -680,8 +742,10 @@ class Agent:
 
     def _open_instance(self) -> None:
         """Reserve the CODE, bind the socket and publish state=active under one lock."""
-        _mkdir(self.runtime / "instances")
-        _mkdir(self.runtime / "sockets")
+        if not _mkdir(self.runtime / "instances", self.runtime):
+            raise RuntimeError(f"cannot create runtime directory under {self.runtime}")
+        if not _mkdir(self.runtime / "sockets", self.runtime):
+            raise RuntimeError(f"cannot create runtime directory under {self.runtime}")
         lock_path = self.runtime / "instances" / ".lock"
         fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
         try:
@@ -863,6 +927,7 @@ class Agent:
         # Virtuoso 退出时内核会关闭 CIW 管道；PID 检查是管道未及时断开的兜底。
         # 任一命中就清理注册表/socket 并退出，避免留下孤儿 Agent。
         while not self.stopping.wait(2.0):
+            self._clean_transfers()
             if self.ciw._closed.is_set() or not self._ciw_alive():
                 self._cleanup(reason="ciw_gone")
                 os._exit(0)
@@ -1055,6 +1120,17 @@ class Agent:
         if transfer is not None:
             self.ciw.send_line(f"CANCEL_XFER {xfer_id}")
 
+    def _clean_transfers(self, now: float | None = None) -> None:
+        cutoff = (time.monotonic() if now is None else now) - TRANSFER_TTL
+        with self._state_lock:
+            xfer_ids = [
+                xfer_id
+                for xfer_id, transfer in self._transfers.items()
+                if float(transfer.get("started", 0.0)) < cutoff
+            ]
+        for xfer_id in xfer_ids:
+            self._drop_transfer(xfer_id)
+
     def _busy(self) -> bool:
         with self.lock:
             return self.running is not None or not self.jobs.empty()
@@ -1066,14 +1142,26 @@ class Agent:
                 break
             if job.session.closed.is_set():
                 continue
-            self._run_job(job)
+            try:
+                self._run_job(job)
+            except Exception as exc:  # noqa: BLE001 - malformed client input must not kill the worker
+                request_id = str(job.message.get("request_id") or protocol.new_request_id())
+                job.reply(
+                    {
+                        "type": protocol.ERROR,
+                        "request_id": request_id,
+                        "status": protocol.STATUS_REJECTED,
+                        "error": {"code": "PROTOCOL_ERROR", "message": str(exc)},
+                        "executed": False,
+                    }
+                )
 
     def _run_job(self, job: Job) -> None:
         message = job.message
         if job.session.closed.is_set():
             return
         request_id = str(message.get("request_id") or protocol.new_request_id())
-        timeout = float(message.get("timeout", 30.0))
+        timeout = _number_field(message.get("timeout"), default=30.0, field="timeout")
         deadline = job.received_at + timeout
         started = time.monotonic()
         queue_ms = max(0, int((started - job.received_mono) * 1000))
@@ -1253,8 +1341,9 @@ class Agent:
                 actual = f"progn(\n{actual}\n)"
             raw = message.get("expr")
             raw = actual if raw is None else str(raw)
-            fields.update(_text_fields("skill_expr", raw))
-            fields.update(_text_fields("skill_code", actual))
+            if self.log_code:
+                fields.update(_text_fields("skill_expr", raw))
+                fields.update(_text_fields("skill_code", actual))
             fields["skill_source"] = "client"
             fields["skill_execution"] = "evalstring"
         else:
@@ -1495,7 +1584,7 @@ class Agent:
             return
         if kind == protocol.ARG_CHUNK:
             arg_id = str(message.get("arg_id") or "")
-            seq = int(message.get("seq", 0))
+            seq = _integer_field(message.get("seq"), default=0, field="seq")
             payload = json.dumps(
                 message.get("data") or {},
                 ensure_ascii=False,
@@ -1575,7 +1664,10 @@ class Agent:
                 session.send(self._busy_frame(request_id, "busy", started))
                 return
             probe_id = "p_" + secrets.token_hex(6)
-            ok = self.ciw.ping(probe_id, float(message.get("timeout", 1.0)))
+            ok = self.ciw.ping(
+                probe_id,
+                _number_field(message.get("timeout"), default=1.0, field="timeout"),
+            )
             session.send(self._busy_frame(request_id, "idle" if ok else "unknown", started))
             return
         if kind == protocol.QUERY:
@@ -1601,6 +1693,16 @@ class Agent:
             session.release()
             return
         if kind == protocol.HELLO:
+            if message.get("protocol") != protocol.PROTOCOL_VERSION:
+                session.send(
+                    {
+                        "type": protocol.ERROR,
+                        "request_id": None,
+                        "status": protocol.STATUS_REJECTED,
+                        "error": {"code": "PROTOCOL_ERROR", "message": "protocol mismatch"},
+                    }
+                )
+                return
             inline, chunk = self._apply_session_limits(session, message)
             self._log_session_start(message, session.session_id)
             session.send(
@@ -1639,7 +1741,7 @@ class Agent:
 def main(argv: list[str] | None = None) -> int:
     config = server_config.load()
     parser = argparse.ArgumentParser(description="skill-connect Agent")
-    parser.add_argument("--transport", choices=("unix", "tcp"), default=None)
+    parser.add_argument("--transport", choices=("unix",), default=None)
     parser.add_argument("--runtime-dir", default=None)
     parser.add_argument("--label", default=None)
     parser.add_argument("--code", default=None)

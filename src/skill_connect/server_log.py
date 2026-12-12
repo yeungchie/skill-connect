@@ -15,6 +15,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ._runtime import ensure_private_dirs
+
 LEVELS = {"debug": 10, "info": 20, "warning": 30, "error": 40}
 DEFAULT_LEVEL = "info"
 DEFAULT_AGENT_MAX_BYTES = 50 * 1024 * 1024
@@ -84,13 +86,8 @@ def _chmod(path: Path, mode: int) -> None:
         path.chmod(mode)
 
 
-def _ensure_dir(path: Path, mode: int) -> bool:
-    try:
-        path.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        return False
-    _chmod(path, mode)
-    return True
+def _ensure_dir(path: Path, mode: int, *, root: Path | None = None) -> bool:
+    return ensure_private_dirs(path, mode, root=root)
 
 
 def _group_read_default() -> bool:
@@ -158,7 +155,8 @@ class Logger:
         self._disabled = self.level == "off"
         if self._disabled:
             return
-        root = Path(log_dir).expanduser() if log_dir else None
+        # 显式配置的根目录允许是符号链接；解析后再做逐级权限收敛。
+        root = Path(log_dir).expanduser().resolve() if log_dir else None
         if root is None:
             root = _default_root(runtime, self._dir_mode)
         elif not _ensure_dir(root, self._dir_mode):
@@ -173,12 +171,12 @@ class Logger:
         clock = now.strftime("%H-%M-%S")
         section, name = prefix or (f"{component}s", f"{component}-{self.pid}")
         run_dir = root / _safe_component(self.hostname, "host") / day / clock / section
-        if not _ensure_dir(run_dir, self._dir_mode):
+        if not _ensure_dir(run_dir, self._dir_mode, root=self._root):
             self._disabled = True
             _warn(f"cannot create {run_dir}; logging disabled")
             return
         self._dir = run_dir / _safe_component(name, f"{component}-{self.pid}")
-        if not _ensure_dir(self._dir, self._dir_mode):
+        if not _ensure_dir(self._dir, self._dir_mode, root=self._root):
             self._disabled = True
             _warn(f"cannot create {self._dir}; logging disabled")
             return

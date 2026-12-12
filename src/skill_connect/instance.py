@@ -473,7 +473,9 @@ class Instance:
                 and (seq < 0 or int(reply.get("seq", seq)) == seq)
             ):
                 return
-            if reply.get("type") == protocol.ERROR and reply.get("request_id") == arg_id:
+            if reply.get("type") == protocol.ERROR and (
+                reply.get("request_id") == arg_id or reply.get("arg_id") == arg_id
+            ):
                 raise exception_for(
                     str((reply.get("error") or {}).get("code", "ARG_ERROR")),
                     str((reply.get("error") or {}).get("message", "argument upload failed")),

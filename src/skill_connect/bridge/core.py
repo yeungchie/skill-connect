@@ -27,6 +27,12 @@ PENDING_REQUEST_KINDS = {
     protocol.BUSY,
 }
 PENDING_ARGUMENT_KINDS = {protocol.ARG_CHUNK, protocol.ARG_END}
+ARGUMENT_KINDS = {
+    protocol.ARG_BEGIN,
+    protocol.ARG_CHUNK,
+    protocol.ARG_END,
+    protocol.ARG_ABORT,
+}
 TERMINAL_FRAME_KINDS = {
     protocol.RES_DATA,
     protocol.RES_END,
@@ -133,7 +139,7 @@ class AgentLink:
                     break
                 self._forget_pending(message)
                 self.emit(message)
-        except (OSError, protocol.WireError):
+        except (OSError, protocol.WireError, protocol.FrameTooLarge):
             pass
         finally:
             self.close(notify=True, say_bye=False, reason="agent connection closed")
@@ -302,7 +308,7 @@ class Bridge:
                     break
                 if not self._handle(message):
                     break
-        except (OSError, protocol.WireError):
+        except (OSError, protocol.WireError, protocol.FrameTooLarge):
             pass
         finally:
             self._watchdog_stop.set()
@@ -318,6 +324,14 @@ class Bridge:
     def _handle(self, message: dict[str, Any]) -> bool:
         kind = message.get("type")
         if kind == protocol.HELLO:
+            if message.get("protocol") != protocol.PROTOCOL_VERSION:
+                self._error(
+                    None,
+                    "PROTOCOL_ERROR",
+                    f"protocol mismatch: bridge {protocol.PROTOCOL_VERSION}, "
+                    f"client {message.get('protocol')}",
+                )
+                return False
             self.inline = protocol.clamp_inline_budget(message.get("inline"))
             self.chunk = protocol.clamp_chunk_size(message.get("chunk"))
             self.out.write(
@@ -360,11 +374,13 @@ class Bridge:
         code = normalize_code(str(message.get("instance") or ""))
         link = self._link(code, request_id=message.get("request_id"))
         if link is None:
+            arg_id = message.get("arg_id") if kind in ARGUMENT_KINDS else None
             self._error(
-                message.get("request_id"),
+                message.get("request_id") or arg_id,
                 "INSTANCE_GONE",
                 f"instance {code or '?'} is not available",
                 status=protocol.STATUS_ERROR,
+                arg_id=arg_id,
             )
             return True
         try:
@@ -524,15 +540,17 @@ class Bridge:
         message: str,
         *,
         status: str = protocol.STATUS_REJECTED,
+        arg_id: str | None = None,
     ) -> None:
-        self.out.write(
-            {
-                "type": protocol.ERROR,
-                "request_id": request_id,
-                "status": status,
-                "error": {"code": code, "message": message, "repr": message},
-            }
-        )
+        frame = {
+            "type": protocol.ERROR,
+            "request_id": request_id,
+            "status": status,
+            "error": {"code": code, "message": message, "repr": message},
+        }
+        if arg_id is not None:
+            frame["arg_id"] = arg_id
+        self.out.write(frame)
 
     def _close_links(self) -> None:
         with self.links_lock:

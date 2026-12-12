@@ -169,7 +169,7 @@ def _session_from_registry(entry: dict[str, Any]) -> SessionInfo:
         hostname=str(entry.get("hostname", "")),
         agent_alive=bool(entry.get("agent_alive", True)),
         ciw_alive=bool(entry.get("ciw_alive", True)),
-        last_seen=entry.get("start_time"),
+        last_seen=entry.get("last_seen", entry.get("start_time")),
         agent_version=str(entry.get("agent_version", "")),
     )
 

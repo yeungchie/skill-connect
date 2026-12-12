@@ -10,11 +10,13 @@ import subprocess
 import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .. import protocol
 from ..errors import ConnectionClosed, TransportError
 from ._pump import ReaderPump
+from ._target import validate_destination
 
 DEFAULT_REMOTE_COMMAND = "sh ~/.skill-connect/server/run-bridge.sh"
 
@@ -129,6 +131,8 @@ class ParamikoTransport:
         port: int | None = None,
         remote_command: str | None = None,
         connect_timeout: float = 10.0,
+        known_hosts: str | None = None,
+        host_key_policy: str = "reject",
     ) -> None:
         try:
             paramiko = importlib.import_module("paramiko")
@@ -138,6 +142,9 @@ class ParamikoTransport:
                 "uv tool install 'skill-connect[full]'"
             ) from exc
 
+        destination = validate_destination(destination)
+        if host_key_policy not in {"reject", "auto"}:
+            raise TransportError("host_key_policy must be 'reject' or 'auto'")
         target = _resolve_alias(destination) if alias else _AliasTarget(destination)
         if target.proxy:
             raise TransportError(
@@ -159,7 +166,19 @@ class ParamikoTransport:
         )
         self.command = remote_command or DEFAULT_REMOTE_COMMAND
         self.client = paramiko.SSHClient()
-        self.client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        self.client.load_system_host_keys()
+        user_known_hosts = Path.home() / ".ssh" / "known_hosts"
+        if user_known_hosts.is_file():
+            self.client.load_host_keys(str(user_known_hosts))
+        if known_hosts:
+            explicit = Path(known_hosts).expanduser()
+            if not explicit.is_file():
+                raise TransportError(f"known_hosts file not found: {explicit}")
+            self.client.load_host_keys(str(explicit))
+        policy = (
+            paramiko.RejectPolicy() if host_key_policy == "reject" else paramiko.AutoAddPolicy()
+        )
+        self.client.set_missing_host_key_policy(policy)
         try:
             self.client.connect(
                 hostname=target.hostname,

@@ -6,6 +6,7 @@ packages, and the client-side local transport reads the same registry.
 
 import json
 import os
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,46 @@ def runtime_dir() -> Path:
     if run_user.is_dir() and os.access(run_user, os.W_OK):
         return run_user / "skill-connect"
     return Path(f"/tmp/skill-connect-{uid}")
+
+
+def ensure_private_dirs(path: Path, mode: int, *, root: Path | None = None) -> bool:
+    """逐级创建并收敛本工具目录；拒绝符号链接和非属主目录。"""
+
+    path = path.expanduser().absolute()
+    root = (root or path).expanduser().absolute()
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        return False
+    uid = os.getuid() if hasattr(os, "getuid") else None
+
+    def prepare(component: Path) -> bool:
+        try:
+            info = component.lstat()
+        except FileNotFoundError:
+            try:
+                component.mkdir(mode=mode)
+            except OSError:
+                return False
+            info = component.lstat()
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            return False
+        if uid is not None and info.st_uid != uid:
+            return False
+        try:
+            component.chmod(mode)
+        except OSError:
+            return False
+        return True
+
+    if not prepare(root):
+        return False
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if not prepare(current):
+            return False
+    return True
 
 
 def normalize_code(code: str) -> str:

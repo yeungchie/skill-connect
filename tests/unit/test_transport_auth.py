@@ -53,6 +53,12 @@ def test_paramiko_authentication_failure_mentions_mfa(monkeypatch: pytest.Monkey
         allowed_types = ("keyboard-interactive",)
 
     class FakeClient:
+        def load_system_host_keys(self) -> None:
+            pass
+
+        def load_host_keys(self, filename: str) -> None:
+            pass
+
         def set_missing_host_key_policy(self, policy: object) -> None:
             pass
 
@@ -66,6 +72,7 @@ def test_paramiko_authentication_failure_mentions_mfa(monkeypatch: pytest.Monkey
         AuthenticationException=AuthenticationException,
         SSHClient=FakeClient,
         AutoAddPolicy=lambda: object(),
+        RejectPolicy=lambda: object(),
     )
     monkeypatch.setattr(
         paramiko_transport.importlib,
@@ -117,3 +124,60 @@ def test_ssh_error_text_skips_hint_for_unrelated_failure() -> None:
     transport._stderr = collections.deque(["Connection refused"], maxlen=20)
 
     assert "BatchMode=yes" not in transport._error_text()
+
+
+def test_paramiko_defaults_to_reject_host_key_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    reject = object()
+    captured: dict[str, object] = {}
+
+    class FakeClient:
+        def load_system_host_keys(self) -> None:
+            captured["system"] = True
+
+        def load_host_keys(self, filename: str) -> None:
+            captured["user"] = filename
+
+        def set_missing_host_key_policy(self, policy: object) -> None:
+            captured["policy"] = policy
+
+        def connect(self, **kwargs: object) -> None:
+            raise paramiko_transport.TransportError("stop after policy setup")
+
+        def close(self) -> None:
+            pass
+
+    fake_paramiko = types.SimpleNamespace(
+        SSHClient=FakeClient,
+        RejectPolicy=lambda: reject,
+        AutoAddPolicy=lambda: "auto",
+    )
+    monkeypatch.setattr(
+        paramiko_transport.importlib,
+        "import_module",
+        lambda name: fake_paramiko,
+    )
+
+    with pytest.raises(TransportError):
+        paramiko_transport.ParamikoTransport("host", password="secret")
+
+    assert captured.get("policy") is reject
+
+
+def test_ssh_build_args_rejects_option_like_destination() -> None:
+    with pytest.raises(TransportError, match="must not start"):
+        ssh_transport._build_args(
+            "-oProxyCommand=echo",
+            user=None,
+            port=None,
+            key=None,
+            ssh_options=None,
+            remote_command=None,
+            connect_timeout=10.0,
+        )
+
+
+def test_client_rejects_option_like_alias() -> None:
+    from skill_connect.client import Client
+
+    with pytest.raises(TransportError, match="must not start"):
+        Client.by_alias("-oProxyCommand=echo")

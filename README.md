@@ -88,7 +88,7 @@ ycSkillConnect::Serve(?timeout 60)  ; 最多服务 60 秒
 
 ```lisp
 ycSkillConnect::Start(?logDir "/data/logs" ?logLevel "debug" ?logMaxBytes 52428800)
-ycSkillConnect::Start(?logCode nil)  ; 不记录生成的 SKILL 代码
+ycSkillConnect::Start(?logCode nil)  ; 不记录所有 SKILL 代码正文（EXEC 原文与 OP 生成代码）
 ```
 
 `?logLevel` 取值 `debug` / `info` / `warning` / `error`，也可用环境变量
@@ -133,7 +133,8 @@ ycSkillConnect::LogFile()
 `run-agent.sh` / `run-bridge.sh` 是源码里的静态文件，`install` 只建立链接。
 旧布局的 `runtime/` 不再使用，升级后可以手动删除。
 
-安装目录默认给同组读取权限：目录 `0750`、普通文件 `0640`、脚本 `0750`。这不是安全边界，
+安装器生成的目录/文件默认给同组读取权限：目录 `0750`、普通文件 `0640`、脚本 `0750`；
+两个 shim 是源码 checkout 的链接，目标权限由 checkout 决定，`install` 不修改源文件权限。这不是安全边界，
 工具不管理服务器上的组权限；如果 `$HOME` 本身不允许同组进入，组员仍然读不到这些文件，
 需要由系统管理员调整 home 权限或 ACL。运行期的 socket 与实例注册表始终只对属主开放，
 避免组员绕过 SSH 认证直接连接 Agent。该策略只涉及 `~/.skill-connect/server` 与日志，
@@ -190,7 +191,8 @@ key = "~/.ssh/id_ed25519"
 - `user` 是服务端运行 Virtuoso 的账号，不是客户端用户名；
 - 不传 `--key` 时使用系统 SSH 的默认密钥和 agent；
 - 客户端密码认证用 `Client.by_alias(..., password=...)` 或
-  `Client.by_hostname(..., password=...)`，CLI 配置模板默认走公钥；
+  `Client.by_hostname(..., password=...)`；Paramiko 默认拒绝未知主机密钥，首次连接前需要把主机加入
+  `~/.ssh/known_hosts`，或显式传 `host_key_policy="auto"`；CLI 配置模板默认走公钥；
 - `inline` 可写入 profile，例如 `skill-connect server add lab --inline 65536`；
 - `chunk` 控制大结果/大参数的分块大小，例如 `skill-connect server add lab --chunk 131072`；
   默认 64 KiB，范围 4 KiB–512 KiB；
@@ -326,6 +328,7 @@ skill-connect sessions
 skill-connect instance use 7K4M-2XQ9
 skill-connect busy
 skill-connect status
+skill-connect status --live
 ```
 
 CLI 的 `exec` 子命令是原始 SKILL 调试入口，不作为日常 API 使用。复杂操作写 Python
@@ -333,7 +336,7 @@ CLI 的 `exec` 子命令是原始 SKILL 调试入口，不作为日常 API 使�
 `SkillTable` 等结构化接口。
 `ns.func` / `ns.var` 是 `ns.function` / `ns.variable` 的短别名，交互时更省事。
 
-- 三个构造入口都接受 `inline=65536`，可调小/调大结果内联预算（默认 256 KiB，范围 4 KiB–4 MiB）；
+- 三个构造入口都接受 `inline=65536`，可调小/调大结果内联预算（默认 256 KiB，范围 4 KiB–(4 MiB - 64 KiB)）；
   `skill-connect server add ... --inline 65536` 可把该值写进配置；
 - 三个构造入口也接受 `chunk=131072`，控制分块传输的单块大小（默认 64 KiB，范围 4 KiB–512 KiB）；
   `skill-connect server add ... --chunk 131072` 可把该值写进配置；
