@@ -15,8 +15,9 @@ let((t_dir)
 
 _InplaceLast = nil
 
+useNamespace("ycSkillConnect")
+
 let((g_send g_setvar g_listop)
-    useNamespace("ycSkillConnect")
     unwindProtect(
         progn(
     g_send = getd('_SendLine)

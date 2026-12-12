@@ -1,7 +1,7 @@
 # SKILL 侧验收
 
-这些脚本需要目标 CIW/dbAccess 已能访问 skill-oo。子仓库不硬编码 skill-oo 路径；
-运行前设置：
+这些脚本需要目标 CIW/dbAccess 已能访问 skill-oo。开发布局下 `run_all.il` 会从自身
+位置推导同级 `skill-oo/load.il`；独立检出或自定义路径时设置：
 
 ```lisp
 setShellEnvVar("SKILL_OO_LOAD" "projects/skill-oo/load.il")

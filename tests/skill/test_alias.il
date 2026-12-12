@@ -13,8 +13,9 @@ let((t_dir)
 )
 
 
+useNamespace("ycSkillConnect")
+
 let((g_send g_setvar)
-    useNamespace("ycSkillConnect")
     unwindProtect(
         progn(
     g_send = getd('_SendLine)
