@@ -1,5 +1,6 @@
 import json
 import queue
+import warnings
 from typing import Any
 
 import pytest
@@ -279,6 +280,37 @@ def test_handshake_records_server_version() -> None:
     assert client.server_version == "0.1.0"
     assert transport.sent[0]["inline"] == protocol.DEFAULT_INLINE_BUDGET
     assert transport.sent[0]["chunk"] == 32768
+
+
+def test_handshake_warns_once_on_version_mismatch() -> None:
+    transport = ScriptedTransport(
+        [
+            {
+                "type": protocol.HELLO_ACK,
+                "protocol": protocol.PROTOCOL_VERSION,
+                "session_id": "s_test",
+                "server_version": "0.0.9",
+            }
+        ]
+    )
+    client = Client._for_transport(transport)
+    with pytest.warns(RuntimeWarning, match="version mismatch"):
+        client._handshake(transport)
+
+    second = ScriptedTransport(
+        [
+            {
+                "type": protocol.HELLO_ACK,
+                "protocol": protocol.PROTOCOL_VERSION,
+                "session_id": "s_test",
+                "server_version": "0.0.9",
+            }
+        ]
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        client._handshake(second)
+    assert caught == []
 
 
 def _client(*messages: dict[str, Any]) -> tuple[Client, ScriptedTransport]:

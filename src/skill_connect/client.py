@@ -4,6 +4,7 @@ import os
 import queue
 import threading
 import time
+import warnings
 import weakref
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -107,6 +108,7 @@ class Client:
         self._active: dict[str, Instance] = {}
         self._session_id: str | None = None
         self._closed = False
+        self._version_warned = False
         self.trace: Callable[[dict[str, Any]], None] | None = None
 
     @classmethod
@@ -259,10 +261,11 @@ class Client:
         return self._remote()
 
     def _handshake(self, transport: Transport) -> dict[str, Any]:
+        client_version = _version()
         hello = {
             "type": protocol.HELLO,
             "protocol": protocol.PROTOCOL_VERSION,
-            "client_version": _version(),
+            "client_version": client_version,
             "max_frame": protocol.DEFAULT_MAX_FRAME,
             "inline": self.inline,
             "chunk": self.chunk,
@@ -282,6 +285,18 @@ class Client:
             )
         self._session_id = reply.get("session_id")
         self.server_version = reply.get("server_version") or reply.get("version")
+        if (
+            not self._version_warned
+            and self.server_version
+            and self.server_version != client_version
+        ):
+            self._version_warned = True
+            warnings.warn(
+                f"skill-connect version mismatch: client {client_version}, "
+                f"server {self.server_version}; align both sides if behavior differs",
+                RuntimeWarning,
+                stacklevel=3,
+            )
         return reply
 
     def _trace(self, frame: dict[str, Any]) -> None:
