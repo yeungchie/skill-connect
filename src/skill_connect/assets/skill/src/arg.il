@@ -1,4 +1,6 @@
 useNamespace("ycSkillConnect")
+unwindProtect(
+    progn(
 
 
 _ycSkillConnectUsedArgs = nil
@@ -39,8 +41,6 @@ procedure(_ToSkillTable(g_pairs t_session "gt")  ; -> table
         g_table
     )
 )
-
-
 procedure(_ArgGet(t_id t_session "tt")  ; -> any
     ; 取一个已完成上传的大参数。
     ;
@@ -300,3 +300,8 @@ procedure(_ArgEnd(t_id \@optional t_session(nil) "tt")  ; -> t
         )
     )
 )
+    )
+    unuseNamespace("ycSkillConnect")
+)
+
+; END

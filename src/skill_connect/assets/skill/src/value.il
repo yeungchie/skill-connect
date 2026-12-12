@@ -1,4 +1,6 @@
 useNamespace("ycSkillConnect")
+unwindProtect(
+    progn(
 
 
 procedure(_WireSym(g_value "g")  ; -> str
@@ -13,8 +15,6 @@ procedure(_WireSym(g_value "g")  ; -> str
         ycJson::Encode(symbolToString(g_value))
     )
 )
-
-
 procedure(_Wire(g_value t_session n_budget \@optional n_inline(0) "gtnx")  ; -> str | nil
     ; 在字节预算内把 SKILL 值编码为线上 JSON 片段。
     ;
@@ -88,4 +88,9 @@ procedure(_Wire(g_value t_session n_budget \@optional n_inline(0) "gtnx")  ; -> 
         )
     )
 )
+    )
+    unuseNamespace("ycSkillConnect")
+)
+
+; END
 

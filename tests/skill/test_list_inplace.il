@@ -17,6 +17,8 @@ _InplaceLast = nil
 
 let((g_send g_setvar g_listop)
     useNamespace("ycSkillConnect")
+    unwindProtect(
+        progn(
     g_send = getd('_SendLine)
 
     putd(
@@ -138,6 +140,9 @@ let((g_send g_setvar g_listop)
         '_InplaceLast
     )
         when(boundp(s_name) eval(list('unbindVar s_name)))
+    )
+        )
+        unuseNamespace("ycSkillConnect")
     )
 )
 

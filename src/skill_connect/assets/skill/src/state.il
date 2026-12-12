@@ -1,4 +1,6 @@
 useNamespace("ycSkillConnect")
+unwindProtect(
+    progn(
 
 
 _ycSkillConnectSeq = 0
@@ -49,8 +51,6 @@ procedure(_InlineFor(t_session "t")  ; -> int
         if(numberp(n_value) n_value _ycSkillConnectInline)
     )
 )
-
-
 procedure(_SetInline(t_session t_value "tt")  ; -> t
     ; 设置一个会话的内联预算。
     ;
@@ -1506,3 +1506,8 @@ procedure(_ReleaseSession(t_session "t")  ; -> t
         t
     )
 )
+    )
+    unuseNamespace("ycSkillConnect")
+)
+
+; END

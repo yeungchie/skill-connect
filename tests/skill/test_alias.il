@@ -15,6 +15,8 @@ let((t_dir)
 
 let((g_send g_setvar)
     useNamespace("ycSkillConnect")
+    unwindProtect(
+        progn(
     g_send = getd('_SendLine)
 
     ; _Op normally writes to the agent job; this test only checks the protocol side.
@@ -65,6 +67,9 @@ let((g_send g_setvar)
     putd('_SendLine g_send)
     foreach(s_name list('_AliasTestA '_AliasTestB '_AliasTestC '_AliasTestD)
         when(boundp(s_name) eval(list('unbindVar s_name)))
+    )
+        )
+        unuseNamespace("ycSkillConnect")
     )
 )
 

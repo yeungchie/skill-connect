@@ -1,4 +1,6 @@
 useNamespace("ycSkillConnect")
+unwindProtect(
+    progn(
 
 ; CurrentFile 只在加载期间可用；在文件最前面取一次，供默认脚本路径推断。
 _ycSkillConnectFile = ycPathLib::CurrentFile()->absolute()
@@ -481,4 +483,9 @@ let((script_path)
     _ycSkillConnectScript = script_path
 )
 printf("[skill-connect] loaded; run ycSkillConnect::Start() to start the agent\n")
+    )
+    unuseNamespace("ycSkillConnect")
+)
+
+; END
 

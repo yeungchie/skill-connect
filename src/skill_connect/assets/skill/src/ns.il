@@ -1,3 +1,5 @@
+unwindProtect(
+    progn(
 unless(findNamespace("ycSkillConnect")
     makeNamespace("ycSkillConnect")
 )
@@ -20,6 +22,8 @@ addToNamespace("ycSkillConnect"
         _ListLocationValue
         _ListIndex
         _ListStore
+        _ListReplace
+        _ListCommit
         _ValueKind
         _NewXfer
         _CleanXfers
@@ -138,4 +142,9 @@ addToNamespace("ycSkillConnect"
         _ycSkillConnectFile
     ))
 )
+    )
+    unuseNamespace("ycSkillConnect")
+)
+
+; END
 

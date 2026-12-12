@@ -1,4 +1,6 @@
 useNamespace("ycSkillConnect")
+unwindProtect(
+    progn(
 
 
 _ycSkillConnectObj = nil
@@ -24,8 +26,6 @@ procedure(_ArgsReset(l_values "l")  ; -> t
         t
     )
 )
-
-
 procedure(_ArgsAppend(g_value "g")  ; -> t
     ; 向本次 OP 的实参列表追加一个值。
     ;
@@ -1252,3 +1252,8 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
         )
     )
 )
+    )
+    unuseNamespace("ycSkillConnect")
+)
+
+; END

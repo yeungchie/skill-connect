@@ -1,4 +1,6 @@
 useNamespace("ycSkillConnect")
+unwindProtect(
+    progn(
 
 
 procedure(_SendData(t_request t_wire "tt")  ; -> t
@@ -86,8 +88,6 @@ procedure(_Emit(t_request t_session g_value \@optional g_force(nil) n_inline(0) 
         t
     )
 )
-
-
 procedure(_Exec(t_request t_deadline t_json "ttt")  ; -> t
     ; 执行一条 EXEC 请求并回写结果。
     ;
@@ -137,4 +137,9 @@ procedure(_Exec(t_request t_deadline t_json "ttt")  ; -> t
         )
     )
 )
+    )
+    unuseNamespace("ycSkillConnect")
+)
+
+; END
 
