@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from skill_connect import agent as agent_module
 from skill_connect.agent import Agent, AgentStartError, process_start_ticks
+from skill_connect.agent import core as agent_module
 
 
 def _write_registry(runtime: Path, code: str, **fields: object) -> Path:

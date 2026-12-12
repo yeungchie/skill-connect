@@ -15,4 +15,6 @@ if [ ! -x "$LINK_DIR/run-python.sh" ]; then
     exit 1
 fi
 
-exec "$LINK_DIR/run-python.sh" "$ASSETS/../agent.py" "$@"
+PYTHONPATH="$ASSETS/../..${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
+exec "$LINK_DIR/run-python.sh" -P -m skill_connect.agent "$@"

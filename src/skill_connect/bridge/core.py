@@ -15,15 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO
 
-if __package__:
-    from . import _runtime, protocol, server_config, server_log
-else:  # pragma: no cover - exercised by `python path/to/bridge.py`
-    from importlib import import_module
-
-    _runtime = import_module("_runtime")
-    protocol = import_module("protocol")
-    server_config = import_module("server_config")
-    server_log = import_module("server_log")
+from .. import _runtime, protocol, server_config, server_log
 
 VERSION = "0.1.0"
 WATCHDOG_INTERVAL = 1.0
@@ -607,7 +599,3 @@ def main(argv: list[str] | None = None) -> int:
         group_read=args.group_read,
     ).run()
     return 0
-
-
-if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit(main())

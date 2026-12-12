@@ -143,7 +143,7 @@ def _uv_runner(uv: str, spec: str) -> Interpreter:
     ``--no-project`` is required here: the entrypoint inherits the CIW working
     directory, and without it uv would create ``.venv`` next to a stray
     ``pyproject.toml``.  The final ``python`` makes uv run an explicit
-    interpreter command instead of treating ``agent.py`` as a script.
+    interpreter command instead of treating the Agent entry as a script.
     """
 
     argv = (uv, "run", "--no-project", "--python", spec, "python")
