@@ -97,6 +97,30 @@ def test_large_argument_upload_and_variable_roundtrip(stack) -> None:
         client.close()
 
 
+def test_list_assignment_keeps_remote_identity(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        ns = inst.namespace()
+        # 让 FakeCiw 像真实 SKILL 一样把 list 变量返回成引用。
+        ciw.live_lists = True
+
+        ns.var.a = [1, 2, 3]
+        ns.var.b = ns.var.a
+        assert inst.exec("eq(a b)").value is True
+
+        b = ns.var.b
+        ns.var.c = b
+        assert inst.exec("eq(a c)").value is True
+
+        ns.var.d = [*b]
+        # SKILL 的 nil 在客户端映射为 []，这里只断言 eq 的结果不为真。
+        assert not inst.exec("eq(a d)").value
+    finally:
+        client.close()
+
+
 def test_upload_and_release_lines_carry_session(stack) -> None:
     agent, ciw = stack
     client = Client.local(runtime=agent.runtime)

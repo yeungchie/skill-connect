@@ -21,6 +21,8 @@ class FakeCiw:
         self.hello: dict[str, Any] | None = None
         self.lines: list[str] = []
         self.variables: dict[str, Any] = {}
+        self.live_lists = False
+        self._list_objects: dict[str, list[Any]] = {}
         self.args: dict[str, dict[str, Any]] = {}
         self.pending: dict[str, dict[str, Any]] = {}
         self.xfers: dict[str, dict[str, Any]] = {}
@@ -112,7 +114,7 @@ class FakeCiw:
             self._send(f"XFER_BEGIN {request_id} {xfer_id} list 4")
             return
         try:
-            value = _evaluate(code)
+            value = _evaluate(code, self)
         except Exception as exc:  # noqa: BLE001 - fake boundary
             body = {
                 "status": "error",
@@ -183,7 +185,27 @@ class FakeCiw:
                 }
                 self._send(f"ERR {request_id} {json.dumps(body)}")
                 return
-            body = {"status": "ok", "value": to_wire(self.variables[name])}
+            body = {"status": "ok", "value": self._wire_variable(self.variables[name])}
+            self._send(f"RES_DATA {request_id} {json.dumps(body)}")
+            return
+        if op == "list_len":
+            value = self._list_objects[str(payload.get("ref", ""))]
+            body = {"status": "ok", "value": len(value)}
+            self._send(f"RES_DATA {request_id} {json.dumps(body)}")
+            return
+        if op == "list_get":
+            value = self._list_objects[str(payload.get("ref", ""))]
+            index = int((payload.get("args") or [0])[0])
+            body = {"status": "ok", "value": to_wire(value[index])}
+            self._send(f"RES_DATA {request_id} {json.dumps(body)}")
+            return
+        if op == "list_slice":
+            value = self._list_objects[str(payload.get("ref", ""))]
+            start, stop, step = (payload.get("args") or [0, 0, 1])[:3]
+            body = {
+                "status": "ok",
+                "value": to_wire(value[int(start) : int(stop) : int(step)]),
+            }
             self._send(f"RES_DATA {request_id} {json.dumps(body)}")
             return
         if op == "call_func" and payload.get("name") == "list":
@@ -196,6 +218,26 @@ class FakeCiw:
             "error": {"code": "SKILL_EVAL_ERROR", "message": f"unsupported OP {op}"},
         }
         self._send(f"ERR {request_id} {json.dumps(body)}")
+
+    def _wire_variable(self, value: Any) -> Any:
+        # 打开 live_lists 后按远端 SKILL 的行为返回 $ref，
+        # 让客户端把变量值绑定成 SkillList 而不是内联快照。
+        if self.live_lists and isinstance(value, list):
+            ref = next(
+                (name for name, item in self._list_objects.items() if item is value),
+                None,
+            )
+            if ref is None:
+                ref = f"r{len(self._list_objects) + 1}"
+                self._list_objects[ref] = value
+            return {
+                "$ref": ref,
+                "kind": "list",
+                "type": "list",
+                "repr": "",
+                "repr_live": True,
+            }
+        return to_wire(value)
 
 
 def _unwrap(code: str) -> str:
@@ -210,6 +252,12 @@ def _resolve(value: Any, ciw: FakeCiw) -> Any:
         return [_resolve(item, ciw) for item in value]
     if not isinstance(value, dict):
         return value
+    loc = value.get("$loc")
+    if isinstance(loc, dict) and loc.get("kind") == "variable":
+        name = str(loc.get("name"))
+        if name not in ciw.variables:
+            raise KeyError(name)
+        return ciw.variables[name]
     tag = value.get("$t")
     if tag == "t":
         return True
@@ -226,12 +274,21 @@ def _resolve(value: Any, ciw: FakeCiw) -> Any:
             return entry["text"]
         return dict(entry["entries"])
     if "$ref" in value:
-        return WireRef(str(value["$ref"]))
+        ref = str(value["$ref"])
+        if ref in ciw._list_objects:
+            return ciw._list_objects[ref]
+        return WireRef(ref)
     return {key: _resolve(item, ciw) for key, item in value.items()}
 
 
-def _evaluate(code: str) -> Any:
+def _evaluate(code: str, ciw: FakeCiw | None = None) -> Any:
     text = _unwrap(code)
+    if ciw is not None and text.startswith("eq(") and text.endswith(")"):
+        names = text[3:-1].split()
+        if len(names) == 2 and all(name.isidentifier() for name in names):
+            left, right = names
+            if left in ciw.variables and right in ciw.variables:
+                return ciw.variables[left] is ciw.variables[right]
     if text == "sym":
         return Symbol("a")
     if text == "nil":
