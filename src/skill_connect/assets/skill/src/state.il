@@ -920,10 +920,10 @@ procedure(_TableKeySame(g_a g_b "gg")  ; -> t | nil
     ; **返回**
     ;   (t|nil) - 相同为 t
     cond(
-        ((and(fixp(g_a) fixp(g_b)) g_a == g_b) t)
-        ((and(floatp(g_a) floatp(g_b)) g_a == g_b) t)
-        ((and(numberp(g_a) numberp(g_b)) nil))
-        ((and(stringp(g_a) stringp(g_b)) g_a == g_b) t)
+        (and(fixp(g_a) fixp(g_b) g_a == g_b) t)
+        (and(floatp(g_a) floatp(g_b) g_a == g_b) t)
+        (and(numberp(g_a) numberp(g_b)) nil)
+        (and(stringp(g_a) stringp(g_b) g_a == g_b) t)
         (eq(g_a g_b) t)
         (t nil)
     )
