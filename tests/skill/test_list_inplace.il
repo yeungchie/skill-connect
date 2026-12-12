@@ -41,14 +41,16 @@ let((g_send g_setvar g_listop)
     )
 
     g_listop = lambda((t_op t_name t_args_json "ttt")
-        _Op(
-            lsprintf("r_%s" t_op)
-            "2147483647"
-            lsprintf(
-                "{\"session\":\"s_inplace\",\"op\":\"%s\",\"loc\":{\"kind\":\"variable\",\"namespace\":\"\",\"name\":\"%s\"},\"args\":%s,\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
-                t_op
-                t_name
-                t_args_json
+        let((t_format)
+            t_format = strcat(
+                "{\"session\":\"s_inplace\",\"op\":\"%s\",\"loc\":"
+                "{\"kind\":\"variable\",\"namespace\":\"\",\"name\":\"%s\"},"
+                "\"args\":%s,\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            _Op(
+                lsprintf("r_%s" t_op)
+                "2147483647"
+                lsprintf(t_format t_op t_name t_args_json)
             )
         )
     )
@@ -81,19 +83,27 @@ let((g_send g_setvar g_listop)
         error("test_list_inplace: setslice produced the wrong values")
     )
 
+    funcall(g_listop "list_delslice" "_InplaceA" "[1, 2, 1]")
+    unless(eq(_InplaceA _InplaceB)
+        error("test_list_inplace: delslice broke the alias")
+    )
+    unless(equal(_InplaceA list(9 7 1))
+        error("test_list_inplace: delslice produced the wrong values")
+    )
+
     funcall(g_listop "list_del" "_InplaceA" "[0]")
     unless(eq(_InplaceA _InplaceB)
         error("test_list_inplace: del broke the alias")
     )
-    unless(equal(_InplaceA list(8 7 1))
+    unless(equal(_InplaceA list(7 1))
         error("test_list_inplace: del produced the wrong values")
     )
 
-    funcall(g_listop "list_pop" "_InplaceA" "[1]")
+    funcall(g_listop "list_pop" "_InplaceA" "[0]")
     unless(eq(_InplaceA _InplaceB)
         error("test_list_inplace: pop broke the alias")
     )
-    unless(equal(_InplaceA list(8 1))
+    unless(equal(_InplaceA list(1))
         error("test_list_inplace: pop produced the wrong values")
     )
 
