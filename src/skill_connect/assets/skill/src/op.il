@@ -75,11 +75,11 @@ procedure(_Apply(g_target l_args "gl")  ; -> any
 
 procedure(_LogCode(
     t_request
-    t_expr
-    t_code
+    g_expr
+    g_code
     t_source
     t_execution
-    t_lookup
+    g_lookup
     t_op
     "tggttgt"
 )  ; -> t
@@ -87,11 +87,11 @@ procedure(_LogCode(
     ;
     ; **参数**
     ;   t_request   (str) - 请求 ID
-    ;   t_expr      (str) - 可读动作描述
-    ;   t_code      (str|nil) - 真正 evalstring 的代码
+    ;   g_expr      (str) - 可读动作描述
+    ;   g_code      (str|nil) - 真正 evalstring 的代码
     ;   t_source    (str) - client / generated
     ;   t_execution (str) - evalstring / direct
-    ;   t_lookup    (str|nil) - call 的 funobj 查找表达式
+    ;   g_lookup    (str|nil) - call 的 funobj 查找表达式
     ;   t_op        (str) - OP 名称
     ;
     ; **返回**
@@ -99,11 +99,11 @@ procedure(_LogCode(
     when(_ycSkillConnectLogCode
         let((g_tbl)
             g_tbl = makeTable("ycSkillConnectCode" nil)
-            when(t_expr g_tbl["expr"] = t_expr)
-            when(t_code g_tbl["code"] = t_code)
+            when(g_expr g_tbl["expr"] = g_expr)
+            when(g_code g_tbl["code"] = g_code)
             when(t_source g_tbl["source"] = t_source)
             when(t_execution g_tbl["execution"] = t_execution)
-            when(t_lookup g_tbl["lookup"] = t_lookup)
+            when(g_lookup g_tbl["lookup"] = g_lookup)
             when(t_op g_tbl["op"] = t_op)
             _SendLine(lsprintf("CODE %s %s" t_request ycJson::Encode(g_tbl)))
         )
@@ -112,8 +112,8 @@ procedure(_LogCode(
 )
 
 
-procedure(_OpNameOk(t_name "t")  ; -> t | nil
-    ; 判断属性/函数名是否可以安全嵌入生成代码。
+procedure(_OpNamespaceNameOk(t_name "t")  ; -> t | nil
+    ; 判断 namespace 名是否为保守标识符。
     ;
     ; **参数**
     ;   t_name  (str) - 名称
@@ -121,6 +121,47 @@ procedure(_OpNameOk(t_name "t")  ; -> t | nil
     ; **返回**
     ;   (t|nil) - 合法为 t
     pcreExecute(#.pcreCompile("^[A-Za-z_][A-Za-z0-9_]*$") t_name)
+)
+
+
+procedure(_OpVarNameOk(t_name "t")  ; -> t | nil
+    ; 判断变量/函数名是否可以安全使用；允许常见 SKILL 字符。
+    ;
+    ; **参数**
+    ;   t_name  (str) - 名称
+    ;
+    ; **返回**
+    ;   (t|nil) - 合法为 t
+    pcreExecute(#.pcreCompile("^[A-Za-z_*?!][A-Za-z0-9_*?!]*$") t_name)
+)
+
+
+procedure(_OpAttrNameOk(t_name "t")  ; -> t | nil
+    ; 判断属性/方法名是否可以安全嵌入 `->name`。
+    ;
+    ; **参数**
+    ;   t_name  (str) - 名称
+    ;
+    ; **返回**
+    ;   (t|nil) - 合法为 t
+    pcreExecute(#.pcreCompile("^[A-Za-z_?][A-Za-z0-9_?!]*$") t_name)
+)
+
+
+procedure(_OpNameAllowed(t_op t_name "tt")  ; -> t | nil
+    ; 按 OP 类型选择名称验证器。
+    ;
+    ; **参数**
+    ;   t_op    (str) - OP 名称
+    ;   t_name  (str) - 名称
+    ;
+    ; **返回**
+    ;   (t|nil) - 合法为 t
+    case(t_op
+        ("namespace_get" _OpNamespaceNameOk(t_name))
+        (("get_var" "set_var" "unset_var" "is_bound") _OpVarNameOk(t_name))
+        (t _OpAttrNameOk(t_name))
+    )
 )
 
 
@@ -396,7 +437,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                 b_force_value = _OpForceValue(t_op)
                 b_inline_depth = _OpInlineDepth(t_op)
                 when(t_namespace
-                    unless(stringp(t_namespace) && _OpNameOk(t_namespace)
+                    unless(stringp(t_namespace) && _OpNamespaceNameOk(t_namespace)
                         _SendErr(
                             t_request
                             "INVALID_NAMESPACE"
@@ -408,7 +449,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                 )
                 when(stringp(t_name) && t_name != ""
                     && _OpNeedsName(t_op)
-                    && !_OpNameOk(t_name)
+                    && !_OpNameAllowed(t_op t_name)
                     _SendErr(t_request "INVALID_NAME" "invalid attribute or function name" "error")
                     return(t)
                 )
@@ -625,7 +666,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                             _SendErr(t_request "INVALID_NAME" "symbol is not defined" "error")
                             return(t)
                         )
-                        t_prop = nth(0 _ycSkillConnectArgs)
+                        t_prop = _DplKey(nth(0 _ycSkillConnectArgs))
                         when(stringp(t_prop) t_prop = stringToSymbol(t_prop))
                         putprop(
                             t_symbol
@@ -645,7 +686,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                             _SendErr(t_request "INVALID_NAME" "symbol is not defined" "error")
                             return(t)
                         )
-                        t_prop = nth(0 _ycSkillConnectArgs)
+                        t_prop = _DplKey(nth(0 _ycSkillConnectArgs))
                         when(stringp(t_prop) t_prop = stringToSymbol(t_prop))
                         remprop(t_symbol t_prop)
                         g_value = t
@@ -701,7 +742,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         putprop(
                             g_value
                             nth(1 _ycSkillConnectArgs)
-                            nth(0 _ycSkillConnectArgs)
+                            _DplKey(nth(0 _ycSkillConnectArgs))
                         )
                         g_value = t
                         b_done = t
@@ -712,7 +753,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                             _SendErr(t_request "DPL_FORMAT_ERROR" "variable is not a DPL" "error")
                             return(t)
                         )
-                        remprop(g_value nth(0 _ycSkillConnectArgs))
+                        remprop(g_value _DplKey(nth(0 _ycSkillConnectArgs)))
                         g_value = t
                         b_done = t
                     )

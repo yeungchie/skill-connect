@@ -261,12 +261,12 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
     ;   ?script     (str|nil) - run-agent.sh 路径；默认取 SKILL_CONNECT_AGENT_SCRIPT 或源码目录
     ;   ?label      (str|nil) - 实例标签；默认 <cwd>#<ciw-pid>
     ;   ?code       (str|nil) - 实例 code；省略时由 Agent 生成并随 HELLO 返回
-    ;   ?transport  (str|nil) - unix 或 tcp；默认 unix
+    ;   ?transport  (str|nil) - 只接受 unix；默认 unix
     ;   ?runtime    (str|nil) - runtime 目录；相对路径按当前工作目录解析，默认由 Agent 决定
     ;   ?logDir      (str|nil) - 日志根目录；相对路径按当前工作目录解析，默认 ~/.skill-connect/logs
     ;   ?logLevel    (str|nil) - debug / info / warning / error；默认 info
     ;   ?logMaxBytes (int|nil) - 单段日志上限；Agent 默认 50 MiB
-    ;   ?logCode     (t|nil) - 是否记录生成的 SKILL 代码；默认 t
+    ;   ?logCode     (t|nil) - 是否记录所有 SKILL 代码正文；默认 t
     ;
     ; **返回**
     ;   (AsyncJob) - 已启动的 Agent 任务
@@ -285,8 +285,8 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
                 script_path
             )
         )
-        when(transport && transport != "unix" && transport != "tcp"
-            error("ycSkillConnect::Start: transport must be \"unix\" or \"tcp\"")
+        when(transport && transport != "unix"
+            error("ycSkillConnect::Start: transport must be \"unix\"")
         )
         when(code
             bare = pcreReplace(pcreCompile("-") code "" 0)

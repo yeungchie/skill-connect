@@ -30,10 +30,12 @@ addToNamespace("ycSkillConnect"
         _XferCount
         _XferDropOldest
         _TableKeys
+        _TableKeySame
         _TableHas
         _TableValue
         _DplExists
         _DplValue
+        _DplKey
         _DplHas
         _DplKeys
         _XferFind
@@ -101,7 +103,10 @@ addToNamespace("ycSkillConnect"
 
         ; op.il
         _Op
-        _OpNameOk
+        _OpNamespaceNameOk
+        _OpVarNameOk
+        _OpAttrNameOk
+        _OpNameAllowed
         _LogCode
         _OpNeedsName
         _OpNeedsRef

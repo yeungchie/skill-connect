@@ -177,7 +177,8 @@ def _check_file(path: Path) -> list[str]:
     is_loader = relative in {"load.il", "tests/skill/run_all.il"}
     is_test = relative.startswith("tests/skill/test_") and relative.endswith(".il")
 
-    if not is_loader:
+    qualified_only_test = is_test and not _has_use(text)
+    if not is_loader and not qualified_only_test:
         if not is_ns and not _has_use(text):
             errors.append('missing useNamespace("ycSkillConnect")')
         if not _has_cleanup(text):

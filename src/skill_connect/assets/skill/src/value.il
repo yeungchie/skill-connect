@@ -78,6 +78,9 @@ procedure(_Wire(g_value t_session n_budget \@optional n_inline(0) "gtnx")  ; -> 
                             t_out
                         )
                     )
+                    ((g_value == ycCodec::Null) "null")
+                    ((g_value == ycCodec::True) "{\"$t\":\"t\"}")
+                    ((g_value == ycCodec::False) "{\"$t\":\"false\"}")
                     (tablep(g_value) _NewRef(g_value t_session))
                     (t
                         when(n_budget < 256 return(nil))

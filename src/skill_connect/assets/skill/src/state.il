@@ -56,14 +56,14 @@ procedure(_SetInline(t_session t_value "tt")  ; -> t
     ;
     ; **参数**
     ;   t_session  (str) - 会话 ID
-    ;   t_value    (str) - 预算字节数；越界时收敛到 4 KiB..4 MiB
+    ;   t_value    (str) - 预算字节数；越界时收敛到 4 KiB..(4 MiB - 64 KiB)
     ;
     ; **返回**
     ;   (t) - 设置完成
     let((n_value)
         n_value = atoi(t_value)
         when(n_value < 4096 n_value = 4096)
-        when(n_value > 4194304 n_value = 4194304)
+        when(n_value > 4128768 n_value = 4128768)
         _ycSkillConnectInlineBySession[t_session] = n_value
         t
     )
@@ -206,18 +206,18 @@ procedure(_TableCount(g_table "g")  ; -> int
 )
 
 
-procedure(_ReleaseRef(t_id \@optional t_session(nil) "tg")  ; -> t
+procedure(_ReleaseRef(t_id \@optional g_session(nil) "tg")  ; -> t
     ; 删除一个引用。
     ;
     ; **参数**
     ;   t_id       (str) - 引用 ID
-    ;   t_session  (str|nil) - 会话 ID；给出时只允许删除该会话的引用
+    ;   g_session  (str|nil) - 会话 ID；给出时只允许删除该会话的引用
     ;
     ; **返回**
     ;   (t) - 删除完成
     let((g_entry)
         g_entry = _RefFind(t_id)
-        when(g_entry && (!t_session || car(g_entry) == t_session)
+        when(g_entry && (!g_session || car(g_entry) == g_session)
             _DbRefs[t_id] = nil
             _PortRefs[t_id] = nil
             _WinRefs[t_id] = nil
@@ -255,15 +255,26 @@ procedure(_NewRef(g_value t_session "gt")  ; -> str
     ;
     ; **返回**
     ;   (str) - JSON `$ref` 片段
-    let((t_kind t_id tbl)
+    let((t_kind t_id tbl l_a l_n t_a t_n b_a_ok b_live)
         t_kind = _RefKind(g_value)
         t_id = _NextId("r")
         tbl = _RefTable(t_kind)
         tbl[t_id] = list(t_session g_value _Now())
-        lsprintf("{\"$ref\":%s,\"kind\":%s,\"type\":%s,\"repr\":\"\",\"repr_live\":true}"
+        l_a = errset(lsprintf("%A" g_value) nil)
+        b_a_ok = if(l_a && stringp(car(l_a)) t nil)
+        t_a = if(b_a_ok car(l_a) "")
+        when(length(t_a) > 16384
+            t_a = strcat(substring(t_a 1 16384) "<<< truncated >>>")
+        )
+        l_n = errset(lsprintf("%N" g_value) nil)
+        t_n = if(l_n && stringp(car(l_n)) car(l_n) nil)
+        b_live = if(!b_a_ok || t_n == nil || t_n != t_a t nil)
+        lsprintf("{\"$ref\":%s,\"kind\":%s,\"type\":%s,\"repr\":%s,\"repr_live\":%s}"
             ycJson::Encode(t_id)
             ycJson::Encode(t_kind)
             ycJson::Encode(symbolToString(type(g_value)))
+            ycJson::Encode(t_a)
+            if(b_live "true" "false")
         )
     )
 )
@@ -304,12 +315,12 @@ procedure(_RefValue(t_id g_entry "tg")  ; -> any
 )
 
 
-procedure(_RefGet(t_id t_session g_touch "tgg")  ; -> list | nil
+procedure(_RefGet(t_id g_session g_touch "tgg")  ; -> list | nil
     ; 查找引用；会话不匹配时返回 nil。
     ;
     ; **参数**
     ;   t_id       (str) - 引用 ID
-    ;   t_session  (str|nil) - 会话 ID；nil 表示不校验会话
+    ;   g_session  (str|nil) - 会话 ID；nil 表示不校验会话
     ;   g_touch    (any) - 非 nil 时刷新访问时间
     ;
     ; **返回**
@@ -317,7 +328,7 @@ procedure(_RefGet(t_id t_session g_touch "tgg")  ; -> list | nil
     let((g_entry)
         g_entry = _RefFind(t_id)
         when(g_entry
-            when(t_session && car(g_entry) != t_session
+            when(g_session && car(g_entry) != g_session
                 g_entry = nil
             )
         )
@@ -362,10 +373,10 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
         case(t_kind
             ("variable"
                 t_namespace = if(g_loc["namespace"] g_loc["namespace"] "")
-                unless(_OpNameOk(g_loc["name"])
+                unless(_OpVarNameOk(g_loc["name"])
                     error("ycSkillConnect::_ListLocationValue: invalid variable name")
                 )
-                when(t_namespace != "" && !_OpNameOk(t_namespace)
+                when(t_namespace != "" && !_OpNamespaceNameOk(t_namespace)
                     error("ycSkillConnect::_ListLocationValue: invalid namespace")
                 )
                 t_symbol = if(
@@ -436,7 +447,7 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
                 g_value
             )
             ("attr"
-                unless(_OpNameOk(g_loc["name"])
+                unless(_OpAttrNameOk(g_loc["name"])
                     error("ycSkillConnect::_ListLocationValue: invalid attribute name")
                 )
                 g_ref = _RefGet(g_loc["ref"] t_session t)
@@ -453,7 +464,7 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
                 g_value
             )
             ("db"
-                unless(_OpNameOk(g_loc["name"])
+                unless(_OpAttrNameOk(g_loc["name"])
                     error("ycSkillConnect::_ListLocationValue: invalid db attribute name")
                 )
                 g_ref = _RefGet(g_loc["ref"] t_session t)
@@ -541,10 +552,10 @@ procedure(_ListStore(g_loc g_ref t_session g_value "ggtg")  ; -> t
             case(t_kind
                 ("variable"
                     t_namespace = if(g_loc["namespace"] g_loc["namespace"] "")
-                    unless(_OpNameOk(g_loc["name"])
+                    unless(_OpVarNameOk(g_loc["name"])
                         error("ycSkillConnect::_ListStore: invalid variable name")
                     )
-                    when(t_namespace != "" && !_OpNameOk(t_namespace)
+                    when(t_namespace != "" && !_OpNamespaceNameOk(t_namespace)
                         error("ycSkillConnect::_ListStore: invalid namespace")
                     )
                     _ycSkillConnectListStore = g_value
@@ -597,7 +608,7 @@ procedure(_ListStore(g_loc g_ref t_session g_value "ggtg")  ; -> t
                     t
                 )
                 ("attr"
-                    unless(_OpNameOk(g_loc["name"])
+                    unless(_OpAttrNameOk(g_loc["name"])
                         error("ycSkillConnect::_ListStore: invalid attribute name")
                     )
                     g_ref = _RefGet(g_loc["ref"] t_session t)
@@ -613,7 +624,7 @@ procedure(_ListStore(g_loc g_ref t_session g_value "ggtg")  ; -> t
                     t
                 )
                 ("db"
-                    unless(_OpNameOk(g_loc["name"])
+                    unless(_OpAttrNameOk(g_loc["name"])
                         error("ycSkillConnect::_ListStore: invalid db attribute name")
                     )
                     g_ref = _RefGet(g_loc["ref"] t_session t)
@@ -899,6 +910,26 @@ procedure(_TableKeys(g_table "g")  ; -> list
 )
 
 
+procedure(_TableKeySame(g_a g_b "gg")  ; -> t | nil
+    ; 按 SKILL table 的 key 语义比较两个 key。
+    ;
+    ; **参数**
+    ;   g_a  (any) - 第一个 key
+    ;   g_b  (any) - 第二个 key
+    ;
+    ; **返回**
+    ;   (t|nil) - 相同为 t
+    cond(
+        ((and(fixp(g_a) fixp(g_b)) g_a == g_b) t)
+        ((and(floatp(g_a) floatp(g_b)) g_a == g_b) t)
+        ((and(numberp(g_a) numberp(g_b)) nil))
+        ((and(stringp(g_a) stringp(g_b)) g_a == g_b) t)
+        (eq(g_a g_b) t)
+        (t nil)
+    )
+)
+
+
 procedure(_TableHas(g_table g_key "gg")  ; -> t | nil
     ; 判断 table 是否含有指定 key。
     ;
@@ -910,7 +941,7 @@ procedure(_TableHas(g_table g_key "gg")  ; -> t | nil
     ;   (t|nil) - 存在为 t
     let((b_found)
         foreach(g_item g_table
-            when(g_item == g_key b_found = t)
+            when(_TableKeySame(g_item g_key) b_found = t)
         )
         b_found
     )
@@ -938,19 +969,19 @@ procedure(_TableValue(g_table g_key "gg")  ; -> any
 )
 
 
-procedure(_DplExists(t_name t_namespace "tg")  ; -> t | nil
+procedure(_DplExists(t_name g_namespace "tg")  ; -> t | nil
     ; 判断 DPL 变量是否存在。
     ;
     ; **参数**
     ;   t_name       (str) - 变量名
-    ;   t_namespace  (str|nil) - namespace；nil/空串表示全局
+    ;   g_namespace  (str|nil) - namespace；nil/空串表示全局
     ;
     ; **返回**
     ;   (t|nil) - 变量已绑定为 t
     let((t_symbol)
         t_symbol = if(
-            t_namespace && t_namespace != ""
-            findSymbol(t_name ?namespace t_namespace)
+            g_namespace && g_namespace != ""
+            findSymbol(t_name ?namespace g_namespace)
             stringToSymbol(t_name)
         )
         t_symbol && boundp(t_symbol)
@@ -958,19 +989,19 @@ procedure(_DplExists(t_name t_namespace "tg")  ; -> t | nil
 )
 
 
-procedure(_DplValue(t_name t_namespace "tg")  ; -> list | nil
+procedure(_DplValue(t_name g_namespace "tg")  ; -> list | nil
     ; 读取 DPL 变量；不存在或不是 DPL 结构时返回 nil。
     ;
     ; **参数**
     ;   t_name       (str) - 变量名
-    ;   t_namespace  (str|nil) - namespace；nil/空串表示全局
+    ;   g_namespace  (str|nil) - namespace；nil/空串表示全局
     ;
     ; **返回**
     ;   (list|nil) - `(head key value ...)`；无效时为 nil
     let((t_symbol g_result g_value b_valid)
         t_symbol = if(
-            t_namespace && t_namespace != ""
-            findSymbol(t_name ?namespace t_namespace)
+            g_namespace && g_namespace != ""
+            findSymbol(t_name ?namespace g_namespace)
             stringToSymbol(t_name)
         )
         when(t_symbol && boundp(t_symbol)
@@ -994,6 +1025,18 @@ procedure(_DplValue(t_name t_namespace "tg")  ; -> list | nil
 )
 
 
+procedure(_DplKey(g_key "g")  ; -> any
+    ; 把 DPL 字符串 key 归一为 symbol；其他类型原样返回。
+    ;
+    ; **参数**
+    ;   g_key  (any) - DPL 属性 key
+    ;
+    ; **返回**
+    ;   (any) - symbol 或其他原值
+    if(stringp(g_key) stringToSymbol(g_key) g_key)
+)
+
+
 procedure(_DplHas(g_list g_key "gg")  ; -> t | nil
     ; 判断 DPL 是否含有指定 key。
     ;
@@ -1004,7 +1047,7 @@ procedure(_DplHas(g_list g_key "gg")  ; -> t | nil
     ; **返回**
     ;   (t|nil) - 存在为 t
     let((b_found)
-        when(stringp(g_key) g_key = stringToSymbol(g_key))
+        g_key = _DplKey(g_key)
         for(n_i 1 length(g_list) - 1
             when(remainder(n_i 2) == 1
                 when(nth(n_i g_list) == g_key b_found = t)
