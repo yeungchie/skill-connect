@@ -107,8 +107,8 @@ inst.namespace().function.someFunc(cfg)
 ## SkillList
 
 SKILL 返回的所有 list 都是 `SkillList` 活引用；`nil` 与空 list 返回
-`SkillList([])`。它不是 `list` 的子类，但实现了 `MutableSequence`，用法与 Python
-列表基本一致：
+`SkillList([])`。它不是 `list` 的子类，但实现了 `Sequence` 并提供受控的原地修改
+方法，用法与 Python 列表基本一致；`clear()` 不提供：
 
 ```python
 items = inst.namespace().variable.items  # SKILL 中的 items 变量
@@ -124,7 +124,6 @@ items.pop()
 items.remove(3)
 items.reverse()
 items.sort()
-items.clear()
 
 items[1:3]  # 返回原生 list
 items[1:3] = [7, 8]  # 写回远端，允许改变长度
@@ -138,9 +137,15 @@ list(items)  # 返回原生 list
 - `SkillList` 按槽位绑定：变量、table key、plist/DPL 属性、`obj->` / `obj~>` 属性、
   嵌套索引。修改会写回原槽位，不是改本地副本；
 - 从 `EXEC` 直接返回的临时列表没有宿主槽位，修改只作用于该列表自身；
+- `reverse()` / `sort()` / `insert()` / `del` / 切片修改会原地改写远端链表，保留
+  原头 cons，因此其他指向同一链表的变量能看到修改；
+- 如果一次修改会把非空链表变成空表（例如删除最后一个元素、`pop()` 唯一元素、
+  切片清空、`*= 0`），因为 SKILL 的空表必须是 `nil`，无法保留原头 cons，会抛
+  `ValueError`；需要清空时请显式给槽位赋 `[]`，不要依赖原地修改；
 - 切片、`copy()`、`list(...)`、`+`、`*` 返回原生 `list`；其中的嵌套列表元素仍是
   `SkillList`，可以继续读写；
-- `sort()` 会先把列表取回 Python 排序，再整体写回；排序期间远端列表的变化会被覆盖；
+- `sort()` 会先把列表取回 Python 排序，再原地写回各 cons 的 `car`；排序期间远端
+  列表的变化会被覆盖；
 - `index()` / `count()` / `contains` 使用 SKILL `equal` 比较；`index()` 的
   `start` / `stop` 参数与 Python 一致；
 - `len()` 与按索引读取每次都向 CIW 查询，不做本地缓存；迭代按 256 元素窗口批量取；

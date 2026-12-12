@@ -253,6 +253,11 @@ v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func`
 | `list_pop` / `list_clear` / `list_reverse` | `[i]` / — / — | 弹出/清空/反转 |
 | `list_contains` / `list_index` / `list_count` | `[value]` / `[start, stop, value]` / `[value]` | 用 SKILL `equal` |
 
+`list_del` / `list_delslice` / `list_setslice` / `list_insert` / `list_pop` /
+`list_reverse` 对非空列表原地改写原 cons 链，保留头身份；如果结果会变成空表，
+服务端返回错误，因为全局空表 `nil` 无法保留原头 cons。`list_clear` 只对空表是
+空操作，非空表返回错误；客户端不暴露 `SkillList.clear()`。
+
 `loc` 的三种形式：
 
 ```json

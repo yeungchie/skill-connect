@@ -278,6 +278,9 @@ inner["x"] = 10
 
 `nil` 与空列表都是 `SkillList([])`；`bool(SkillList([]))` 为 `False`，与 SKILL 一致。
 列表元素、table 项中的嵌套列表同样是 `SkillList`，可以继续写回原位置。
+对非空 `SkillList` 的结构化修改会原地改写远端链表，保持其它别名的可见性；如果
+操作结果会变成空表（删除最后一个元素、切片清空、`*= 0` 等）会抛 `ValueError`，
+需要清空时请显式给槽位赋 `[]`。`clear()` 不提供。
 
 不可序列化对象返回 `SkillObject`，不是快照：
 

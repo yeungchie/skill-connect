@@ -148,8 +148,55 @@ def test_write_operations_mutate_remote() -> None:
     assert fake.lists["r1"] == [5, 4, 3, 0]
     values.sort()
     assert fake.lists["r1"] == [0, 3, 4, 5]
-    values.clear()
-    assert fake.lists["r1"] == []
+
+
+def test_structural_mutations_share_remote_object() -> None:
+    fake = FakeInstance()
+    first = fake.make((3, 1, 2))
+    second = SkillList(fake, ref_id="r1")
+
+    first.sort()
+    assert second == [1, 2, 3]
+
+    first.reverse()
+    assert second == [3, 2, 1]
+
+    first[0:2] = [9]
+    assert second == [9, 1]
+
+    first.insert(0, 8)
+    assert second == [8, 9, 1]
+
+    assert first.pop() == 1
+    assert second == [8, 9]
+
+    first.remove(9)
+    assert second == [8]
+
+
+def test_mutations_that_would_empty_a_list_are_rejected() -> None:
+    fake = FakeInstance()
+    values = fake.make((1,))
+
+    assert not hasattr(values, "clear")
+    with pytest.raises(ValueError):
+        del values[0]
+    with pytest.raises(ValueError):
+        values.pop()
+    with pytest.raises(ValueError):
+        values.remove(1)
+    with pytest.raises(ValueError):
+        values[0:1] = []
+    with pytest.raises(ValueError):
+        del values[0:1]
+    with pytest.raises(ValueError):
+        values *= 0
+    assert fake.lists["r1"] == [1]
+
+    # 空表本来就是 nil，没有头 cons 需要保护；这些操作仍是合法的空操作。
+    values[0:0] = []
+    values *= 1
+    assert fake.lists["r1"] == [1]
 
 
 def test_derived_operations_return_native_lists() -> None:
@@ -200,11 +247,14 @@ def test_index_and_slice_errors_are_python_errors() -> None:
         _ = values[-10]
     with pytest.raises(ValueError):
         values[::2] = [1]
+    assert values.pop() == 3
+    assert values.pop() == 2
+    with pytest.raises(ValueError):
+        values.pop()
+
+    empty = fake.make(())
     with pytest.raises(IndexError):
-        values.pop()
-        values.pop()
-        values.pop()
-        values.pop()
+        empty.pop()
 
 
 def test_locations_are_sent_for_variables_tables_and_indices() -> None:

@@ -1,6 +1,6 @@
 """Live SKILL list view and list location descriptors."""
 
-from collections.abc import Iterator, MutableSequence, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Self
 
@@ -74,7 +74,7 @@ class ListLocation:
         return payload
 
 
-class SkillList(MutableSequence[Any]):
+class SkillList(Sequence[Any]):
     """A live SKILL list.
 
     The handle keeps a ``$ref`` slot and, when read through a variable, table
@@ -269,6 +269,11 @@ class SkillList(MutableSequence[Any]):
                     f"attempt to assign sequence of size {len(items)} "
                     f"to extended slice of size {len(range(start, stop, step))}"
                 )
+            final_length = length - max(0, stop - start) + len(items) if step == 1 else length
+            if length > 0 and final_length == 0:
+                raise ValueError(
+                    "cannot empty a live SkillList in place; assign a new list instead"
+                )
             try:
                 self._live_op("list_setslice", (start, stop, step, items))
             except ListValueError as exc:
@@ -286,12 +291,22 @@ class SkillList(MutableSequence[Any]):
             start, stop, step = index.indices(length)
             if start == stop:
                 return
+            removed = len(range(start, stop, step))
+            if length > 0 and length == removed:
+                raise ValueError(
+                    "cannot empty a live SkillList in place; assign a new list instead"
+                )
             try:
                 self._live_op("list_delslice", (start, stop, step))
             except (ListIndexError, ListValueError) as exc:
                 self._raise_index(exc)
             return
         position = self._normalize_index(index, length)
+        if length == 1:
+            raise ValueError(
+                "cannot remove the last element of a live SkillList in place; "
+                "assign a new list instead"
+            )
         try:
             self._live_op("list_del", (position,))
         except ListIndexError as exc:
@@ -319,14 +334,22 @@ class SkillList(MutableSequence[Any]):
         if length == 0:
             raise IndexError("pop from empty list")
         position = self._normalize_index(index, length)
+        if length == 1:
+            raise ValueError(
+                "cannot remove the last element of a live SkillList in place; "
+                "assign a new list instead"
+            )
         return self._live_op("list_pop", (position,))
 
     def remove(self, value: Any) -> None:
+        length = len(self)
         position = self.index(value)
+        if length == 1:
+            raise ValueError(
+                "cannot remove the last element of a live SkillList in place; "
+                "assign a new list instead"
+            )
         self._live_op("list_del", (position,))
-
-    def clear(self) -> None:
-        self._live_op("list_clear")
 
     def reverse(self) -> None:
         self._live_op("list_reverse")
@@ -360,6 +383,8 @@ class SkillList(MutableSequence[Any]):
     def __imul__(self, count: int) -> Self:
         items = self.copy() * count
         length = len(self)
+        if length > 0 and not items:
+            raise ValueError("cannot empty a live SkillList in place; assign a new list instead")
         self._live_op("list_setslice", (0, length, 1, items))
         return self
 

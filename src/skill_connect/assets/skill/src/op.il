@@ -862,7 +862,13 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                                 )
                                 n_pos++
                             )
-                            _ListStore(t_loc g_ref t_session car(l_new))
+                            _ListCommit(
+                                _ycSkillConnectObj
+                                car(l_new)
+                                t_loc
+                                g_ref
+                                t_session
+                            )
                         )
                         g_value = t
                         b_done = t
@@ -929,7 +935,13 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                                 )
                                 n_pos++
                             )
-                            _ListStore(t_loc g_ref t_session car(l_new))
+                            _ListCommit(
+                                _ycSkillConnectObj
+                                car(l_new)
+                                t_loc
+                                g_ref
+                                t_session
+                            )
                         )
                         g_value = t
                         b_done = t
@@ -994,7 +1006,13 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                                     n_pos++
                                 )
                             )
-                            _ListStore(t_loc g_ref t_session car(l_new))
+                            _ListCommit(
+                                _ycSkillConnectObj
+                                car(l_new)
+                                t_loc
+                                g_ref
+                                t_session
+                            )
                         )
                         g_value = t
                         b_done = t
@@ -1039,7 +1057,13 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                                 n_pos++
                             )
                             when(n_i >= n_pos l_new = tconc(l_new g_value2))
-                            _ListStore(t_loc g_ref t_session car(l_new))
+                            _ListCommit(
+                                _ycSkillConnectObj
+                                car(l_new)
+                                t_loc
+                                g_ref
+                                t_session
+                            )
                         )
                         g_value = t
                         b_done = t
@@ -1060,18 +1084,36 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                                 )
                                 n_pos++
                             )
-                            _ListStore(t_loc g_ref t_session car(l_new))
+                            _ListCommit(
+                                _ycSkillConnectObj
+                                car(l_new)
+                                t_loc
+                                g_ref
+                                t_session
+                            )
                             g_value = g_item
                         )
                         b_done = t
                     )
                     ("list_clear"
-                        _ListStore(t_loc g_ref t_session nil)
+                        _ListCommit(
+                            _ycSkillConnectObj
+                            nil
+                            t_loc
+                            g_ref
+                            t_session
+                        )
                         g_value = t
                         b_done = t
                     )
                     ("list_reverse"
-                        _ListStore(t_loc g_ref t_session reverse(_ycSkillConnectObj))
+                        _ListCommit(
+                            _ycSkillConnectObj
+                            reverse(_ycSkillConnectObj)
+                            t_loc
+                            g_ref
+                            t_session
+                        )
                         g_value = t
                         b_done = t
                     )

@@ -656,6 +656,66 @@ procedure(_ListStore(g_loc g_ref t_session g_value "ggtg")  ; -> t
 )
 
 
+procedure(_ListReplace(g_list l_values "gl")  ; -> t
+    ; 原地改写一条非空链表的元素，保留原头 cons 身份。
+    ;
+    ; **参数**
+    ;   g_list    (list) - 非空的目标链表
+    ;   l_values  (list) - 新的元素列表；不能为空
+    ;
+    ; **返回**
+    ;   (t) - 改写完成
+    unless(g_list && l_values
+        error("ycSkillConnect::_ListReplace: empty result cannot replace a list in place")
+    )
+    let((g_cell g_prev l_rest)
+        g_cell = g_list
+        l_rest = l_values
+        while(g_cell && l_rest
+            setcar(g_cell car(l_rest))
+            g_prev = g_cell
+            g_cell = cdr(g_cell)
+            l_rest = cdr(l_rest)
+        )
+        if(l_rest
+        then
+            while(l_rest
+                setcdr(g_prev cons(car(l_rest) nil))
+                g_prev = cdr(g_prev)
+                l_rest = cdr(l_rest)
+            )
+        else
+            setcdr(g_prev nil)
+        )
+        t
+    )
+)
+
+
+procedure(_ListCommit(g_current g_new g_loc g_ref t_session "ggggt")  ; -> t
+    ; 提交列表修改：非空链表原地改写，空链表只能写回槽位。
+    ;
+    ; **参数**
+    ;   g_current  (list|nil) - 修改前的链表对象
+    ;   g_new      (list|nil) - 修改后的值
+    ;   g_loc      (table|nil) - 位置描述
+    ;   g_ref      (list|nil)  - 引用槽位条目
+    ;   t_session  (str)       - 会话 ID
+    ;
+    ; **返回**
+    ;   (t) - 提交完成
+    if(g_current
+    then
+        when(null(g_new)
+            error("ycSkillConnect::_ListCommit: operation would empty the list; assign a new list instead")
+        )
+        _ListReplace(g_current g_new)
+    else
+        _ListStore(g_loc g_ref t_session g_new)
+    )
+)
+
+
 procedure(_ValueKind(g_value "g")  ; -> str
     ; 判断可分块传输的顶层类型。
     ;
