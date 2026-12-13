@@ -187,12 +187,7 @@ class SkillTable:
     def _refresh(self) -> Self:
         return self
 
-    def _release(self) -> None:
-        if self._ref_id is not None:
-            assert self._instance is not None
-            self._instance._release(self._ref_id)
-
-    def release(self) -> None:
+    def _release_now(self) -> None:
         ref_id = self._ref_id
         if ref_id is None:
             return
@@ -207,7 +202,7 @@ class SkillTable:
         return self
 
     def __exit__(self, *exc: object) -> None:
-        self.release()
+        self._release_now()
 
     def __repr__(self) -> str:
         if self._ref_id is not None:

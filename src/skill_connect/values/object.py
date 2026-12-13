@@ -65,7 +65,7 @@ class SkillObject:
             _finalize_release(self, instance, wire.ref_id),
         )
 
-    def release(self) -> None:
+    def _release_now(self) -> None:
         """立即归还远端引用；之后继续使用会得到 REF_INVALID。"""
 
         finalizer = self._finalizer
@@ -74,6 +74,12 @@ class SkillObject:
         object.__setattr__(self, "_finalizer", None)
         finalizer.detach()
         self._instance._release(self._ref_id, flush=True)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._release_now()
 
     def _remember_live(self, value: str) -> None:
         # 实时 printself 与快照不同，说明对象表示会随状态变化：更新回退快照并转为动态。
@@ -258,7 +264,7 @@ class _SkillView:
         return self
 
     def release(self) -> None:
-        self._obj.release()
+        self._obj._release_now()
 
     def __repr__(self) -> str:
         label = self._obj._skill_class or self._obj._kind or "object"

@@ -68,13 +68,15 @@ table._values()
 table._items()
 table._to_entries()
 table._to_dict()  # key 不可哈希或互相冲突时抛 TableKeyNotConvertible
-table.release()  # 提前释放 $ref；不调用则由对象回收自动批量释放
+table._release_now()  # 提前释放 $ref；也可用 with table:
 ```
 
 - 辅助接口统一以下划线开头：`_get` / `_keys` / `_values` / `_items` /
-  `_to_entries` / `_to_dict`；`table.keys`、`table.values`、`table.get` 不是方法，
-  而是查 `Symbol("keys")` / `Symbol("values")` / `Symbol("get")` 这类 symbol key；
-  string key 用 `table["keys"]` 读取；
+  `_to_entries` / `_to_dict` / `_release_now`；`table.keys`、`table.values`、
+  `table.get`、`table.release` 不是方法，而是查同名 symbol key；string key 用
+  `table["keys"]` 读取；
+- `table.release` 和 `obj.release` 同样是 SKILL 属性名；显式提前释放用 `with table:`
+  / `with obj:`，或 `obj.__skill__.release()`；
 - `_to_dict()` 只在所有 key 都可哈希且不冲突时可用，否则抛 `TableKeyNotConvertible`。
 - `table.a` 使用 SKILL symbol key；`table["a"]` 使用 string key，两者不是同一个 key；
   symbol key 的属性名必须是合法 Python 标识符，其他情况用 `table[Symbol("...")]`；
