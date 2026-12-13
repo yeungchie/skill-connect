@@ -122,6 +122,24 @@ let((g_send g_target_ref)
             )
         )
 
+        ; 默认命名空间 IL 必须能直接用于变量读写。
+        let((g_response)
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"set_var\",\"name\":\"_IlNsProbe\",\"namespace\":\"IL\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]},\"value\":5}"
+            )
+            when(funcall(g_reply_code g_response)
+                error("ops: IL set_var failed")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"get_var\",\"name\":\"_IlNsProbe\",\"namespace\":\"IL\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(funcall(g_reply_value g_response) == 5
+                error("ops: IL get_var returned the wrong value")
+            )
+        )
+
         ; 属性读写与属性位置上的列表原地操作必须在全局上下文可用。
         let((g_obj g_obj_ref g_response l_obj_list)
             g_obj = ycGeom::Point(list(1 2))
@@ -261,6 +279,7 @@ let((g_send g_target_ref)
         progn(
             putd('ycSkillConnect::_SendLine g_send)
             when(boundp('_DplProbe) eval(list('unbindVar '_DplProbe)))
+            when(boundp('_IlNsProbe) eval(list('unbindVar '_IlNsProbe)))
             when(boundp('_OpsLast) eval(list('unbindVar '_OpsLast)))
         )
     )
