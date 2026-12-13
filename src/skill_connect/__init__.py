@@ -1,5 +1,6 @@
 """Python client for driving Cadence Virtuoso SKILL over SSH."""
 
+import importlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -41,38 +42,34 @@ __all__ = [
 ]
 
 
+_LAZY_EXPORTS = {
+    "Client": ".client",
+    "LocalClient": ".local_client",
+    "RemoteClient": ".remote_client",
+    "Instance": ".instance",
+    "Result": ".result",
+    "DPL": ".values",
+    "NamespaceCollection": ".values",
+    "RemoteRef": ".values",
+    "SkillNamespace": ".values",
+    "SkillObject": ".values",
+    "SkillPlist": ".values",
+    "SkillTable": ".values",
+    "Symbol": ".values",
+}
+
+
 def __getattr__(name: str) -> Any:
-    if name == "LocalClient":
-        from .local_client import LocalClient
+    module_name = _LAZY_EXPORTS.get(name)
+    if module_name is None:
+        raise AttributeError(name)
+    module = importlib.import_module(module_name, __name__)
+    value = getattr(module, name)
+    # 命中后写回模块字典：后续访问不再经过 __getattr__，也让交互补全能看到它。
+    globals()[name] = value
+    return value
 
-        return LocalClient
-    if name == "RemoteClient":
-        from .remote_client import RemoteClient
 
-        return RemoteClient
-    if name == "Client":
-        from .client import Client
-
-        return Client
-    if name == "Instance":
-        from .instance import Instance
-
-        return Instance
-    if name == "Result":
-        from .result import Result
-
-        return Result
-    if name in {
-        "DPL",
-        "NamespaceCollection",
-        "RemoteRef",
-        "SkillNamespace",
-        "SkillObject",
-        "SkillPlist",
-        "SkillTable",
-        "Symbol",
-    }:
-        from . import values
-
-        return getattr(values, name)
-    raise AttributeError(name)
+def __dir__() -> list[str]:
+    # 惰性导出的名字还没进 globals()，靠 __all__ 补进 dir() 供 REPL 补全使用。
+    return sorted(set(globals()) | set(__all__))
