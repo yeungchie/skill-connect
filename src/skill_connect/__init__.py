@@ -1,4 +1,4 @@
-"""Python client for driving Cadence Virtuoso SKILL over SSH."""
+"""Python client for Cadence Virtuoso SKILL over local runtime or SSH."""
 
 import importlib
 from typing import TYPE_CHECKING, Any

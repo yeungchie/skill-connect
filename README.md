@@ -1,8 +1,8 @@
 # skill-connect
 
-`skill-connect` 通过 SSH 连接到服务端用户，Bridge 把请求转发到该用户的某个 CIW
-里的 Agent，再由 Agent 交给 SKILL 执行。服务端运行时只依赖 Python 3.12+ 标准库；
-客户端的第三方依赖放在 `full` extra 中。
+`skill-connect` 通过本机 runtime 或 SSH 连接到 Virtuoso 用户，Bridge 把请求转发到
+该用户的某个 CIW 里的 Agent，再由 Agent 交给 SKILL 执行。服务端运行时只依赖
+Python 3.12+ 标准库；客户端的第三方依赖放在 `full` extra 中。
 
 服务端依赖 Virtuoso 侧已安装并加载 `skill-oo`；skill-connect 不安装、不加载它，
 缺少 `ycJson` / `ycCodec` / `ycSubProcess` / `ycDateTime` / `ycException` 时

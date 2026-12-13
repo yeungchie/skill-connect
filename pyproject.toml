@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "skill-connect"
 version = "0.1.0"
-description = "Drive Cadence Virtuoso SKILL from Python over SSH"
+description = "Drive Cadence Virtuoso SKILL from Python with live remote objects over local runtime or SSH"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
