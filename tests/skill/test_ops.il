@@ -122,6 +122,56 @@ let((g_send g_target_ref)
             )
         )
 
+        ; 属性读写与属性位置上的列表原地操作必须在全局上下文可用。
+        let((g_obj g_obj_ref g_response l_obj_list)
+            g_obj = ycGeom::Point(list(1 2))
+            g_obj_ref = ycJson::Decode(
+                ycSkillConnect::_NewRef(g_obj "s_ops")
+            )["$ref"]
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"attr_set\",\"name\":\"_data\",\"ref\":\"%s\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]},\"value\":7}"
+                    g_obj_ref
+                )
+            )
+            when(funcall(g_reply_code g_response)
+                error("ops: attr_set failed")
+            )
+            unless(g_obj->_data == 7
+                error("ops: attr_set did not update the object")
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"attr_get\",\"name\":\"_data\",\"ref\":\"%s\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_obj_ref
+                )
+            )
+            unless(funcall(g_reply_value g_response) == 7
+                error("ops: attr_get returned the wrong value")
+            )
+
+            g_obj->_data = list(1 2 3)
+            l_obj_list = g_obj->_data
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"list_append\",\"loc\":{\"kind\":\"attr\",\"ref\":\"%s\",\"name\":\"_data\"},\"args\":[9],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_obj_ref
+                )
+            )
+            when(funcall(g_reply_code g_response)
+                error("ops: attr list_append failed")
+            )
+            unless(equal(g_obj->_data list(1 2 3 9))
+                error("ops: attr list_append produced the wrong values")
+            )
+            unless(eq(g_obj->_data l_obj_list)
+                error("ops: attr list_append broke the list identity")
+            )
+        )
+
         ; live table 读取：[] 直接返回 table 的默认值，不做存在性检查。
         let((l_table g_table_ref g_response)
             l_table = makeTable("ops" "fallback")

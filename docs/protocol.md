@@ -199,7 +199,8 @@ ARG_ACK   {"arg_id":"a_...","seq":-1}
 {"type":"RELEASE_BATCH","instance":"7K4M-2XQ9","ref_ids":["r_...","r_..."]}
 ```
 
-单条 `RELEASE` 仍被 Agent 接受（显式 `release()` 会立即发送该条），但普通回收走批量消息。
+单条 `RELEASE` 仍被 Agent 接受（显式 `SkillList.release()`、`with table:` / `with obj:` 或
+`_release_now()` 会立即发送该条），但普通回收走批量消息。
 正常关闭连接时 Agent 发 `RELEASE_SESSION <session_id>`，CIW 一次释放该会话的全部引用、
 传输游标与大参数；半开连接由 SSH/TCP keepalive 检测后触发同一回收路径。
 

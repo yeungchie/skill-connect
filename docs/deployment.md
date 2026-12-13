@@ -208,3 +208,8 @@ Agent 的 socket 与实例注册表放在：
 `load()` 的路径决定使用哪份代码。需要并存两个版本时，准备两个 checkout，
 分别 `load()` 各自的 `load.il`，并让 `~/.skill-connect/server` 的链接指向要使用的
 那一份；skill-connect 不提供 `versions/`、`current` 或回滚命令，也不做热重载。
+
+客户端与服务端资产按同一发布版本配套使用。新版客户端读取 live table 时使用
+`table_read`；旧服务端资产不认识该 OP，会返回 `unsupported OP`。此时应升级服务端
+资产并重新 `Start()` 实例，而不是继续混用新旧版本；`table_read` 不自动回退到
+`table_get`，因为旧 OP 无法返回 table 的默认值，回退会静默改变语义。

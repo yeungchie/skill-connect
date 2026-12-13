@@ -39,7 +39,7 @@ class SkillTable:
         self._ref_id = ref_id
         finalizer = None
         if ref_id is not None and instance is not None:
-            # 引用计数归零时批量归还远端槽位；显式 release() 会立即发送。
+            # 引用计数归零时批量归还远端槽位；显式 _release_now() 或 with table 会立即发送。
             finalizer = _finalize_release(self, instance, ref_id)
         self._finalizer = finalizer
 
