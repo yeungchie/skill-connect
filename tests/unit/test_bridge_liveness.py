@@ -141,19 +141,18 @@ def test_bridge_watchdog_drops_dead_link(tmp_path: Path) -> None:
         bridge.log.close()
 
 
-def test_bridge_arg_begin_error_carries_arg_id(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "kind",
+    [protocol.ARG_BEGIN, protocol.ARG_CHUNK, protocol.ARG_END, protocol.ARG_ABORT],
+)
+def test_bridge_arg_error_carries_arg_id(tmp_path: Path, kind: str) -> None:
     out = io.BytesIO()
     bridge = Bridge(io.BytesIO(), out, runtime=tmp_path, log_dir=str(tmp_path / "logs"))
     try:
-        assert bridge._handle(
-            {
-                "type": protocol.ARG_BEGIN,
-                "arg_id": "a_test",
-                "instance": "ABCD-2345",
-                "kind": "list",
-                "total": 1,
-            }
-        )
+        message = {"type": kind, "arg_id": "a_test", "instance": "ABCD-2345"}
+        if kind == protocol.ARG_BEGIN:
+            message.update({"kind": "list", "total": 1})
+        assert bridge._handle(message)
         frame = protocol.FrameReader(io.BytesIO(out.getvalue())).read()
         assert frame is not None
         assert frame["type"] == protocol.ERROR

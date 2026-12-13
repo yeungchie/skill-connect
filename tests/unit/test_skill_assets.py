@@ -298,3 +298,29 @@ def test_cleanup_must_be_unwindprotect_argument():
     bad = 'useNamespace("ycSkillConnect")\n1\nunuseNamespace("ycSkillConnect")\n'
     assert _has_cleanup(good)
     assert not _has_cleanup(bad)
+
+
+def test_no_parent_repository_paths():
+    """子仓库是对外发布的独立检出，不得引用父仓库的 projects/ 布局。"""
+
+    # 拆开拼接，避免本文件自身命中扫描。
+    banned = ("projects/" + "skill-oo", "projects/" + "skill-connect")
+    skip = {".git", ".venv", "tmp", "dist", "build", "__pycache__", ".pytest_cache"}
+    suffixes = {".py", ".md", ".il", ".sh", ".toml", ".json"}
+    failures: list[str] = []
+    for path in ROOT.rglob("*"):
+        if not path.is_file() or path.suffix not in suffixes:
+            continue
+        if any(part in skip for part in path.relative_to(ROOT).parts):
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for token in banned:
+            if token in text:
+                failures.append(f"{path.relative_to(ROOT)}: contains {token}")
+    assert not failures, "\n".join(failures)
+
+
+def test_run_all_requires_skill_oo_env():
+    text = (ROOT / "tests" / "skill" / "run_all.il").read_text(encoding="utf-8")
+    assert "SKILL_OO_LOAD" in text
+    assert "skill-oo/load.il" not in text

@@ -1,5 +1,6 @@
 import json
 import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -31,3 +32,32 @@ def test_find_instance_normalizes_code(tmp_path: Path) -> None:
     (directory / "ABCD.json").write_text('{"pid": 1}', encoding="utf-8")
     assert _runtime.find_instance(tmp_path, "ab-cd") == {"pid": 1, "instance_id": "ABCD"}
     assert _runtime.find_instance(tmp_path, "ZZZZ") is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_ensure_private_dirs_corrects_existing_mode(tmp_path: Path) -> None:
+    root = tmp_path / "runtime"
+    child = root / "logs"
+    child.mkdir(parents=True, mode=0o755)
+
+    assert _runtime.ensure_private_dirs(child, 0o750, root=root)
+    assert stat.S_IMODE(root.stat().st_mode) == 0o750
+    assert stat.S_IMODE(child.stat().st_mode) == 0o750
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks")
+def test_ensure_private_dirs_rejects_symlink(tmp_path: Path) -> None:
+    root = tmp_path / "runtime"
+    target = tmp_path / "target"
+    root.mkdir()
+    target.mkdir()
+    (root / "link").symlink_to(target, target_is_directory=True)
+
+    assert not _runtime.ensure_private_dirs(root / "link", 0o750, root=root)
+
+
+def test_ensure_private_dirs_rejects_path_outside_root(tmp_path: Path) -> None:
+    root = tmp_path / "runtime"
+    root.mkdir()
+
+    assert not _runtime.ensure_private_dirs(tmp_path / "outside", 0o750, root=root)

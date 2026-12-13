@@ -4,8 +4,18 @@ from pathlib import Path
 import pytest
 
 from skill_connect import cli
-from skill_connect.cli import CONFIG_NAME, _make_client, _preview, _print_value, _read_config, main
+from skill_connect.cli import (
+    CONFIG_NAME,
+    _make_client,
+    _materialize_wire,
+    _preview,
+    _print_value,
+    _read_config,
+    main,
+)
 from skill_connect.result import SessionInfo
+from skill_connect.values.list import SkillList
+from skill_connect.values.table import SkillTable
 
 
 def test_cli_config_flow(tmp_path: Path) -> None:
@@ -78,6 +88,32 @@ def test_cli_preview_and_output(tmp_path: Path) -> None:
     assert loaded[1] == 1
 
 
+def test_cli_materializes_live_lists_tables_and_cycles() -> None:
+    class FakeInstance:
+        def __init__(self) -> None:
+            self.items: list[object] = []
+
+        def _op(self, op: str, args: tuple[object, ...] = (), **_kwargs: object) -> object:
+            if op == "list_len":
+                return len(self.items)
+            if op == "list_slice":
+                start, stop, step = (int(item) for item in args)
+                return self.items[start:stop:step]
+            if op == "list_get":
+                return self.items[int(args[0])]
+            raise AssertionError(op)
+
+        def _release(self, _ref: str, flush: bool = True) -> None:
+            assert flush
+
+    instance = FakeInstance()
+    live = SkillList(instance, ref_id="r_1")
+    instance.items = [live, 1]
+
+    assert _materialize_wire(live) == ["<cycle>", 1]
+    assert _materialize_wire(SkillTable([("a", 1)])) == {"$t": "table", "v": [["a", 1]]}
+
+
 def test_cli_sessions_json_omits_private_client(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -98,3 +134,39 @@ def test_cli_sessions_json_omits_private_client(
     payload = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert payload[0]["code"] == "ABCD2345"
     assert "_client" not in payload[0]
+
+
+@pytest.mark.parametrize(
+    ("sessions_result", "expected_live", "expected_status"),
+    [
+        ([SessionInfo(code="ABCD2345")], "alive", 0),
+        ([SessionInfo(code="ZZZZ9999")], "missing", 0),
+        (RuntimeError("connection refused"), "unreachable", 1),
+    ],
+)
+def test_cli_status_live(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    sessions_result: object,
+    expected_live: str,
+    expected_status: int,
+) -> None:
+    assert main(["init", str(tmp_path), "--local"]) == 0
+    path = tmp_path / CONFIG_NAME
+    assert main(["--config", str(path), "instance", "use", "ABCD2345"]) == 0
+
+    class FakeClient:
+        def sessions(self) -> list[SessionInfo]:
+            if isinstance(sessions_result, Exception):
+                raise sessions_result
+            return list(sessions_result)  # type: ignore[arg-type]
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(cli, "_make_client", lambda config, profile: FakeClient())
+
+    assert main(["--config", str(path), "status", "--live", "--json"]) == expected_status
+    payload = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert payload["live"] == expected_live

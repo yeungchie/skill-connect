@@ -1,13 +1,15 @@
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
+from skill_connect import protocol
 from skill_connect.agent import Agent, AgentStartError, process_start_ticks
 from skill_connect.agent import core as agent_module
-from skill_connect.agent.core import _integer_field, _number_field
+from skill_connect.agent.core import Job, _integer_field, _number_field
 
 
 def _write_registry(runtime: Path, code: str, **fields: object) -> Path:
@@ -100,6 +102,51 @@ def test_client_number_and_integer_fields_are_validated() -> None:
         _integer_field("bad", default=0, field="seq")
     with pytest.raises(ValueError):
         _number_field("inf", default=0.0, field="timeout")
+
+
+def test_worker_reports_malformed_job_and_keeps_running(tmp_path: Path) -> None:
+    agent = Agent(runtime=tmp_path, transport="tcp")
+    replies: list[dict[str, object]] = []
+
+    class FakeSession:
+        session_id = "s_bad"
+        closed = threading.Event()
+
+    session = FakeSession()
+    job = Job(
+        session=session,  # type: ignore[arg-type]
+        message={"type": protocol.EXEC, "request_id": "r_bad", "timeout": "not-a-number"},
+        received_at=time.time(),
+        received_mono=time.monotonic(),
+        reply=replies.append,
+    )
+    worker = threading.Thread(target=agent._worker, daemon=True)
+    worker.start()
+    agent.jobs.put(job)
+    agent.jobs.put(None)
+    worker.join(timeout=2)
+
+    assert not worker.is_alive()
+    assert replies and replies[0]["request_id"] == "r_bad"
+    assert replies[0]["error"]["code"] == "PROTOCOL_ERROR"
+
+
+def test_handle_rejects_malformed_argument_sequence(tmp_path: Path) -> None:
+    agent = Agent(runtime=tmp_path, transport="tcp")
+
+    class FakeSession:
+        session_id = "s_bad"
+
+    with pytest.raises(ValueError):
+        agent.handle(
+            FakeSession(),  # type: ignore[arg-type]
+            {
+                "type": protocol.ARG_CHUNK,
+                "arg_id": "a_bad",
+                "seq": "not-a-number",
+                "data": {},
+            },
+        )
 
 
 def test_pid_reuse_with_different_start_ticks_is_stale(tmp_path: Path) -> None:
