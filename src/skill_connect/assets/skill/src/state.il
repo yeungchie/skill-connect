@@ -456,7 +456,10 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
                 )
                 _ycSkillConnectObj = _RefValue(g_loc["ref"] g_ref)
                 g_value = evalstring(
-                    lsprintf("_ycSkillConnectObj->%s" g_loc["name"])
+                    lsprintf(
+                        "ycSkillConnect:::_ycSkillConnectObj->%s"
+                        g_loc["name"]
+                    )
                 )
                 unless(listp(g_value)
                     error("ycSkillConnect::_ListLocationValue: attribute is not a list")
@@ -473,7 +476,10 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
                 )
                 _ycSkillConnectObj = _RefValue(g_loc["ref"] g_ref)
                 g_value = evalstring(
-                    lsprintf("_ycSkillConnectObj~>%s" g_loc["name"])
+                    lsprintf(
+                        "ycSkillConnect:::_ycSkillConnectObj~>%s"
+                        g_loc["name"]
+                    )
                 )
                 unless(listp(g_value)
                     error("ycSkillConnect::_ListLocationValue: db attribute is not a list")
@@ -561,8 +567,15 @@ procedure(_ListStore(g_loc g_ref t_session g_value "ggtg")  ; -> t
                     _ycSkillConnectListStore = g_value
                     evalstring(if(
                         t_namespace != ""
-                        lsprintf("%s:::%s = _ycSkillConnectListStore" t_namespace g_loc["name"])
-                        lsprintf("%s = _ycSkillConnectListStore" g_loc["name"])
+                        lsprintf(
+                            "%s:::%s = ycSkillConnect:::_ycSkillConnectListStore"
+                            t_namespace
+                            g_loc["name"]
+                        )
+                        lsprintf(
+                            "%s = ycSkillConnect:::_ycSkillConnectListStore"
+                            g_loc["name"]
+                        )
                     ))
                     t
                 )
@@ -618,7 +631,7 @@ procedure(_ListStore(g_loc g_ref t_session g_value "ggtg")  ; -> t
                     _ycSkillConnectObj = _RefValue(g_loc["ref"] g_ref)
                     _ycSkillConnectListStore = g_value
                     evalstring(lsprintf(
-                        "_ycSkillConnectObj->%s = _ycSkillConnectListStore"
+                        "ycSkillConnect:::_ycSkillConnectObj->%s = ycSkillConnect:::_ycSkillConnectListStore"
                         g_loc["name"]
                     ))
                     t
@@ -634,7 +647,7 @@ procedure(_ListStore(g_loc g_ref t_session g_value "ggtg")  ; -> t
                     _ycSkillConnectObj = _RefValue(g_loc["ref"] g_ref)
                     _ycSkillConnectListStore = g_value
                     evalstring(lsprintf(
-                        "_ycSkillConnectObj~>%s = _ycSkillConnectListStore"
+                        "ycSkillConnect:::_ycSkillConnectObj~>%s = ycSkillConnect:::_ycSkillConnectListStore"
                         g_loc["name"]
                     ))
                     t

@@ -526,8 +526,14 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                 case(t_op
                     ("call"
                         b_direct = t
-                        t_expr = lsprintf("_ycSkillConnectObj->%s(...)" t_name)
-                        t_lookup = lsprintf("_ycSkillConnectObj->%s" t_name)
+                        t_expr = lsprintf(
+                            "ycSkillConnect:::_ycSkillConnectObj->%s(...)"
+                            t_name
+                        )
+                        t_lookup = lsprintf(
+                            "ycSkillConnect:::_ycSkillConnectObj->%s"
+                            t_name
+                        )
                         t_execution = "evalstring"
                     )
                     ("funcall"
@@ -551,7 +557,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                             )
                         )
                         b_direct = t
-                        t_expr = "funcall(_ycSkillConnectObj ...)"
+                        t_expr = "funcall(ycSkillConnect:::_ycSkillConnectObj ...)"
                         t_execution = "direct"
                     )
                     ("call_func"
@@ -571,24 +577,36 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         b_direct = t
                     )
                     ("attr_get"
-                        t_code = lsprintf("_ycSkillConnectObj->%s" t_name)
+                        t_code = lsprintf(
+                            "ycSkillConnect:::_ycSkillConnectObj->%s"
+                            t_name
+                        )
                     )
                     ("attr_set"
                         _ArgsAppend(_ToSkill(_Field(g_req "value") t_session))
-                        t_code = lsprintf("_ycSkillConnectObj->%s = nth(0 _ycSkillConnectArgs)" t_name)
+                        t_code = lsprintf(
+                            "ycSkillConnect:::_ycSkillConnectObj->%s = nth(0 ycSkillConnect:::_ycSkillConnectArgs)"
+                            t_name
+                        )
                     )
                     ("db_get"
-                        t_code = lsprintf("_ycSkillConnectObj~>%s" t_name)
+                        t_code = lsprintf(
+                            "ycSkillConnect:::_ycSkillConnectObj~>%s"
+                            t_name
+                        )
                     )
                     ("db_set"
                         _ArgsAppend(_ToSkill(_Field(g_req "value") t_session))
-                        t_code = lsprintf("_ycSkillConnectObj~>%s = nth(0 _ycSkillConnectArgs)" t_name)
+                        t_code = lsprintf(
+                            "ycSkillConnect:::_ycSkillConnectObj~>%s = nth(0 ycSkillConnect:::_ycSkillConnectArgs)"
+                            t_name
+                        )
                     )
                     ("attrs"
-                        t_code = "_ycSkillConnectObj->?"
+                        t_code = "ycSkillConnect:::_ycSkillConnectObj->?"
                     )
                     ("items"
-                        t_code = "_ycSkillConnectObj->??"
+                        t_code = "ycSkillConnect:::_ycSkillConnectObj->??"
                     )
                     ("get_var"
                         t_symbol = if(
@@ -611,11 +629,14 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         t_code = if(
                             t_namespace
                             lsprintf(
-                                "%s:::%s = nth(0 _ycSkillConnectArgs)"
+                                "%s:::%s = nth(0 ycSkillConnect:::_ycSkillConnectArgs)"
                                 t_namespace
                                 t_name
                             )
-                            lsprintf("%s = nth(0 _ycSkillConnectArgs)" t_name)
+                            lsprintf(
+                                "%s = nth(0 ycSkillConnect:::_ycSkillConnectArgs)"
+                                t_name
+                            )
                         )
                     )
                     ("unset_var"
@@ -647,13 +668,13 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                             if(t_symbol
                             then
                                 _ycSkillConnectObj = t_symbol
-                                t_code = "plist(_ycSkillConnectObj)"
+                                t_code = "plist(ycSkillConnect:::_ycSkillConnectObj)"
                             else
                                 t_code = "nil"
                             )
                         else
                             _ycSkillConnectObj = _ToSkill(_Field(g_req "value") t_session)
-                            t_code = "plist(_ycSkillConnectObj)"
+                            t_code = "plist(ycSkillConnect:::_ycSkillConnectObj)"
                         )
                     )
                     ("plist_set"
@@ -1242,7 +1263,10 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                                 ("call"
                                     apply(
                                         evalstring(
-                                            lsprintf("_ycSkillConnectObj->%s" t_name)
+                                            lsprintf(
+                                                "ycSkillConnect:::_ycSkillConnectObj->%s"
+                                                t_name
+                                            )
                                         )
                                         l_call
                                     )

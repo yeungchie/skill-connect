@@ -95,6 +95,48 @@ let((t_dir t_src t_load l_parts t_qualified t_json)
     )
 )
 
+; OP 生成代码会在调用方上下文里 evalstring；内部变量必须写全命名空间，
+; 否则文件级 unuseNamespace 之后会被解析成全局未绑定变量。
+let((g_send)
+    g_send = getd('ycSkillConnect::_SendLine)
+    _NamespaceContextLast = nil
+    unwindProtect(
+        progn(
+            putd(
+                'ycSkillConnect::_SendLine
+                lambda((t_line "t")
+                    when(pcreMatchp("^(RES_|ERR )" t_line)
+                        _NamespaceContextLast = t_line
+                    )
+                    t
+                )
+            )
+            ycSkillConnect:::_Op(
+                "r_namespace_context"
+                "2147483647"
+                "{\"session\":\"s_namespace_context\",\"op\":\"set_var\",\"name\":\"_NamespaceContextProbe\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]},\"value\":123}"
+            )
+            unless(
+                _NamespaceContextLast
+                    && pcreMatchp("^RES_DATA " _NamespaceContextLast)
+                error("test_namespace_context: set_var failed in global context")
+            )
+            unless(symeval('_NamespaceContextProbe) == 123
+                error("test_namespace_context: set_var value mismatch")
+            )
+        )
+        progn(
+            putd('ycSkillConnect::_SendLine g_send)
+            when(boundp('_NamespaceContextLast)
+                eval(list('unbindVar '_NamespaceContextLast))
+            )
+            when(boundp('_NamespaceContextProbe)
+                eval(list('unbindVar '_NamespaceContextProbe))
+            )
+        )
+    )
+)
+
 printf("NAMESPACE CONTEXT PASS\n")
 
 ; END
