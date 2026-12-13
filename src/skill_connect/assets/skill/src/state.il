@@ -371,6 +371,7 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
     let((t_kind t_namespace t_name t_ref t_key g_parent_loc t_symbol g_value g_ref g_key n_i g_parent)
         t_kind = _Field(g_loc "kind")
         t_namespace = _Field(g_loc "namespace")
+        when(t_namespace == nil t_namespace = "")
         t_name = _Field(g_loc "name")
         t_ref = _Field(g_loc "ref")
         t_key = _Field(g_loc "key")
@@ -557,6 +558,7 @@ procedure(_ListStore(g_loc g_ref t_session g_value "ggtg")  ; -> t
         else
             t_kind = _Field(g_loc "kind")
             t_namespace = _Field(g_loc "namespace")
+            when(t_namespace == nil t_namespace = "")
             t_name = _Field(g_loc "name")
             t_ref = _Field(g_loc "ref")
             t_key = _Field(g_loc "key")
