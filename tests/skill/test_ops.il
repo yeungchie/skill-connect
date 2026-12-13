@@ -126,11 +126,13 @@ let((g_send g_target_ref)
     )
 
     _ReleaseSession("s_ops")
-    putd('_SendLine g_send)
-    when(boundp('_DplProbe) eval(list('unbindVar '_DplProbe)))
-    when(boundp('_OpsLast) eval(list('unbindVar '_OpsLast)))
         )
-        unuseNamespace("ycSkillConnect")
+        progn(
+            putd('_SendLine g_send)
+            when(boundp('_DplProbe) eval(list('unbindVar '_DplProbe)))
+            when(boundp('_OpsLast) eval(list('unbindVar '_OpsLast)))
+            unuseNamespace("ycSkillConnect")
+        )
     )
 )
 

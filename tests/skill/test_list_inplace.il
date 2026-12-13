@@ -132,18 +132,20 @@ let((g_send g_setvar g_listop)
     )
 
     _ReleaseSession("s_inplace")
-    putd('_SendLine g_send)
-    foreach(s_name list(
-        '_InplaceA
-        '_InplaceB
-        '_InplaceC
-        '_InplaceD
-        '_InplaceLast
-    )
-        when(boundp(s_name) eval(list('unbindVar s_name)))
-    )
         )
-        unuseNamespace("ycSkillConnect")
+        progn(
+            putd('_SendLine g_send)
+            foreach(s_name list(
+                '_InplaceA
+                '_InplaceB
+                '_InplaceC
+                '_InplaceD
+                '_InplaceLast
+            )
+                when(boundp(s_name) eval(list('unbindVar s_name)))
+            )
+            unuseNamespace("ycSkillConnect")
+        )
     )
 )
 
