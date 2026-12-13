@@ -13,16 +13,14 @@ let((t_dir)
 )
 
 
-useNamespace("ycSkillConnect")
-
 let((g_send g_setvar)
     unwindProtect(
         progn(
-    g_send = getd('_SendLine)
+    g_send = getd('ycSkillConnect::_SendLine)
 
     ; _Op normally writes to the agent job; this test only checks the protocol side.
     putd(
-        '_SendLine
+        'ycSkillConnect::_SendLine
         lambda((t_line "t")
             printf("SEND %s\n" t_line)
             t
@@ -30,7 +28,7 @@ let((g_send g_setvar)
     )
 
     g_setvar = lambda((t_name t_value_json "tt")
-        _Op(
+        ycSkillConnect:::_Op(
             lsprintf("r_%s" t_name)
             "2147483647"
             lsprintf(
@@ -64,14 +62,13 @@ let((g_send g_setvar)
         error("test_alias: inline value D aliased A")
     )
 
-    _ReleaseSession("s_alias")
+    ycSkillConnect:::_ReleaseSession("s_alias")
         )
         progn(
-            putd('_SendLine g_send)
+            putd('ycSkillConnect::_SendLine g_send)
             foreach(s_name list('_AliasTestA '_AliasTestB '_AliasTestC '_AliasTestD)
                 when(boundp(s_name) eval(list('unbindVar s_name)))
             )
-            unuseNamespace("ycSkillConnect")
         )
     )
 )

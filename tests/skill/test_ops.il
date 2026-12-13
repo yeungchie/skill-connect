@@ -13,35 +13,33 @@ let((t_dir)
 )
 
 
-useNamespace("ycSkillConnect")
-
 _OpsLast = nil
 
 let((g_send g_target_ref)
     unwindProtect(
         progn(
-    g_send = getd('_SendLine)
+    g_send = getd('ycSkillConnect::_SendLine)
     putd(
-        '_SendLine
+        'ycSkillConnect::_SendLine
         lambda((t_line "t")
             when(pcreMatchp("^(RES_|ERR )" t_line) _OpsLast = t_line)
             t
         )
     )
 
-    let((g_ref) g_ref = ycJson::Decode(_NewRef(list(1 2 3) "s_ops")) g_target_ref = g_ref["$ref"])
+    let((g_ref) g_ref = ycJson::Decode(ycSkillConnect::_NewRef(list(1 2 3) "s_ops")) g_target_ref = g_ref["$ref"])
 
     let((g_send_op g_reply_code g_reply_value)
         g_send_op = lambda((t_json)
             _OpsLast = nil
-            _Op("r_ops" "2147483647" t_json)
+            ycSkillConnect::_Op("r_ops" "2147483647" t_json)
             ycJson::Decode(pcreReplace(#.pcreCompile("^(RES_[A-Z]+|ERR) \\S+ ") _OpsLast "" 0))
         )
         g_reply_code = lambda((g_response)
-            let((g_error) g_error = _Field(g_response "error") if(g_error g_error["code"] nil))
+            let((g_error) g_error = ycSkillConnect::_Field(g_response "error") if(g_error g_error["code"] nil))
         )
         g_reply_value = lambda((g_response)
-            if(_Field(g_response "status") == "ok" _Field(g_response "value") nil)
+            if(ycSkillConnect::_Field(g_response "status") == "ok" ycSkillConnect::_Field(g_response "value") nil)
         )
 
         ; 合法属性名：? 与 ! 必须通过名称校验，后续执行失败不应变成 INVALID_NAME。
@@ -128,7 +126,7 @@ let((g_send g_target_ref)
         let((l_table g_table_ref g_response)
             l_table = makeTable("ops" "fallback")
             l_table["x"] = 7
-            g_table_ref = ycJson::Decode(_NewRef(l_table "s_ops"))["$ref"]
+            g_table_ref = ycJson::Decode(ycSkillConnect::_NewRef(l_table "s_ops"))["$ref"]
             g_response = funcall(
                 g_send_op
                 lsprintf(
@@ -152,13 +150,12 @@ let((g_send g_target_ref)
         )
     )
 
-    _ReleaseSession("s_ops")
+    ycSkillConnect::_ReleaseSession("s_ops")
         )
         progn(
-            putd('_SendLine g_send)
+            putd('ycSkillConnect::_SendLine g_send)
             when(boundp('_DplProbe) eval(list('unbindVar '_DplProbe)))
             when(boundp('_OpsLast) eval(list('unbindVar '_OpsLast)))
-            unuseNamespace("ycSkillConnect")
         )
     )
 )

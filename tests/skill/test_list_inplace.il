@@ -15,15 +15,13 @@ let((t_dir)
 
 _InplaceLast = nil
 
-useNamespace("ycSkillConnect")
-
 let((g_send g_setvar g_listop)
     unwindProtect(
         progn(
-    g_send = getd('_SendLine)
+    g_send = getd('ycSkillConnect::_SendLine)
 
     putd(
-        '_SendLine
+        'ycSkillConnect::_SendLine
         lambda((t_line "t")
             _InplaceLast = t_line
             printf("SEND %s\n" t_line)
@@ -32,7 +30,7 @@ let((g_send g_setvar g_listop)
     )
 
     g_setvar = lambda((t_name t_value_json "tt")
-        _Op(
+        ycSkillConnect:::_Op(
             lsprintf("r_set_%s" t_name)
             "2147483647"
             lsprintf(
@@ -50,7 +48,7 @@ let((g_send g_setvar g_listop)
                 "{\"kind\":\"variable\",\"namespace\":\"\",\"name\":\"%s\"},"
                 "\"args\":%s,\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
             )
-            _Op(
+            ycSkillConnect:::_Op(
                 lsprintf("r_%s" t_op)
                 "2147483647"
                 lsprintf(t_format t_op t_name t_args_json)
@@ -131,10 +129,10 @@ let((g_send g_setvar g_listop)
         error("test_list_inplace: clear should be rejected on a non-empty list")
     )
 
-    _ReleaseSession("s_inplace")
+    ycSkillConnect:::_ReleaseSession("s_inplace")
         )
         progn(
-            putd('_SendLine g_send)
+            putd('ycSkillConnect::_SendLine g_send)
             foreach(s_name list(
                 '_InplaceA
                 '_InplaceB
@@ -144,7 +142,6 @@ let((g_send g_setvar g_listop)
             )
                 when(boundp(s_name) eval(list('unbindVar s_name)))
             )
-            unuseNamespace("ycSkillConnect")
         )
     )
 )
