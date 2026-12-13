@@ -77,6 +77,9 @@ table._release_now()  # 提前释放 $ref；也可用 with table:
   `table["keys"]` 读取；
 - `table.release` 和 `obj.release` 同样是 SKILL 属性名；显式提前释放用 `with table:`
   / `with obj:`，或 `obj.__skill__.release()`；
+- `repr` 显示为 `SkillTable((a 1) (b 2) ...)`：服务端最多枚举 5 个键值对（顺序为
+  table 自身遍历顺序），超出显示 `...`；空表显示 `SkillTable()`；本地字面量显示
+  `SkillTable(N entries)`；
 - `_to_dict()` 只在所有 key 都可哈希且不冲突时可用，否则抛 `TableKeyNotConvertible`。
 - `table.a` 使用 SKILL symbol key；`table["a"]` 使用 string key，两者不是同一个 key；
   symbol key 的属性名必须是合法 Python 标识符，其他情况用 `table[Symbol("...")]`；
@@ -161,8 +164,9 @@ list(items)  # 返回原生 list
 - `index()` / `count()` / `contains` 使用 SKILL `equal` 比较；`index()` 的
   `start` / `stop` 参数与 Python 一致；
 - `len()` 与按索引读取每次都向 CIW 查询，不做本地缓存；迭代按 256 元素窗口批量取；
-- `repr` 显示为 `SkillList([1, 2, 3, ...])`，最多预览前 5 个元素；嵌套列表同样会
-  展开预览（最多两层），更深层显示为 `SkillList([...])`；
+- `repr` 由服务端生成 SKILL 风格文本，例如 `SkillList((1 2) (3 4))`：每层最多 5 个
+  元素、最多两层，超长字符串按 120 码点截断，超出部分显示 `...`；空列表显示
+  `SkillList([])`，生成失败显示 `SkillList(<unavailable>)`；
 - `SkillList` 不可哈希，因此不能作为 `dict` key 或 `set` 元素；
 - 显式提前释放用 `items.release()`；不调用则由 Python 对象回收自动批量释放。
 

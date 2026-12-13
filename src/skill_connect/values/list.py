@@ -408,31 +408,13 @@ class SkillList(Sequence[Any]):
     __hash__ = None
 
     def __repr__(self) -> str:
-        return self._preview(0)
-
-    def _preview(self, depth: int) -> str:
         try:
-            # 多取一个元素用于判断是否还有后续，省掉一次 list_len 往返。
-            items = self._live_op("list_slice", (0, _REPR_MAX_ITEMS + 1, 1)) or []
-            more = len(items) > _REPR_MAX_ITEMS
-            body = ", ".join(_preview(item, depth + 1) for item in items[:_REPR_MAX_ITEMS])
-            suffix = ", ..." if more else ""
-            return f"SkillList([{body}{suffix}])"
+            text = self._live_op("preview")
         except Exception:
             return "SkillList(<unavailable>)"
-
-
-_REPR_MAX_ITEMS = 5
-# 两层足够看清二维结构；嵌套再深就折叠，避免 repr 触发大量往返。
-_REPR_MAX_DEPTH = 2
-
-
-def _preview(value: Any, depth: int, limit: int = 60) -> str:
-    if isinstance(value, SkillList):
-        if depth >= _REPR_MAX_DEPTH:
-            return "SkillList([...])"
-        return value._preview(depth)
-    text = repr(value)
-    if len(text) <= limit:
-        return text
-    return text[: limit - 3] + "..."
+        if not isinstance(text, str):
+            return "SkillList(<unavailable>)"
+        # 空列表在 SKILL 里是 nil，这里沿用 Python 侧统一的空列表表示。
+        if text == "nil":
+            return "SkillList([])"
+        return f"SkillList{text}"

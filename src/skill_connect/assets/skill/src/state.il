@@ -301,6 +301,119 @@ procedure(_NewListRef(g_value t_session "gt")  ; -> str
 )
 
 
+procedure(_PreviewValue(g_value n_depth n_items n_strlen "gnnn")  ; -> any
+    ; 构造有界副本，供 `%A` 生成 repr 文本。
+    ;
+    ; **参数**
+    ;   g_value  (any) - 原始值
+    ;   n_depth  (int) - 剩余可展开层数
+    ;   n_items  (int) - 每层最多保留的元素数
+    ;   n_strlen (int) - 字符串最多保留的码点数
+    ;
+    ; **返回**
+    ;   (any) - 截断后的副本
+    cond(
+        (listp(g_value)
+            if(n_depth <= 0
+                '...
+                let((l_out n_count)
+                    n_count = 0
+                    while(g_value && n_count < n_items
+                        l_out = tconc(
+                            l_out
+                            _PreviewValue(car(g_value) n_depth - 1 n_items n_strlen)
+                        )
+                        g_value = cdr(g_value)
+                        n_count++
+                    )
+                    when(g_value l_out = tconc(l_out '...))
+                    car(l_out)
+                )
+            )
+        )
+        (stringp(g_value)
+            if(
+                n_strlen > 0 && length(g_value) > n_strlen
+                let((t_head)
+                    t_head = ycUtf8::Slice(g_value 1 n_strlen)
+                    if(t_head strcat(t_head "...") g_value)
+                )
+                g_value
+            )
+        )
+        (t g_value)
+    )
+)
+
+
+procedure(_PreviewTableText(g_table n_depth n_items n_strlen "gnnn")  ; -> str
+    ; 生成 table 前 n_items 个键值对的 `%A` 文本，超出部分用 `...` 占位。
+    ;
+    ; table 的 printself 只有 `table:name`，因此必须自己遍历键值。
+    ; **参数**
+    ;   g_table  (table) - 目标表
+    ;   n_depth  (int)   - 剩余可展开层数
+    ;   n_items  (int)   - 最多枚举的键值对数
+    ;   n_strlen (int)   - 字符串最多保留的码点数
+    ;
+    ; **返回**
+    ;   (str) - 形如 `((a 1) (b 2) ...)` 的字面量文本
+    let((l_pairs n_count g_value)
+        n_count = 0
+        prog(nil
+            foreach(g_key g_table
+                when(n_count >= n_items
+                    l_pairs = tconc(l_pairs '...)
+                    return(t)
+                )
+                g_value = g_table[g_key]
+                l_pairs = tconc(
+                    l_pairs
+                    list(
+                        _PreviewValue(g_key n_depth - 1 n_items n_strlen)
+                        _PreviewValue(g_value n_depth - 1 n_items n_strlen)
+                    )
+                )
+                n_count++
+            )
+        )
+        lsprintf("%A" car(l_pairs))
+    )
+)
+
+
+procedure(_PreviewText(g_value "g")  ; -> str | nil
+    ; 生成 repr 用的有界 SKILL 风格文本；失败时返回 nil。
+    ;
+    ; **参数**
+    ;   g_value  (any) - list 或 table
+    ;
+    ; **返回**
+    ;   (str|nil) - 字面量文本
+    let((l_text t_text)
+        cond(
+            (listp(g_value)
+                l_text = errset(lsprintf("%A" _PreviewValue(g_value 2 5 120)) nil)
+            )
+            (tablep(g_value)
+                l_text = errset(_PreviewTableText(g_value 2 5 120) nil)
+            )
+            (t
+                l_text = errset(lsprintf("%A" g_value) nil)
+            )
+        )
+        when(l_text && stringp(car(l_text)) t_text = car(l_text))
+        when(t_text
+            when(
+                ycUtf8::CharCount(t_text) > 2048
+                t_text = strcat(ycUtf8::Slice(t_text 1 2048) "...")
+            )
+        )
+        t_text
+    )
+)
+
+
 procedure(_RefValue(t_id g_entry "tg")  ; -> any
     ; 取引用条目里的真实值；list 槽位解包 holder 的 car。
     ;

@@ -320,6 +320,7 @@ procedure(_OpIsList(t_op "t")  ; -> t | nil
                 "list_index"
                 "list_count"
                 "list_reverse"
+                "preview"
             )
                 tbl[t_name] = t
             )
@@ -608,6 +609,19 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                     )
                     ("items"
                         t_code = "ycSkillConnect:::_ycSkillConnectObj->??"
+                    )
+                    ("preview"
+                        g_value = _PreviewText(_ycSkillConnectObj)
+                        unless(g_value
+                            _SendErr(
+                                t_request
+                                "PREVIEW_FAILED"
+                                "cannot render preview"
+                                "error"
+                            )
+                            return(t)
+                        )
+                        b_done = t
                     )
                     ("get_var"
                         t_symbol = if(

@@ -206,6 +206,14 @@ class SkillTable:
         self._release_now()
 
     def __repr__(self) -> str:
-        if self._ref_id is not None:
-            return "SkillTable(live)"
-        return f"SkillTable({len(self._entries)} entries)"
+        if self._ref_id is None:
+            return f"SkillTable({len(self._entries)} entries)"
+        try:
+            text = self._live_op("preview")
+        except Exception:
+            return "SkillTable(<unavailable>)"
+        if not isinstance(text, str):
+            return "SkillTable(<unavailable>)"
+        if text == "nil":
+            return "SkillTable()"
+        return f"SkillTable{text}"

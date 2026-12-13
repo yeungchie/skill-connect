@@ -38,6 +38,7 @@ class FakeInstance:
         self.variables = {"x": 3}
         self.tables: dict[str, dict] = {}
         self.table_defaults: dict[str, object] = {}
+        self.previews: dict[str, str] = {}
         self.dpls: dict[str, list] = {}
         self.plist = [Symbol("y"), 20, Symbol("x"), 10]
         self.released: str | None = None
@@ -174,6 +175,8 @@ class FakeInstance:
                 return value[0]
             if op == "dpl_list":
                 return list(value)
+        if op == "preview":
+            return self.previews.get(kwargs.get("ref", ""), "nil")
         if op.startswith("table_"):
             table = self.tables[kwargs["ref"]]
             args = kwargs.get("args", ())
@@ -553,7 +556,8 @@ def test_skill_table_live_mapping() -> None:
     table = SkillTable(instance=instance, ref_id="t_1")
 
     assert table._live is True
-    assert repr(table) == "SkillTable(live)"
+    instance.previews["t_1"] = "((a 1) (b 2))"
+    assert repr(table) == "SkillTable((a 1) (b 2))"
     assert table._reference == "t_1"
     assert table[Symbol("a")] == 1
     assert table.a == 1

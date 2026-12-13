@@ -15,6 +15,8 @@ class FakeInstance:
         self.next_id = 0
         self.calls: list[dict[str, Any]] = []
         self.released: list[tuple[str, bool]] = []
+        self.previews: dict[str, str] = {}
+        self.fail_preview = False
 
     def make(self, values: tuple[Any, ...] = ()) -> SkillList:
         self.next_id += 1
@@ -43,6 +45,10 @@ class FakeInstance:
     ) -> Any:
         self.calls.append({"op": op, "ref": ref, "loc": loc, "args": list(args)})
         items = self.lists.setdefault(ref, [])
+        if op == "preview":
+            if self.fail_preview:
+                raise RuntimeError("preview failed")
+            return self.previews.get(ref, "nil")
         if op == "list_len":
             return len(items)
         if op == "list_get":
@@ -370,20 +376,20 @@ def test_finalizers_release_after_gc() -> None:
     assert ("o1", False) in fake.released
 
 
-def test_repr_shows_nested_lists() -> None:
+def test_repr_uses_server_preview() -> None:
     fake = FakeInstance()
-    outer = fake.make((fake.make((1, 2)), fake.make((3, 4))))
-    assert repr(outer) == "SkillList([SkillList([1, 2]), SkillList([3, 4])])"
+    value = fake.make((1, 2))
+    fake.previews["r1"] = "((1 2) (3 4))"
+    assert repr(value) == "SkillList((1 2) (3 4))"
 
 
-def test_repr_truncates_long_lists() -> None:
+def test_repr_empty_list_shows_python_empty() -> None:
     fake = FakeInstance()
-    assert repr(fake.make(tuple(range(6)))) == "SkillList([0, 1, 2, 3, 4, ...])"
+    assert repr(fake.make(())) == "SkillList([])"
 
 
-def test_repr_folds_beyond_depth_limit() -> None:
+def test_repr_falls_back_when_preview_fails() -> None:
     fake = FakeInstance()
-    level = fake.make((1,))
-    level = fake.make((level,))
-    level = fake.make((level,))
-    assert repr(level) == "SkillList([SkillList([SkillList([...])])])"
+    value = fake.make((1,))
+    fake.fail_preview = True
+    assert repr(value) == "SkillList(<unavailable>)"

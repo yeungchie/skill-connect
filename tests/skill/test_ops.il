@@ -259,6 +259,76 @@ let((g_send g_target_ref)
             )
         )
 
+        ; repr 预览：列表按 SKILL 字面量输出，超过上限用 ... 占位。
+        let((l_list g_ref g_response g_value)
+            l_list = list(1 2 list(3 4) list(5 6) 7 8)
+            g_ref = ycSkillConnect::_Field(
+                ycSkillConnect::_JsonDecode(
+                    ycSkillConnect::_NewListRef(l_list "s_ops")
+                )
+                "$ref"
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"preview\",\"ref\":\"%s\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_ref
+                )
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(g_value == "(1 2 (3 4) (5 6) 7 ...)"
+                error("ops: preview must truncate long lists")
+            )
+        )
+
+        ; repr 预览：table 需要遍历键值，不能只打印 table:name。
+        let((l_table g_ref g_response g_value)
+            l_table = makeTable("ops-preview" nil)
+            l_table['a] = list(1 2)
+            g_ref = ycSkillConnect::_Field(
+                ycSkillConnect::_JsonDecode(
+                    ycSkillConnect::_NewRef(l_table "s_ops")
+                )
+                "$ref"
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"preview\",\"ref\":\"%s\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_ref
+                )
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(g_value == "((a (1 2)))"
+                error("ops: preview must walk table entries")
+            )
+        )
+
+        ; repr 预览：超长字符串按码点截断，避免把整段数据传回客户端。
+        let((l_list g_ref g_response g_value t_expect t_long)
+            t_long = ""
+            for(i 1 200 t_long = strcat(t_long "x"))
+            l_list = list(t_long)
+            g_ref = ycSkillConnect::_Field(
+                ycSkillConnect::_JsonDecode(
+                    ycSkillConnect::_NewListRef(l_list "s_ops")
+                )
+                "$ref"
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"preview\",\"ref\":\"%s\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_ref
+                )
+            )
+            g_value = funcall(g_reply_value g_response)
+            t_expect = lsprintf("(\"%s...\")" substring(t_long 1 120))
+            unless(g_value == t_expect
+                error("ops: preview must truncate long strings")
+            )
+        )
+
         ; 缺失 key 按 table 默认值参与列表位置解析；默认 nil 即空列表，
         ; 读取长度应为 0，写入时应创建该 key。
         let((l_table g_table_ref g_missing g_response)
