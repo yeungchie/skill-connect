@@ -378,6 +378,7 @@ class Client:
         with self._instances_lock:
             return list(self._instances)
 
+    @property
     def active_instances(self) -> tuple["Instance", ...]:
         """返回当前活跃 Instance 的不可变快照。"""
 
@@ -405,7 +406,10 @@ class Client:
 
     # ---------- discovery ----------
 
-    def sessions(self) -> list[SessionInfo]:
+    @property
+    def sessions(self) -> tuple[SessionInfo, ...]:
+        """每次读取都重新查询，返回当前存活实例的不可变快照。"""
+
         if self._closed:
             raise ClientClosed("client is closed")
         if self.is_local:
@@ -426,7 +430,7 @@ class Client:
             sessions = [_session_from_registry(item) for item in reply.get("instances", [])]
         for session in sessions:
             session._client = self
-        return sessions
+        return tuple(sessions)
 
     def instance(self, code: str | None = None, *, label: str | None = None) -> "Instance":
         if code is None and label is None:
@@ -439,7 +443,7 @@ class Client:
             if code is not None:
                 key = normalize_code(code)
                 existing = self._active.get(key)
-                sessions = self.sessions()
+                sessions = self.sessions
                 matches = [item for item in sessions if item.code == key]
                 if not matches:
                     raise InstanceNotFound(f"no live instance matched code {code!r}")
@@ -451,7 +455,7 @@ class Client:
                 self._reject_other_active(key)
                 return self._bind_session(matches[0])
 
-            sessions = self.sessions()
+            sessions = self.sessions
             matches = [item for item in sessions if item.label == label]
             if not matches:
                 raise InstanceNotFound(f"no live instance matched label {label!r}")

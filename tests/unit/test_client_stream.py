@@ -113,17 +113,17 @@ def test_client_factories_return_concrete_classes() -> None:
 
 def test_active_instances_is_a_live_registry_snapshot(tmp_path) -> None:
     client = Client.local(runtime=tmp_path)
-    assert client.active_instances() == ()
+    assert client.active_instances == ()
 
     first = Instance(client, "AAAA0001")
     second = Instance(client, "BBBB0002")
-    assert client.active_instances() == (first, second)
+    assert client.active_instances == (first, second)
 
     first.close()
-    assert client.active_instances() == (second,)
+    assert client.active_instances == (second,)
 
     client.close()
-    assert client.active_instances() == ()
+    assert client.active_instances == ()
 
 
 def test_instance_binds_by_label_and_session_requeries_sessions() -> None:
@@ -131,7 +131,7 @@ def test_instance_binds_by_label_and_session_requeries_sessions() -> None:
     instance = client.instance(label="main#1")
     assert instance.code == "ABCD2345"
 
-    session = client.sessions()[0]
+    session = client.sessions[0]
     assert session.instance() is instance
 
     assert [item["type"] for item in transport.sent] == [
@@ -146,9 +146,9 @@ def test_closed_client_rejects_discovery_and_binding() -> None:
     client, _ = _client()
     client.close()
 
-    assert client.active_instances() == ()
+    assert client.active_instances == ()
     with pytest.raises(ClientClosed):
-        client.sessions()
+        _ = client.sessions
     with pytest.raises(ClientClosed):
         client.instance("ABCD2345")
 

@@ -293,7 +293,7 @@ def _cmd_sessions(args: argparse.Namespace) -> int:
     config = _read_config(path)
     client = _make_client(config, args.profile)
     try:
-        sessions = client.sessions()
+        sessions = client.sessions
     finally:
         client.close()
     if args.json:
@@ -373,7 +373,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if args.live:
         client = _make_client(config, args.profile)
         try:
-            sessions = client.sessions()
+            sessions = client.sessions
             selected = next((item for item in sessions if item.code == instance), None)
             if instance:
                 payload["live"] = "alive" if selected else "missing"

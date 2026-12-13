@@ -123,8 +123,9 @@ def test_cli_sessions_json_omits_private_client(
     path = tmp_path / CONFIG_NAME
 
     class FakeClient:
-        def sessions(self) -> list[SessionInfo]:
-            return [SessionInfo(code="ABCD2345", label="lab", _client=object())]
+        @property
+        def sessions(self) -> tuple[SessionInfo, ...]:
+            return (SessionInfo(code="ABCD2345", label="lab", _client=object()),)
 
         def close(self) -> None:
             pass
@@ -157,10 +158,11 @@ def test_cli_status_live(
     assert main(["--config", str(path), "instance", "use", "ABCD2345"]) == 0
 
     class FakeClient:
-        def sessions(self) -> list[SessionInfo]:
+        @property
+        def sessions(self) -> tuple[SessionInfo, ...]:
             if isinstance(sessions_result, Exception):
                 raise sessions_result
-            return list(sessions_result)  # type: ignore[arg-type]
+            return tuple(sessions_result)  # type: ignore[arg-type]
 
         def close(self) -> None:
             pass

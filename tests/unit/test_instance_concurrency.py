@@ -235,7 +235,7 @@ def test_sessions_during_exec_keeps_both_replies() -> None:
     worker.start()
     assert transport.started.wait(1.0)
     try:
-        sessions = client.sessions()
+        sessions = client.sessions
         assert [item.code for item in sessions] == ["AAAA0001", "BBBB0002"]
     finally:
         worker.join(5.0)
@@ -258,7 +258,7 @@ def test_detach_failure_is_best_effort() -> None:
     try:
         instance.exec("1")
         instance.close()  # 不应抛异常
-        assert client.active_instances() == ()
+        assert client.active_instances == ()
     finally:
         client.close()
 
@@ -336,7 +336,7 @@ def test_local_instance_death_does_not_close_client(tmp_path) -> None:
             instance.exec("1")
         assert client._closed is False
         assert instance._closed is True
-        assert client.active_instances() == ()
+        assert client.active_instances == ()
         assert transport.closed.is_set()
     finally:
         client.close()
@@ -371,7 +371,7 @@ def test_remote_instance_gone_releases_instance() -> None:
         assert result.status == protocol.STATUS_ERROR
         assert result.error is not None and result.error.code == "INSTANCE_GONE"
         assert instance._closed is True
-        assert client.active_instances() == ()
+        assert client.active_instances == ()
         assert client._closed is False
     finally:
         client.close()

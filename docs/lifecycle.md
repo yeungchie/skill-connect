@@ -37,7 +37,7 @@
 - local 的 `Client` 为每个 code 建立独立 transport，可同时绑定多个实例；关闭一个
   Instance 只关闭它自己的本地 socket。
 - 实例被确认失联时（服务端返回 `INSTANCE_GONE`，或本地 Agent socket 断开），客户端
-  只把该 `Instance` 标记关闭并从 `active_instances()` 摘除；`Client` 保持可用，本地
+  只把该 `Instance` 标记关闭并从 `active_instances` 摘除；`Client` 保持可用，本地
   模式下其它实例不受影响，远程模式仍保留 SSH。远程 Client 的整条传输失败才会封闭
   `Client`。
 

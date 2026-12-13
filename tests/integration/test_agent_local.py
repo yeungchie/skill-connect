@@ -13,7 +13,7 @@ def test_exec_roundtrip_over_local_transport(stack) -> None:
     agent, ciw = stack
     client = Client.local(runtime=agent.runtime)
     try:
-        sessions = client.sessions()
+        sessions = client.sessions
         assert [item.code for item in sessions] == ["ABCD2345"]
         assert sessions[0].agent_version == "0.1.0"
         inst = client.instance("ABCD-2345")

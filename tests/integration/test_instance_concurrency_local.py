@@ -54,7 +54,7 @@ def test_local_instances_run_in_parallel(tmp_path: Path) -> None:
     results: list[int] = []
     errors: list[BaseException] = []
     try:
-        sessions = {item.code: item for item in client.sessions()}
+        sessions = {item.code: item for item in client.sessions}
         inst_a = sessions["AAAA0001"].instance()
         inst_b = sessions["BBBB0002"].instance()
         ciw_a.slow_delay = 0.8

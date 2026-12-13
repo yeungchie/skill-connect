@@ -72,7 +72,7 @@ def test_bridge_lists_and_forwards(stack, tmp_path: Path) -> None:
     transport = PipeTransport(proc)
     client = Client._for_transport(transport)
     try:
-        sessions = client.sessions()
+        sessions = client.sessions
         assert [item.code for item in sessions] == ["ABCD2345"]
         instance = client.instance("ABCD2345")
         result = instance.exec("1 + 2", timeout=5.0)

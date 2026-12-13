@@ -21,7 +21,7 @@
 - **Paramiko 与 ProxyJump**：密码认证走 Paramiko，不支持 `ProxyCommand` / `ProxyJump`，检测到会直接报错；需要跳板时使用系统 SSH + 公钥，并写在 `~/.ssh/config`。
 - 非 local 的 Client 同时只能有一个活跃 Instance；需要互不干涉的多个远程实例时，
   创建多个 Client。
-- 同一条连接按 `request_id` / `arg_id` 分发应答：`sessions()`、`instance()` 可以与
+- 同一条连接按 `request_id` / `arg_id` 分发应答：`sessions`、`instance()` 可以与
   在途 `exec()` 并发；同一个 `Instance` 内部的请求仍然串行。并发调用 `close()` 会
   让同实例的在途请求以 `SessionGone` 结束。
 - Virtuoso 进程仍然存活、但 CIW 卡在模态对话框/死锁/超长操作时，没有可靠的“死亡”信号；
