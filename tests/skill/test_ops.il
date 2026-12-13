@@ -1,0 +1,139 @@
+; SKILL-side acceptance: OP name validation and DPL string keys.
+;
+; Load skill-oo first, then load this file in the target CIW:
+;   load(".../tests/skill/test_ops.il")
+; Success output: OPS ACCEPTANCE PASS
+unless(findNamespace("ycNamespace") && findSymbol("AssertFunction" ?namespace "ycNamespace")
+    error("test_ops: skill-oo is not loaded; load skill-oo/load.il first")
+)
+
+let((t_dir)
+    t_dir = ycPathLib::CurrentFile()->expandUser()->absolute()->parent()
+    t_dir->parent()->parent()->join("src" "skill_connect" "assets" "skill" "load.il")->load()
+)
+
+
+useNamespace("ycSkillConnect")
+
+_OpsLast = nil
+
+let((g_send g_target_ref)
+    unwindProtect(
+        progn(
+    g_send = getd('_SendLine)
+    putd(
+        '_SendLine
+        lambda((t_line "t")
+            when(pcreMatchp("^(RES_|ERR )" t_line) _OpsLast = t_line)
+            t
+        )
+    )
+
+    let((g_ref) g_ref = ycJson::Decode(_NewRef(list(1 2 3) "s_ops")) g_target_ref = g_ref["$ref"])
+
+    let((g_send_op g_reply_code g_reply_value)
+        g_send_op = lambda((t_json)
+            _OpsLast = nil
+            _Op("r_ops" "2147483647" t_json)
+            ycJson::Decode(pcreReplace(#.pcreCompile("^(RES_[A-Z]+|ERR) \\S+ ") _OpsLast "" 0))
+        )
+        g_reply_code = lambda((g_response)
+            let((g_error) g_error = _Field(g_response "error") if(g_error g_error["code"] nil))
+        )
+        g_reply_value = lambda((g_response)
+            if(_Field(g_response "status") == "ok" _Field(g_response "value") nil)
+        )
+
+        ; 合法属性名：? 与 ! 必须通过名称校验，后续执行失败不应变成 INVALID_NAME。
+        let((g_response)
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"call\",\"name\":\"isFoo?\",\"ref\":\"%s\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_target_ref
+                )
+            )
+            when(funcall(g_reply_code g_response) == "INVALID_NAME"
+                error("ops: isFoo? must pass name validation")
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"call\",\"name\":\"foo!\",\"ref\":\"%s\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_target_ref
+                )
+            )
+            when(funcall(g_reply_code g_response) == "INVALID_NAME"
+                error("ops: foo! must pass name validation")
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"call\",\"name\":\"*global*\",\"ref\":\"%s\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_target_ref
+                )
+            )
+            unless(funcall(g_reply_code g_response) == "INVALID_NAME"
+                error("ops: *global* must fail as an attribute name")
+            )
+        )
+
+        ; 变量名允许 *global*：名称校验通过后应进入变量查找。
+        let((g_response)
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"get_var\",\"name\":\"*global*\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            when(funcall(g_reply_code g_response) == "INVALID_NAME"
+                error("ops: *global* must be valid as a variable name")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"namespace_get\",\"name\":\"bad-name\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(funcall(g_reply_code g_response) == "INVALID_NAME"
+                error("ops: bad-name must fail as a namespace name")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"get_var\",\"name\":\"x\",\"namespace\":\"bad-name\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(funcall(g_reply_code g_response) == "INVALID_NAMESPACE"
+                error("ops: bad-name must fail as a namespace field")
+            )
+        )
+
+        ; DPL 字符串 key：存在时应取到值，缺失时应返回 found=nil。
+        _DplProbe = list(nil 'x 1)
+        let((g_response g_pair)
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"dpl_get\",\"name\":\"_DplProbe\",\"args\":[\"x\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            g_pair = funcall(g_reply_value g_response)
+            unless(car(g_pair)["$t"] == "t" && cadr(g_pair) == 1
+                error("ops: dpl_get string key")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"dpl_get\",\"name\":\"_DplProbe\",\"args\":[\"missing\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            g_pair = funcall(g_reply_value g_response)
+            when(car(g_pair)["$t"] == "t"
+                error("ops: dpl_get missing key")
+            )
+        )
+    )
+
+    _ReleaseSession("s_ops")
+    putd('_SendLine g_send)
+    when(boundp('_DplProbe) eval(list('unbindVar '_DplProbe)))
+    when(boundp('_OpsLast) eval(list('unbindVar '_OpsLast)))
+        )
+        unuseNamespace("ycSkillConnect")
+    )
+)
+
+printf("OPS ACCEPTANCE PASS\n")
+
+; END

@@ -1,11 +1,11 @@
 # SKILL 侧验收
 
-这些脚本需要目标 CIW/dbAccess 已能访问 skill-oo。开发布局下 `run_all.il` 会从自身
-位置推导同级 `skill-oo/load.il`；独立检出或自定义路径时设置：
+这些脚本需要目标 CIW/dbAccess 已能访问 skill-oo。运行前把 `SKILL_OO_LOAD` 指向
+skill-oo 的 `load.il`：
 
 ```lisp
-setShellEnvVar("SKILL_OO_LOAD" "projects/skill-oo/load.il")
-load("projects/skill-connect/tests/skill/run_all.il")
+setShellEnvVar("SKILL_OO_LOAD" "/path/to/skill-oo/load.il")
+load("/path/to/skill-connect/tests/skill/run_all.il")
 ```
 
 `run_all.il` 会先加载 `SKILL_OO_LOAD`，再依次运行本目录的验收脚本。成功输出：

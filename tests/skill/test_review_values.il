@@ -47,6 +47,75 @@ when(ycSkillConnect::_OpNameAllowed("call" "x->y")
     error("name: arrow rejected")
 )
 
+; _NewRef：静态快照必须非空，%A 与 %N 相同时不应标记 live。
+let((g_ref t_long)
+    g_ref = ycJson::Decode(ycSkillConnect::_NewRef("abc" "s_review"))
+    unless(g_ref["repr"] == "\"abc\""
+        error("ref: string snapshot")
+    )
+    unless(g_ref["repr_live"] == ycCodec::False
+        error("ref: string should be static")
+    )
+    g_ref = ycJson::Decode(ycSkillConnect::_NewRef(list(1 2 3) "s_review"))
+    unless(g_ref["repr"] == "(1 2 3)"
+        error("ref: list snapshot")
+    )
+    unless(g_ref["repr_live"] == ycCodec::False
+        error("ref: list should be static")
+    )
+    t_long = "xxxxxxxxxxxxxxxx"
+    for(n_i 1 11 t_long = strcat(t_long t_long))
+    g_ref = ycJson::Decode(ycSkillConnect::_NewRef(t_long "s_review"))
+    unless(pcreMatchp("<<< truncated >>>" g_ref["repr"])
+        error("ref: snapshot must be truncated")
+    )
+)
+
+; table key：1、1.0、字符串 "1"、symbol 1 必须互不覆盖。
+let((t_table g_sym)
+    t_table = makeTable("dflt" nil)
+    g_sym = stringToSymbol("1")
+    t_table[1] = "int"
+    t_table[1.0] = "float"
+    t_table["1"] = "str"
+    t_table[g_sym] = "sym"
+    unless(ycSkillConnect::_TableHas(t_table 1)
+        error("table: fixnum key missing")
+    )
+    unless(ycSkillConnect::_TableHas(t_table 1.0)
+        error("table: float key missing")
+    )
+    unless(ycSkillConnect::_TableHas(t_table "1")
+        error("table: string key missing")
+    )
+    unless(ycSkillConnect::_TableHas(t_table g_sym)
+        error("table: symbol key missing")
+    )
+    unless(ycSkillConnect::_TableValue(t_table 1) == "int"
+        error("table: fixnum value")
+    )
+    unless(ycSkillConnect::_TableValue(t_table 1.0) == "float"
+        error("table: float value")
+    )
+    unless(ycSkillConnect::_TableValue(t_table "1") == "str"
+        error("table: string value")
+    )
+    unless(ycSkillConnect::_TableValue(t_table g_sym) == "sym"
+        error("table: symbol value")
+    )
+)
+
+; DPL：字符串 key 在检查与取值两侧都必须归一为 symbol。
+let((l_dpl)
+    l_dpl = list(nil 'x 1)
+    unless(ycSkillConnect::_DplHas(l_dpl "x")
+        error("dpl: string key lookup")
+    )
+    unless(get(l_dpl 'x) == 1
+        error("dpl: symbol key value")
+    )
+)
+
 printf("REVIEW VALUES PASS\n")
 
 ; END
