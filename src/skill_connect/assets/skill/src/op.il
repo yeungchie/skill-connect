@@ -721,7 +721,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                             _SendErr(t_request "DPL_FORMAT_ERROR" "variable is not a DPL" "error")
                             return(t)
                         )
-                        t_prop = nth(0 _ycSkillConnectArgs)
+                        t_prop = _DplKey(nth(0 _ycSkillConnectArgs))
                         let((b_found)
                             b_found = _DplHas(g_value t_prop)
                             g_value = _PairWire(
