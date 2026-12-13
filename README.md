@@ -283,6 +283,13 @@ inner["x"] = 10
 判断。`key in cfg` 才是显式的存在性检查。Python 的 `dict` 与 `SkillTable` 字面量在 SKILL
 侧都还原成无默认值的 table。
 
+需要默认值 `nil` 的 table 时，在 SKILL 侧建表再赋值：
+
+```python
+table = inst.namespace().func.makeTable("cfg", None)  # 默认值 nil 的活引用
+inst.namespace().var.cfg = table                      # 两者指向同一张表
+```
+
 `nil` 与空列表都是 `SkillList([])`；`bool(SkillList([]))` 为 `False`，与 SKILL 一致。
 列表元素、table 项中的嵌套列表同样是 `SkillList`，可以继续写回原位置。
 对非空 `SkillList` 的结构化修改会原地改写远端链表，保持其它别名的可见性；如果

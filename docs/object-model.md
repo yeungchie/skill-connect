@@ -107,6 +107,13 @@ inst.namespace().function.someFunc(cfg)
 - 这种手动构造的 `SkillTable` 是本地字面量；传给 SKILL 时创建一张新 table；
 - 手动构造的 `SkillTable` 与 Python `dict` 都还原成无默认值的 table：缺键读回
   `Symbol("unbound")`；本地字面量上的缺键读取同样如此；
+- Python 字面量无法指定 table 默认值；需要默认值 `nil` 时在 SKILL 侧建表再赋值：
+
+  ```python
+  table = ns.func.makeTable("a", None)  # 默认值 nil 的活引用
+  ns.var.a = table                      # a 与 table 指向同一张表
+  ```
+
 - 从 SKILL 返回的 `SkillTable` 是活引用，读写会直接作用到原表，不需要再使用 `exec`。
 
 ## SkillList
