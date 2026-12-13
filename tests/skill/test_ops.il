@@ -27,13 +27,13 @@ let((g_send g_target_ref)
         )
     )
 
-    let((g_ref) g_ref = ycJson::Decode(ycSkillConnect::_NewRef(list(1 2 3) "s_ops")) g_target_ref = g_ref["$ref"])
+    let((g_ref) g_ref = ycSkillConnect::_JsonDecode(ycSkillConnect::_NewRef(list(1 2 3) "s_ops")) g_target_ref = g_ref["$ref"])
 
     let((g_send_op g_reply_code g_reply_value)
         g_send_op = lambda((t_json)
             _OpsLast = nil
             ycSkillConnect::_Op("r_ops" "2147483647" t_json)
-            ycJson::Decode(pcreReplace(#.pcreCompile("^(RES_[A-Z]+|ERR) \\S+ ") _OpsLast "" 0))
+            ycSkillConnect::_JsonDecode(pcreReplace(#.pcreCompile("^(RES_[A-Z]+|ERR) \\S+ ") _OpsLast "" 0))
         )
         g_reply_code = lambda((g_response)
             let((g_error) g_error = ycSkillConnect::_Field(g_response "error") if(g_error g_error["code"] nil))
@@ -125,7 +125,7 @@ let((g_send g_target_ref)
         ; 属性读写与属性位置上的列表原地操作必须在全局上下文可用。
         let((g_obj g_obj_ref g_response l_obj_list)
             g_obj = ycGeom::Point(list(1 2))
-            g_obj_ref = ycJson::Decode(
+            g_obj_ref = ycSkillConnect::_JsonDecode(
                 ycSkillConnect::_NewRef(g_obj "s_ops")
             )["$ref"]
             g_response = funcall(
@@ -176,7 +176,7 @@ let((g_send g_target_ref)
         let((l_table g_table_ref g_response)
             l_table = makeTable("ops" "fallback")
             l_table["x"] = 7
-            g_table_ref = ycJson::Decode(ycSkillConnect::_NewRef(l_table "s_ops"))["$ref"]
+            g_table_ref = ycSkillConnect::_JsonDecode(ycSkillConnect::_NewRef(l_table "s_ops"))["$ref"]
             g_response = funcall(
                 g_send_op
                 lsprintf(
@@ -203,7 +203,7 @@ let((g_send g_target_ref)
         ; 读取长度应为 0，写入时应创建该 key。
         let((l_table g_table_ref g_missing g_response)
             l_table = makeTable("ops" nil)
-            g_table_ref = ycJson::Decode(
+            g_table_ref = ycSkillConnect::_JsonDecode(
                 ycSkillConnect::_NewRef(l_table "s_ops")
             )["$ref"]
             g_response = funcall(

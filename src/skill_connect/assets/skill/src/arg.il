@@ -231,7 +231,7 @@ procedure(_ArgChunk(t_id t_seq t_json \@optional t_session(nil) "tttt")  ; -> t
                     ))
                     return(t)
                 )
-                g_payload = ycJson::Decode(t_json)
+                g_payload = _JsonDecode(t_json)
                 case(g_entry["kind"]
                     ("list"
                         foreach(g_item g_payload["items"]

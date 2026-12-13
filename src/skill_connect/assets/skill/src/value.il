@@ -3,6 +3,101 @@ unwindProtect(
     progn(
 
 
+; ycJson 新版把对象解码为 ycCollection::Dict；skill-connect 内部协议仍以
+; table 为统一映射表示，这里做一次递归归一化，兼容新旧两种解码结果。
+_ycSkillConnectJsonDict = findNamespace("ycCollection")
+
+
+procedure(_JsonMapP(g_value "g")  ; -> t | nil
+    ; 判断值是否为 JSON 对象映射（原生 table 或 ycCollection::Dict）。
+    ;
+    ; **参数**
+    ;   g_value  (any) - 待判断值
+    ;
+    ; **返回**
+    ;   (t|nil) - 是映射时为 t
+    tablep(g_value)
+        || (_ycSkillConnectJsonDict && classp(g_value 'ycCollection::Dict))
+)
+
+
+procedure(_JsonMapKeys(g_map "g")  ; -> list
+    ; 返回映射的键列表。
+    ;
+    ; **参数**
+    ;   g_map  (table|Dict) - 映射
+    ;
+    ; **返回**
+    ;   (list) - 键列表；空映射为 nil
+    if(tablep(g_map)
+    then
+        let((l_keys)
+            foreach(g_key g_map
+                l_keys = tconc(l_keys g_key)
+            )
+            car(l_keys)
+        )
+    else
+        g_map->keys()
+    )
+)
+
+
+procedure(_JsonMapGet(g_map g_key "gg")  ; -> any
+    ; 读取映射值；缺键返回 ycCodec::Missing。
+    ;
+    ; **参数**
+    ;   g_map  (table|Dict) - 映射
+    ;   g_key  (any)        - 键
+    ;
+    ; **返回**
+    ;   (any) - 键值；缺键为 ycCodec::Missing
+    if(tablep(g_map)
+        g_map[g_key]
+        g_map->get(g_key ?default ycCodec:::Missing)
+    )
+)
+
+
+procedure(_JsonValue(g_value "g")  ; -> any
+    ; 把 JSON 解码结果递归归一化为 table/list/标量。
+    ;
+    ; **参数**
+    ;   g_value  (any) - ycJson 解码结果
+    ;
+    ; **返回**
+    ;   (any) - 归一化后的 SKILL 值
+    cond(
+        (_JsonMapP(g_value)
+            let((g_table)
+                ; 保持旧 ycJson table 的缺键哨兵，供 `$ref`/`$loc` 等分支判断。
+                g_table = makeTable("ycSkillConnectJson" ycCodec:::Missing)
+                foreach(g_key _JsonMapKeys(g_value)
+                    g_table[g_key] = _JsonValue(_JsonMapGet(g_value g_key))
+                )
+                g_table
+            )
+        )
+        (listp(g_value)
+            mapcar(lambda((g_item) _JsonValue(g_item)) g_value)
+        )
+        (t g_value)
+    )
+)
+
+
+procedure(_JsonDecode(t_json "t")  ; -> any
+    ; 解码 JSON，并把对象统一还原成 table。
+    ;
+    ; **参数**
+    ;   t_json  (str) - JSON 文本
+    ;
+    ; **返回**
+    ;   (any) - 归一化后的 SKILL 值
+    _JsonValue(ycJson::Decode(t_json))
+)
+
+
 procedure(_WireSym(g_value "g")  ; -> str
     ; 把 symbol 编码为带类型信封的 JSON 片段。
     ;

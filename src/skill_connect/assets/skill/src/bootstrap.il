@@ -95,7 +95,7 @@ procedure(_OnHello(t_json "t")  ; -> t
     ; **返回**
     ;   (t) - 处理完成
     let((g_hello)
-        g_hello = errset(ycJson::Decode(t_json) nil)
+        g_hello = errset(_JsonDecode(t_json) nil)
         unless(g_hello && car(g_hello) && tablep(car(g_hello))
             error("skill-connect: cannot decode agent HELLO")
         )
@@ -187,7 +187,7 @@ procedure(_HandleLine(t_line "t")  ; -> t
             ("STATUS_RESULT"
                 _ycSkillConnectStatusId = nth(1 l_parts)
                 _ycSkillConnectStatusReply = car(errset(
-                    ycJson::Decode(_AfterSpaces(t_body 2))
+                    _JsonDecode(_AfterSpaces(t_body 2))
                     nil
                 ))
             )

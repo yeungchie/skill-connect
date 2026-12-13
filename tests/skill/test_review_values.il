@@ -31,6 +31,25 @@ unless(ycSkillConnect::_Wire(ycCodec::False "s_review" 4096) == "{\"$t\":\"false
     error("wire: False maps to false")
 )
 
+; ycJson 兼容：新版对象解码为 Dict，内部协议必须递归归一化为 table。
+let((g_json)
+    g_json = ycSkillConnect::_JsonDecode(
+        "{\"a\":{\"b\":1},\"empty\":{},\"items\":[]}"
+    )
+    unless(tablep(g_json)
+        error("json: root must become a table")
+    )
+    unless(tablep(g_json["a"]) && g_json["a"]["b"] == 1
+        error("json: nested object must become a table")
+    )
+    unless(tablep(g_json["empty"]) && length(g_json["empty"]) == 0
+        error("json: empty object must become an empty table")
+    )
+    unless(null(g_json["items"])
+        error("json: empty array must remain an empty list")
+    )
+)
+
 unless(ycSkillConnect::_OpNameAllowed("call" "isFoo?")
     error("name: predicate attribute")
 )
@@ -49,14 +68,14 @@ when(ycSkillConnect::_OpNameAllowed("call" "x->y")
 
 ; _NewRef：静态快照必须非空，%A 与 %N 相同时不应标记 live。
 let((g_ref t_long)
-    g_ref = ycJson::Decode(ycSkillConnect::_NewRef("abc" "s_review"))
+    g_ref = ycSkillConnect::_JsonDecode(ycSkillConnect::_NewRef("abc" "s_review"))
     unless(g_ref["repr"] == "\"abc\""
         error("ref: string snapshot")
     )
     unless(g_ref["repr_live"] == ycCodec::False
         error("ref: string should be static")
     )
-    g_ref = ycJson::Decode(ycSkillConnect::_NewRef(list(1 2 3) "s_review"))
+    g_ref = ycSkillConnect::_JsonDecode(ycSkillConnect::_NewRef(list(1 2 3) "s_review"))
     unless(g_ref["repr"] == "(1 2 3)"
         error("ref: list snapshot")
     )
@@ -65,7 +84,7 @@ let((g_ref t_long)
     )
     t_long = "xxxxxxxxxxxxxxxx"
     for(n_i 1 11 t_long = strcat(t_long t_long))
-    g_ref = ycJson::Decode(ycSkillConnect::_NewRef(t_long "s_review"))
+    g_ref = ycSkillConnect::_JsonDecode(ycSkillConnect::_NewRef(t_long "s_review"))
     unless(pcreMatchp("<<< truncated >>>" g_ref["repr"])
         error("ref: snapshot must be truncated")
     )

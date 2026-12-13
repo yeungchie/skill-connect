@@ -101,7 +101,7 @@ procedure(_Exec(t_request t_deadline t_json "ttt")  ; -> t
     prog(nil
         return(
             let((g_req t_session t_code g_value g_error)
-                g_req = errset(ycJson::Decode(t_json) nil)
+                g_req = errset(_JsonDecode(t_json) nil)
                 unless(g_req && car(g_req) && tablep(car(g_req))
                     _SendErr(t_request "PROTOCOL_ERROR" "cannot decode EXEC payload" "rejected")
                     return(t)

@@ -81,6 +81,12 @@ addToNamespace("ycSkillConnect"
         _RefTableList
 
         ; value.il
+        _ycSkillConnectJsonDict
+        _JsonMapP
+        _JsonMapKeys
+        _JsonMapGet
+        _JsonValue
+        _JsonDecode
         _Wire
         _WireSym
 
