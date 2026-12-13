@@ -96,7 +96,7 @@ procedure(_ToSkill(g_value t_session "gt")  ; -> any
     ;
     ; **返回**
     ;   (any) - SKILL 值
-    let((t_tag g_ref)
+    let((t_tag t_ref t_loc t_arg g_ref)
         cond(
             (g_value == ycCodec:::Missing nil)
             (g_value == ycCodec:::Null nil)
@@ -107,41 +107,47 @@ procedure(_ToSkill(g_value t_session "gt")  ; -> any
             (stringp(g_value) g_value)
             ((g_value == t) t)
             (listp(g_value) _ToSkillList(g_value t_session))
-            (tablep(g_value)
-                t_tag = g_value["$t"]
+            (_JsonMapP(g_value)
+                t_tag = _Field(g_value "$t")
                 case(t_tag
                     ("t" t)
                     ("false" nil)
-                    ("sym" stringToSymbol(g_value["v"]))
-                    ("list" _ToSkillList(g_value["v"] t_session))
-                    ("table" _ToSkillTable(g_value["v"] t_session))
+                    ("sym" stringToSymbol(_Field(g_value "v")))
+                    ("list" _ToSkillList(_Field(g_value "v") t_session))
+                    ("table" _ToSkillTable(_Field(g_value "v") t_session))
                     ("b64"
                         error("ycSkillConnect::_ToSkill: base64 values are not supported yet")
                     )
                     (t
+                        t_ref = _Field(g_value "$ref")
+                        t_loc = _Field(g_value "$loc")
+                        t_arg = _Field(g_value "$arg")
                         cond(
-                            (g_value["$ref"] != ycCodec:::Missing
-                                g_ref = _RefGet(g_value["$ref"] t_session t)
+                            (t_ref
+                                g_ref = _RefGet(t_ref t_session t)
                                 unless(g_ref
                                     error("ycSkillConnect::_ToSkill: invalid or expired reference")
                                 )
-                                _RefValue(g_value["$ref"] g_ref)
+                                _RefValue(t_ref g_ref)
                             )
-                            (g_value["$loc"] != ycCodec:::Missing
-                                _ListLocationValue(g_value["$loc"] t_session)
+                            (t_loc
+                                _ListLocationValue(t_loc t_session)
                             )
-                            (g_value["$arg"] != ycCodec:::Missing
-                                _ArgGet(g_value["$arg"] t_session)
+                            (t_arg
+                                _ArgGet(t_arg t_session)
                             )
-                            (t _ToSkillTable(
-                                mapcar(
-                                    lambda((g_key)
-                                        list(g_key g_value[g_key])
+                            (t
+                                let((g_table)
+                                    g_table = makeTable("ycSkillConnectArgTable" nil)
+                                    foreach(g_key _JsonMapKeys(g_value)
+                                        g_table[g_key] = _ToSkill(
+                                            _JsonMapGet(g_value g_key)
+                                            t_session
+                                        )
                                     )
-                                    _TableKeys(g_value)
+                                    g_table
                                 )
-                                t_session
-                            ))
+                            )
                         )
                     )
                 )
@@ -234,7 +240,7 @@ procedure(_ArgChunk(t_id t_seq t_json \@optional t_session(nil) "tttt")  ; -> t
                 g_payload = _JsonDecode(t_json)
                 case(g_entry["kind"]
                     ("list"
-                        foreach(g_item g_payload["items"]
+                        foreach(g_item _Field(g_payload "items")
                             g_entry["items"] = tconc(
                                 g_entry["items"]
                                 _ToSkill(g_item g_entry["session"])
@@ -242,10 +248,13 @@ procedure(_ArgChunk(t_id t_seq t_json \@optional t_session(nil) "tttt")  ; -> t
                         )
                     )
                     ("string"
-                        g_entry["text"] = strcat(g_entry["text"] g_payload["text"])
+                        g_entry["text"] = strcat(
+                            g_entry["text"]
+                            _Field(g_payload "text")
+                        )
                     )
                     (t
-                        foreach(g_pair g_payload["entries"]
+                        foreach(g_pair _Field(g_payload "entries")
                             when(listp(g_pair) && length(g_pair) == 2
                                 g_entry["table"][
                                     _ToSkill(car(g_pair) g_entry["session"])

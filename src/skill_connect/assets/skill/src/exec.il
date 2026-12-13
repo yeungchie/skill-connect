@@ -102,14 +102,14 @@ procedure(_Exec(t_request t_deadline t_json "ttt")  ; -> t
         return(
             let((g_req t_session t_code g_value g_error)
                 g_req = errset(_JsonDecode(t_json) nil)
-                unless(g_req && car(g_req) && tablep(car(g_req))
+                unless(g_req && car(g_req) && _JsonMapP(car(g_req))
                     _SendErr(t_request "PROTOCOL_ERROR" "cannot decode EXEC payload" "rejected")
                     return(t)
                 )
                 g_req = car(g_req)
-                t_session = g_req["session"]
-                t_code = g_req["code"]
-                when(g_req["wrap"]
+                t_session = _Field(g_req "session")
+                t_code = _Field(g_req "code")
+                when(_Field(g_req "wrap")
                     t_code = lsprintf("progn(\n%s\n)" t_code)
                 )
                 when(ycDateTime::Current()->epoch() > atoi(t_deadline)

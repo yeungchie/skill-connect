@@ -85,7 +85,6 @@ addToNamespace("ycSkillConnect"
         _JsonMapP
         _JsonMapKeys
         _JsonMapGet
-        _JsonValue
         _JsonDecode
         _Wire
         _WireSym

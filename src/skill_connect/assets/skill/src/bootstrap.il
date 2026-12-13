@@ -96,20 +96,20 @@ procedure(_OnHello(t_json "t")  ; -> t
     ;   (t) - 处理完成
     let((g_hello)
         g_hello = errset(_JsonDecode(t_json) nil)
-        unless(g_hello && car(g_hello) && tablep(car(g_hello))
+        unless(g_hello && car(g_hello) && _JsonMapP(car(g_hello))
             error("skill-connect: cannot decode agent HELLO")
         )
         _ycSkillConnectHello = car(g_hello)
         _ycSkillConnectLogCode = _JsonBool(if(
-            _ycSkillConnectHello["log_code"] == ycCodec:::Missing
+            _Field(_ycSkillConnectHello "log_code") == nil
             nil
-            _ycSkillConnectHello["log_code"]
+            _Field(_ycSkillConnectHello "log_code")
         ))
         printf("[skill-connect] instance ready\n")
-        printf("  code  : %s\n" _ycSkillConnectHello["instance"])
-        printf("  label : %s\n" _ycSkillConnectHello["label"])
-        printf("  pid   : %A\n" _ycSkillConnectHello["pid"])
-        printf("  dir   : %s\n" _ycSkillConnectHello["workdir"])
+        printf("  code  : %s\n" _Field(_ycSkillConnectHello "instance"))
+        printf("  label : %s\n" _Field(_ycSkillConnectHello "label"))
+        printf("  pid   : %A\n" _Field(_ycSkillConnectHello "pid"))
+        printf("  dir   : %s\n" _Field(_ycSkillConnectHello "workdir"))
         t
     )
 )
@@ -430,12 +430,12 @@ procedure(Status(\@key (live nil) "g")  ; -> table
             if(ready
             then
                 tbl["live"] = t
-                tbl["queueDepth"] = _ycSkillConnectStatusReply["queueDepth"]
+                tbl["queueDepth"] = _Field(_ycSkillConnectStatusReply "queueDepth")
                 tbl["runningRequest"] = _JsonBool(
-                    _ycSkillConnectStatusReply["runningRequest"]
+                    _Field(_ycSkillConnectStatusReply "runningRequest")
                 )
-                when(_ycSkillConnectStatusReply["state"]
-                    tbl["state"] = _ycSkillConnectStatusReply["state"]
+                when(_Field(_ycSkillConnectStatusReply "state")
+                    tbl["state"] = _Field(_ycSkillConnectStatusReply "state")
                 )
             else
                 tbl["live"] = nil

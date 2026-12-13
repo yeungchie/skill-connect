@@ -36,17 +36,35 @@ let((g_json)
     g_json = ycSkillConnect::_JsonDecode(
         "{\"a\":{\"b\":1},\"empty\":{},\"items\":[]}"
     )
-    unless(tablep(g_json)
-        error("json: root must become a table")
+    unless(ycSkillConnect::_JsonMapP(g_json)
+        error("json: root must be a map")
     )
-    unless(tablep(g_json["a"]) && g_json["a"]["b"] == 1
-        error("json: nested object must become a table")
+    unless(
+        ycSkillConnect::_JsonMapP(ycSkillConnect::_Field(g_json "a"))
+            && ycSkillConnect::_Field(
+                ycSkillConnect::_Field(g_json "a")
+                "b"
+            ) == 1
+        error("json: nested object must remain a map")
     )
-    unless(tablep(g_json["empty"]) && length(g_json["empty"]) == 0
-        error("json: empty object must become an empty table")
+    unless(
+        ycSkillConnect::_JsonMapP(ycSkillConnect::_Field(g_json "empty"))
+            && !ycSkillConnect::_JsonMapKeys(
+                ycSkillConnect::_Field(g_json "empty")
+            )
+        error("json: empty object must remain an empty map")
     )
-    unless(null(g_json["items"])
+    unless(null(ycSkillConnect::_Field(g_json "items"))
         error("json: empty array must remain an empty list")
+    )
+    when(findNamespace("ycCollection") && classp(g_json 'ycCollection::Dict)
+        g_json = ycSkillConnect::_JsonDecode("{\"z\":1,\"a\":2,\"m\":3}")
+        unless(equal(
+            ycSkillConnect::_JsonMapKeys(g_json)
+            list("z" "a" "m")
+        )
+            error("json: Dict insertion order must be preserved")
+        )
     )
 )
 
@@ -69,23 +87,23 @@ when(ycSkillConnect::_OpNameAllowed("call" "x->y")
 ; _NewRef：静态快照必须非空，%A 与 %N 相同时不应标记 live。
 let((g_ref t_long)
     g_ref = ycSkillConnect::_JsonDecode(ycSkillConnect::_NewRef("abc" "s_review"))
-    unless(g_ref["repr"] == "\"abc\""
+    unless(ycSkillConnect::_Field(g_ref "repr") == "\"abc\""
         error("ref: string snapshot")
     )
-    unless(g_ref["repr_live"] == ycCodec::False
+    unless(ycSkillConnect::_Field(g_ref "repr_live") == ycCodec::False
         error("ref: string should be static")
     )
     g_ref = ycSkillConnect::_JsonDecode(ycSkillConnect::_NewRef(list(1 2 3) "s_review"))
-    unless(g_ref["repr"] == "(1 2 3)"
+    unless(ycSkillConnect::_Field(g_ref "repr") == "(1 2 3)"
         error("ref: list snapshot")
     )
-    unless(g_ref["repr_live"] == ycCodec::False
+    unless(ycSkillConnect::_Field(g_ref "repr_live") == ycCodec::False
         error("ref: list should be static")
     )
     t_long = "xxxxxxxxxxxxxxxx"
     for(n_i 1 11 t_long = strcat(t_long t_long))
     g_ref = ycSkillConnect::_JsonDecode(ycSkillConnect::_NewRef(t_long "s_review"))
-    unless(pcreMatchp("<<< truncated >>>" g_ref["repr"])
+    unless(pcreMatchp("<<< truncated >>>" ycSkillConnect::_Field(g_ref "repr"))
         error("ref: snapshot must be truncated")
     )
 )

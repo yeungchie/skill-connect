@@ -368,12 +368,16 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
     ;
     ; **返回**
     ;   (list) - 位置当前指向的列表
-    let((t_kind t_namespace t_symbol g_value g_ref g_key n_i g_parent)
-        t_kind = g_loc["kind"]
+    let((t_kind t_namespace t_name t_ref t_key g_parent_loc t_symbol g_value g_ref g_key n_i g_parent)
+        t_kind = _Field(g_loc "kind")
+        t_namespace = _Field(g_loc "namespace")
+        t_name = _Field(g_loc "name")
+        t_ref = _Field(g_loc "ref")
+        t_key = _Field(g_loc "key")
+        g_parent_loc = _Field(g_loc "parent")
         case(t_kind
             ("variable"
-                t_namespace = if(g_loc["namespace"] g_loc["namespace"] "")
-                unless(_OpVarNameOk(g_loc["name"])
+                unless(_OpVarNameOk(t_name)
                     error("ycSkillConnect::_ListLocationValue: invalid variable name")
                 )
                 when(t_namespace != "" && !_OpNamespaceNameOk(t_namespace)
@@ -381,8 +385,8 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
                 )
                 t_symbol = if(
                     t_namespace != ""
-                    findSymbol(g_loc["name"] ?namespace t_namespace)
-                    findSymbol(g_loc["name"])
+                    findSymbol(t_name ?namespace t_namespace)
+                    findSymbol(t_name)
                 )
                 unless(t_symbol && boundp(t_symbol)
                     error("ycSkillConnect::_ListLocationValue: variable is not bound")
@@ -394,12 +398,12 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
                 g_value
             )
             ("table"
-                g_ref = _RefGet(g_loc["ref"] t_session t)
+                g_ref = _RefGet(t_ref t_session t)
                 unless(g_ref
                     error("ycSkillConnect::_ListLocationValue: table reference is invalid")
                 )
-                g_value = _RefValue(g_loc["ref"] g_ref)
-                g_key = _ToSkill(g_loc["key"] t_session)
+                g_value = _RefValue(t_ref g_ref)
+                g_key = _ToSkill(t_key t_session)
                 ; 缺失 key 按 table 默认值处理：默认值为 nil 时即空列表，
                 ; 与 table_read 的读取语义保持一致；写入时会创建该 key。
                 g_value = _TableValue(g_value g_key)
@@ -409,11 +413,10 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
                 g_value
             )
             ("plist"
-                t_namespace = if(_Field(g_loc "namespace") _Field(g_loc "namespace") "")
                 t_symbol = if(
                     t_namespace != ""
-                    findSymbol(g_loc["name"] ?namespace t_namespace)
-                    stringToSymbol(g_loc["name"])
+                    findSymbol(t_name ?namespace t_namespace)
+                    stringToSymbol(t_name)
                 )
                 unless(t_symbol
                     error("ycSkillConnect::_ListLocationValue: plist symbol is invalid")
@@ -422,7 +425,7 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
                 ; （跳过头元素）解释，会漏掉第一个键，因此用 symbol 形式取值。
                 g_value = get(
                     t_symbol
-                    _ToSkill(g_loc["key"] t_session)
+                    _ToSkill(t_key t_session)
                 )
                 unless(listp(g_value)
                     error("ycSkillConnect::_ListLocationValue: plist value is not a list")
@@ -430,15 +433,14 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
                 g_value
             )
             ("dpl"
-                t_namespace = _Field(g_loc "namespace")
                 when(t_namespace == "" t_namespace = nil)
-                g_value = _DplValue(g_loc["name"] t_namespace)
+                g_value = _DplValue(t_name t_namespace)
                 unless(g_value
                     error("ycSkillConnect::_ListLocationValue: DPL is invalid")
                 )
                 g_value = get(
                     g_value
-                    _ToSkill(g_loc["key"] t_session)
+                    _ToSkill(t_key t_session)
                 )
                 unless(listp(g_value)
                     error("ycSkillConnect::_ListLocationValue: DPL value is not a list")
@@ -446,18 +448,18 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
                 g_value
             )
             ("attr"
-                unless(_OpAttrNameOk(g_loc["name"])
+                unless(_OpAttrNameOk(t_name)
                     error("ycSkillConnect::_ListLocationValue: invalid attribute name")
                 )
-                g_ref = _RefGet(g_loc["ref"] t_session t)
+                g_ref = _RefGet(t_ref t_session t)
                 unless(g_ref
                     error("ycSkillConnect::_ListLocationValue: object reference is invalid")
                 )
-                _ycSkillConnectObj = _RefValue(g_loc["ref"] g_ref)
+                _ycSkillConnectObj = _RefValue(t_ref g_ref)
                 g_value = evalstring(
                     lsprintf(
                         "ycSkillConnect:::_ycSkillConnectObj->%s"
-                        g_loc["name"]
+                        t_name
                     )
                 )
                 unless(listp(g_value)
@@ -466,18 +468,18 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
                 g_value
             )
             ("db"
-                unless(_OpAttrNameOk(g_loc["name"])
+                unless(_OpAttrNameOk(t_name)
                     error("ycSkillConnect::_ListLocationValue: invalid db attribute name")
                 )
-                g_ref = _RefGet(g_loc["ref"] t_session t)
+                g_ref = _RefGet(t_ref t_session t)
                 unless(g_ref
                     error("ycSkillConnect::_ListLocationValue: object reference is invalid")
                 )
-                _ycSkillConnectObj = _RefValue(g_loc["ref"] g_ref)
+                _ycSkillConnectObj = _RefValue(t_ref g_ref)
                 g_value = evalstring(
                     lsprintf(
                         "ycSkillConnect:::_ycSkillConnectObj~>%s"
-                        g_loc["name"]
+                        t_name
                     )
                 )
                 unless(listp(g_value)
@@ -486,20 +488,20 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
                 g_value
             )
             ("index"
-                if(g_loc["parent"] && tablep(g_loc["parent"])
+                if(g_parent_loc && _JsonMapP(g_parent_loc)
                 then
-                    g_parent = _ListLocationValue(g_loc["parent"] t_session)
+                    g_parent = _ListLocationValue(g_parent_loc t_session)
                 else
-                    g_ref = _RefGet(g_loc["ref"] t_session t)
+                    g_ref = _RefGet(t_ref t_session t)
                     unless(g_ref
                         error("ycSkillConnect::_ListLocationValue: list reference is invalid")
                     )
-                    g_parent = _RefValue(g_loc["ref"] g_ref)
+                    g_parent = _RefValue(t_ref g_ref)
                 )
                 unless(listp(g_parent)
                     error("ycSkillConnect::_ListLocationValue: parent is not a list")
                 )
-                n_i = g_loc["index"]
+                n_i = _Field(g_loc "index")
                 unless(numberp(n_i)
                     error("ycSkillConnect::_ListLocationValue: index is not a number")
                 )
@@ -547,17 +549,21 @@ procedure(_ListStore(g_loc g_ref t_session g_value "ggtg")  ; -> t
     ;
     ; **返回**
     ;   (t) - 写入完成
-    let((t_kind t_namespace t_symbol g_table g_key n_i g_parent)
+    let((t_kind t_namespace t_name t_ref t_key g_parent_loc t_symbol g_table g_key n_i g_parent)
         if(!g_loc
         then
             when(g_ref setcar(cadr(g_ref) g_value))
             t
         else
-            t_kind = g_loc["kind"]
+            t_kind = _Field(g_loc "kind")
+            t_namespace = _Field(g_loc "namespace")
+            t_name = _Field(g_loc "name")
+            t_ref = _Field(g_loc "ref")
+            t_key = _Field(g_loc "key")
+            g_parent_loc = _Field(g_loc "parent")
             case(t_kind
                 ("variable"
-                    t_namespace = if(g_loc["namespace"] g_loc["namespace"] "")
-                    unless(_OpVarNameOk(g_loc["name"])
+                    unless(_OpVarNameOk(t_name)
                         error("ycSkillConnect::_ListStore: invalid variable name")
                     )
                     when(t_namespace != "" && !_OpNamespaceNameOk(t_namespace)
@@ -569,31 +575,30 @@ procedure(_ListStore(g_loc g_ref t_session g_value "ggtg")  ; -> t
                         lsprintf(
                             "%s:::%s = ycSkillConnect:::_ycSkillConnectListStore"
                             t_namespace
-                            g_loc["name"]
+                            t_name
                         )
                         lsprintf(
                             "%s = ycSkillConnect:::_ycSkillConnectListStore"
-                            g_loc["name"]
+                            t_name
                         )
                     ))
                     t
                 )
                 ("table"
-                    g_ref = _RefGet(g_loc["ref"] t_session t)
+                    g_ref = _RefGet(t_ref t_session t)
                     unless(g_ref
                         error("ycSkillConnect::_ListStore: table reference is invalid")
                     )
-                    g_table = _RefValue(g_loc["ref"] g_ref)
-                    g_key = _ToSkill(g_loc["key"] t_session)
+                    g_table = _RefValue(t_ref g_ref)
+                    g_key = _ToSkill(t_key t_session)
                     g_table[g_key] = g_value
                     t
                 )
                 ("plist"
-                    t_namespace = if(_Field(g_loc "namespace") _Field(g_loc "namespace") "")
                     t_symbol = if(
                         t_namespace != ""
-                        findSymbol(g_loc["name"] ?namespace t_namespace)
-                        stringToSymbol(g_loc["name"])
+                        findSymbol(t_name ?namespace t_namespace)
+                        stringToSymbol(t_name)
                     )
                     unless(t_symbol
                         error("ycSkillConnect::_ListStore: plist symbol is invalid")
@@ -601,68 +606,67 @@ procedure(_ListStore(g_loc g_ref t_session g_value "ggtg")  ; -> t
                     putprop(
                         t_symbol
                         g_value
-                        _ToSkill(g_loc["key"] t_session)
+                        _ToSkill(t_key t_session)
                     )
                     t
                 )
                 ("dpl"
-                    t_namespace = _Field(g_loc "namespace")
                     when(t_namespace == "" t_namespace = nil)
-                    g_table = _DplValue(g_loc["name"] t_namespace)
+                    g_table = _DplValue(t_name t_namespace)
                     unless(g_table
                         error("ycSkillConnect::_ListStore: DPL is invalid")
                     )
                     putprop(
                         g_table
                         g_value
-                        _ToSkill(g_loc["key"] t_session)
+                        _ToSkill(t_key t_session)
                     )
                     t
                 )
                 ("attr"
-                    unless(_OpAttrNameOk(g_loc["name"])
+                    unless(_OpAttrNameOk(t_name)
                         error("ycSkillConnect::_ListStore: invalid attribute name")
                     )
-                    g_ref = _RefGet(g_loc["ref"] t_session t)
+                    g_ref = _RefGet(t_ref t_session t)
                     unless(g_ref
                         error("ycSkillConnect::_ListStore: object reference is invalid")
                     )
-                    _ycSkillConnectObj = _RefValue(g_loc["ref"] g_ref)
+                    _ycSkillConnectObj = _RefValue(t_ref g_ref)
                     _ycSkillConnectListStore = g_value
                     evalstring(lsprintf(
                         "ycSkillConnect:::_ycSkillConnectObj->%s = ycSkillConnect:::_ycSkillConnectListStore"
-                        g_loc["name"]
+                        t_name
                     ))
                     t
                 )
                 ("db"
-                    unless(_OpAttrNameOk(g_loc["name"])
+                    unless(_OpAttrNameOk(t_name)
                         error("ycSkillConnect::_ListStore: invalid db attribute name")
                     )
-                    g_ref = _RefGet(g_loc["ref"] t_session t)
+                    g_ref = _RefGet(t_ref t_session t)
                     unless(g_ref
                         error("ycSkillConnect::_ListStore: object reference is invalid")
                     )
-                    _ycSkillConnectObj = _RefValue(g_loc["ref"] g_ref)
+                    _ycSkillConnectObj = _RefValue(t_ref g_ref)
                     _ycSkillConnectListStore = g_value
                     evalstring(lsprintf(
                         "ycSkillConnect:::_ycSkillConnectObj~>%s = ycSkillConnect:::_ycSkillConnectListStore"
-                        g_loc["name"]
+                        t_name
                     ))
                     t
                 )
                 ("index"
-                    if(g_loc["parent"] && tablep(g_loc["parent"])
+                    if(g_parent_loc && _JsonMapP(g_parent_loc)
                     then
-                        g_parent = _ListLocationValue(g_loc["parent"] t_session)
+                        g_parent = _ListLocationValue(g_parent_loc t_session)
                     else
-                        g_ref = _RefGet(g_loc["ref"] t_session t)
+                        g_ref = _RefGet(t_ref t_session t)
                         unless(g_ref
                             error("ycSkillConnect::_ListStore: list reference is invalid")
                         )
-                        g_parent = _RefValue(g_loc["ref"] g_ref)
+                        g_parent = _RefValue(t_ref g_ref)
                     )
-                    n_i = fix(g_loc["index"])
+                    n_i = fix(_Field(g_loc "index"))
                     when(n_i < 0 n_i = length(g_parent) + n_i)
                     unless(n_i >= 0 && n_i < length(g_parent)
                         error("INDEX_ERROR: index out of range")

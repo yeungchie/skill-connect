@@ -3,8 +3,8 @@ unwindProtect(
     progn(
 
 
-; ycJson 新版把对象解码为 ycCollection::Dict；skill-connect 内部协议仍以
-; table 为统一映射表示，这里做一次递归归一化，兼容新旧两种解码结果。
+; ycJson 新版把对象解码为 ycCollection::Dict。这里只提供 map 兼容访问，
+; 保留 Dict 的插入顺序；旧版 ycJson 返回 table 时同样可用。
 _ycSkillConnectJsonDict = findNamespace("ycCollection")
 
 
@@ -59,42 +59,15 @@ procedure(_JsonMapGet(g_map g_key "gg")  ; -> any
 )
 
 
-procedure(_JsonValue(g_value "g")  ; -> any
-    ; 把 JSON 解码结果递归归一化为 table/list/标量。
-    ;
-    ; **参数**
-    ;   g_value  (any) - ycJson 解码结果
-    ;
-    ; **返回**
-    ;   (any) - 归一化后的 SKILL 值
-    cond(
-        (_JsonMapP(g_value)
-            let((g_table)
-                ; 保持旧 ycJson table 的缺键哨兵，供 `$ref`/`$loc` 等分支判断。
-                g_table = makeTable("ycSkillConnectJson" ycCodec:::Missing)
-                foreach(g_key _JsonMapKeys(g_value)
-                    g_table[g_key] = _JsonValue(_JsonMapGet(g_value g_key))
-                )
-                g_table
-            )
-        )
-        (listp(g_value)
-            mapcar(lambda((g_item) _JsonValue(g_item)) g_value)
-        )
-        (t g_value)
-    )
-)
-
-
 procedure(_JsonDecode(t_json "t")  ; -> any
-    ; 解码 JSON，并把对象统一还原成 table。
+    ; 解码 JSON，保留 ycJson 的原生返回类型（新版为 Dict）。
     ;
     ; **参数**
     ;   t_json  (str) - JSON 文本
     ;
     ; **返回**
-    ;   (any) - 归一化后的 SKILL 值
-    _JsonValue(ycJson::Decode(t_json))
+    ;   (any) - ycJson 解码结果
+    ycJson::Decode(t_json)
 )
 
 

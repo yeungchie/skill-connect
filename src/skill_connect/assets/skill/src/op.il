@@ -169,13 +169,13 @@ procedure(_Field(g_table t_key "gt")  ; -> any
     ; 读取 JSON 对象字段；缺键的 Missing 哨兵折算为 nil。
     ;
     ; **参数**
-    ;   g_table  (table) - JSON 解码结果
+    ;   g_table  (table|Dict) - JSON 解码结果
     ;   t_key    (str)   - 字段名
     ;
     ; **返回**
     ;   (any) - 字段值；缺键为 nil
     let((g_value)
-        g_value = g_table[t_key]
+        g_value = _JsonMapGet(g_table t_key)
         if(g_value == ycCodec:::Missing nil g_value)
     )
 )
@@ -422,13 +422,13 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
         return(
             let((g_req t_session t_op t_name t_namespace t_symbol t_ref t_loc t_prop g_ref g_value g_error g_ok t_code t_expr t_lookup t_execution l_kw g_kwargs b_direct b_done b_wire b_list_op b_force_value b_inline_depth l_call)
                 g_req = errset(_JsonDecode(t_json) nil)
-                unless(g_req && car(g_req) && tablep(car(g_req))
+                unless(g_req && car(g_req) && _JsonMapP(car(g_req))
                     _SendErr(t_request "PROTOCOL_ERROR" "cannot decode OP payload" "rejected")
                     return(t)
                 )
                 g_req = car(g_req)
-                t_session = g_req["session"]
-                t_op = g_req["op"]
+                t_session = _Field(g_req "session")
+                t_op = _Field(g_req "op")
                 t_name = _Field(g_req "name")
                 t_namespace = _Field(g_req "namespace")
                 t_ref = _Field(g_req "ref")
@@ -458,7 +458,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                     return(t)
                 )
                 when(_OpNeedsRef(t_op)
-                    if(b_list_op && t_loc && tablep(t_loc)
+                    if(b_list_op && t_loc && _JsonMapP(t_loc)
                     then
                         g_value = errset(_ListLocationValue(t_loc t_session) nil)
                         unless(g_value

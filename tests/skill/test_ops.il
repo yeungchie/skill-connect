@@ -27,7 +27,7 @@ let((g_send g_target_ref)
         )
     )
 
-    let((g_ref) g_ref = ycSkillConnect::_JsonDecode(ycSkillConnect::_NewRef(list(1 2 3) "s_ops")) g_target_ref = g_ref["$ref"])
+    let((g_ref) g_ref = ycSkillConnect::_JsonDecode(ycSkillConnect::_NewRef(list(1 2 3) "s_ops")) g_target_ref = ycSkillConnect::_Field(g_ref "$ref"))
 
     let((g_send_op g_reply_code g_reply_value)
         g_send_op = lambda((t_json)
@@ -36,7 +36,7 @@ let((g_send g_target_ref)
             ycSkillConnect::_JsonDecode(pcreReplace(#.pcreCompile("^(RES_[A-Z]+|ERR) \\S+ ") _OpsLast "" 0))
         )
         g_reply_code = lambda((g_response)
-            let((g_error) g_error = ycSkillConnect::_Field(g_response "error") if(g_error g_error["code"] nil))
+            let((g_error) g_error = ycSkillConnect::_Field(g_response "error") if(g_error ycSkillConnect::_Field(g_error "code") nil))
         )
         g_reply_value = lambda((g_response)
             if(ycSkillConnect::_Field(g_response "status") == "ok" ycSkillConnect::_Field(g_response "value") nil)
@@ -109,7 +109,7 @@ let((g_send g_target_ref)
                 "{\"session\":\"s_ops\",\"op\":\"dpl_get\",\"name\":\"_DplProbe\",\"args\":[\"x\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
             )
             g_pair = funcall(g_reply_value g_response)
-            unless(car(g_pair)["$t"] == "t" && cadr(g_pair) == 1
+            unless(ycSkillConnect::_Field(car(g_pair) "$t") == "t" && cadr(g_pair) == 1
                 error("ops: dpl_get string key")
             )
             g_response = funcall(
@@ -117,7 +117,7 @@ let((g_send g_target_ref)
                 "{\"session\":\"s_ops\",\"op\":\"dpl_get\",\"name\":\"_DplProbe\",\"args\":[\"missing\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
             )
             g_pair = funcall(g_reply_value g_response)
-            when(car(g_pair)["$t"] == "t"
+            when(ycSkillConnect::_Field(car(g_pair) "$t") == "t"
                 error("ops: dpl_get missing key")
             )
         )
@@ -125,9 +125,12 @@ let((g_send g_target_ref)
         ; 属性读写与属性位置上的列表原地操作必须在全局上下文可用。
         let((g_obj g_obj_ref g_response l_obj_list)
             g_obj = ycGeom::Point(list(1 2))
-            g_obj_ref = ycSkillConnect::_JsonDecode(
-                ycSkillConnect::_NewRef(g_obj "s_ops")
-            )["$ref"]
+            g_obj_ref = ycSkillConnect::_Field(
+                ycSkillConnect::_JsonDecode(
+                    ycSkillConnect::_NewRef(g_obj "s_ops")
+                )
+                "$ref"
+            )
             g_response = funcall(
                 g_send_op
                 lsprintf(
@@ -176,7 +179,12 @@ let((g_send g_target_ref)
         let((l_table g_table_ref g_response)
             l_table = makeTable("ops" "fallback")
             l_table["x"] = 7
-            g_table_ref = ycSkillConnect::_JsonDecode(ycSkillConnect::_NewRef(l_table "s_ops"))["$ref"]
+            g_table_ref = ycSkillConnect::_Field(
+                ycSkillConnect::_JsonDecode(
+                    ycSkillConnect::_NewRef(l_table "s_ops")
+                )
+                "$ref"
+            )
             g_response = funcall(
                 g_send_op
                 lsprintf(
@@ -203,9 +211,12 @@ let((g_send g_target_ref)
         ; 读取长度应为 0，写入时应创建该 key。
         let((l_table g_table_ref g_missing g_response)
             l_table = makeTable("ops" nil)
-            g_table_ref = ycSkillConnect::_JsonDecode(
-                ycSkillConnect::_NewRef(l_table "s_ops")
-            )["$ref"]
+            g_table_ref = ycSkillConnect::_Field(
+                ycSkillConnect::_JsonDecode(
+                    ycSkillConnect::_NewRef(l_table "s_ops")
+                )
+                "$ref"
+            )
             g_response = funcall(
                 g_send_op
                 lsprintf(
@@ -214,7 +225,9 @@ let((g_send g_target_ref)
                 )
             )
             g_missing = funcall(g_reply_value g_response)
-            unless(tablep(g_missing) && g_missing["$ref"]
+            unless(
+                ycSkillConnect::_JsonMapP(g_missing)
+                    && ycSkillConnect::_Field(g_missing "$ref")
                 error("ops: missing table value must be a list reference")
             )
             g_response = funcall(
