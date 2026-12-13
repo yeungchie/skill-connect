@@ -101,7 +101,7 @@ def test_ssh_args_include_batchmode_and_proxyjump() -> None:
 
     assert "BatchMode=yes" in args
     assert "ProxyJump=jump.example" in args
-    assert args[-2:] == ["lab", ssh_transport.DEFAULT_REMOTE_COMMAND]
+    assert args[-3:] == ["--", "lab", ssh_transport.DEFAULT_REMOTE_COMMAND]
 
 
 def test_ssh_error_text_includes_authentication_hint() -> None:

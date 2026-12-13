@@ -57,6 +57,8 @@ def _build_args(
         args += ["-l", user]
     if ssh_options:
         args += list(ssh_options)
+    # destination 前显式结束选项解析，防止 host 被 OpenSSH 当成新选项。
+    args.append("--")
     args.append(destination)
     args.append(remote_command or DEFAULT_REMOTE_COMMAND)
     return args
