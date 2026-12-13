@@ -280,7 +280,8 @@ inner["x"] = 10
 
 `cfg[key]` 直接对应 SKILL 的 `table[key]`：缺失时返回该 table 的默认值（默认值为 `nil`
 时是 `SkillList([])`，无默认值时为 `Symbol("unbound")`），不做 Python `dict` 式的存在性
-判断。`key in cfg` 才是显式的存在性检查。
+判断。`key in cfg` 才是显式的存在性检查。Python 的 `dict` 与 `SkillTable` 字面量在 SKILL
+侧都还原成无默认值的 table。
 
 `nil` 与空列表都是 `SkillList([])`；`bool(SkillList([]))` 为 `False`，与 SKILL 一致。
 列表元素、table 项中的嵌套列表同样是 `SkillList`，可以继续写回原位置。

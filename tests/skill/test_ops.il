@@ -249,6 +249,16 @@ let((g_send g_target_ref)
             )
         )
 
+        ; Python 侧 dict / SkillTable 字面量还原出来的 table 不设默认值。
+        let((g_table)
+            g_table = ycSkillConnect::_ToSkillTable(nil "s_ops")
+            unless(
+                ycSkillConnect::_TableValue(g_table "missing")
+                    == ycSkillConnect::_ycSkillConnectUnbound
+                error("ops: Python-created table must have no default")
+            )
+        )
+
         ; 缺失 key 按 table 默认值参与列表位置解析；默认 nil 即空列表，
         ; 读取长度应为 0，写入时应创建该 key。
         let((l_table g_table_ref g_missing g_response)

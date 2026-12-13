@@ -29,7 +29,9 @@ procedure(_ToSkillTable(g_pairs t_session "gt")  ; -> table
     ; **返回**
     ;   (table) - 还原后的表
     let((g_table g_pair)
-        g_table = makeTable("ycSkillConnectArgTable" nil)
+        ; 与 SKILL 的 makeTable(name) 一致：不设默认值，缺键返回 unbound，
+        ; 由 _TableValue 映射为专用哨兵，客户端得到 Symbol("unbound")。
+        g_table = makeTable("ycSkillConnectArgTable")
         foreach(g_pair g_pairs
             when(listp(g_pair) && length(g_pair) == 2
                 g_table[_ToSkill(car(g_pair) t_session)] = _ToSkill(
@@ -138,7 +140,7 @@ procedure(_ToSkill(g_value t_session "gt")  ; -> any
                             )
                             (t
                                 let((g_table)
-                                    g_table = makeTable("ycSkillConnectArgTable" nil)
+                                    g_table = makeTable("ycSkillConnectArgTable")
                                     foreach(g_key _JsonMapKeys(g_value)
                                         g_table[g_key] = _ToSkill(
                                             _JsonMapGet(g_value g_key)
@@ -191,7 +193,7 @@ procedure(_ArgBegin(t_id t_kind t_total t_session "tttt")  ; -> t
                 g_entry["text"] = ""
             )
             (t
-                g_entry["table"] = makeTable("ycSkillConnectArgValue" nil)
+                g_entry["table"] = makeTable("ycSkillConnectArgValue")
             )
         )
         _ArgTemps[t_id] = g_entry
