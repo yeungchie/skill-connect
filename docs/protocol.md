@@ -232,9 +232,10 @@ v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func`
 `ref`（funobj）或 `value`（symbol）。Python 侧的 `SkillObject` 在 `funobj` / `symbol`
 类型上支持直接调用，服务端返回的 symbol 也会绑定实例后支持调用。
 
-`namespace` 是可选字段；带 `namespace` 的 `call_func` / `get_var` / `set_var` /
-`is_bound` / `plist_get` 用 `findSymbol(name ?namespace namespace)` 解析命名空间符号。
-`namespace_get` 只返回该 namespace 是否存在。namespace 不能嵌套；不提供
+`namespace` 是可选字段，缺省或空串按默认命名空间 `IL` 处理；带 `namespace` 的
+`call_func` / `get_var` / `set_var` / `is_bound` / `plist_get` 用
+`findSymbol(name ?namespace namespace)` 解析命名空间符号。`namespace_get` 只返回该
+namespace 是否存在；`IL` 是内置默认命名空间。namespace 不能嵌套；不提供
 `function` / `variable` 成员枚举 OP。
 
 `table_*` 操作都以 `ref` 指向 `_TableRefs` 中的活表，`args` 依次是 key / value：
@@ -263,13 +264,13 @@ v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func`
 `loc` 的三种形式：
 
 ```json
-{"kind":"variable","namespace":"","name":"items"}
+{"kind":"variable","namespace":"IL","name":"items"}
 {"kind":"table","ref":"r_...","key":{"$t":"sym","v":"a"}}
-{"kind":"plist","namespace":"","name":"cfg","key":{"$t":"sym","v":"items"}}
-{"kind":"dpl","namespace":"","name":"obj","key":{"$t":"sym","v":"items"}}
+{"kind":"plist","namespace":"IL","name":"cfg","key":{"$t":"sym","v":"items"}}
+{"kind":"dpl","namespace":"IL","name":"obj","key":{"$t":"sym","v":"items"}}
 {"kind":"attr","ref":"r_...","name":"parts"}
 {"kind":"db","ref":"r_...","name":"lpp"}
-{"kind":"index","index":1,"parent":{"kind":"variable","namespace":"","name":"items"}}
+{"kind":"index","index":1,"parent":{"kind":"variable","namespace":"IL","name":"items"}}
 ```
 
 列表值没有宿主时（例如 `EXEC` 直接返回的临时列表）只带 `ref`，写入回落到 holder。

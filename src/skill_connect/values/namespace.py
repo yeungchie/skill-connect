@@ -4,7 +4,13 @@ from typing import Any, Self
 
 from .._interfaces import InstanceLike
 from ..errors import NamespaceNotFound, UnboundVariable
-from ._common import MISSING, _instance_guard, _name, _split_qualified
+from ._common import (
+    DEFAULT_NAMESPACE,
+    MISSING,
+    _instance_guard,
+    _name,
+    _split_qualified,
+)
 from .dpl import DPLAccessor
 from .list import ListLocation, SkillList
 from .plist import PlistNamespace
@@ -20,7 +26,7 @@ class FunctionNamespace:
 
     def __init__(self, instance: InstanceLike, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
-        object.__setattr__(self, "_namespace", str(namespace))
+        object.__setattr__(self, "_namespace", str(namespace) or DEFAULT_NAMESPACE)
 
     def __getattr__(self, name: str) -> "_FunctionCall":
         if name.startswith("_"):
@@ -52,7 +58,7 @@ class _FunctionCall:
     def __init__(self, instance: InstanceLike, name: str, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
         object.__setattr__(self, "_name", name)
-        object.__setattr__(self, "_namespace", str(namespace))
+        object.__setattr__(self, "_namespace", str(namespace) or DEFAULT_NAMESPACE)
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         return self._instance._op(
@@ -80,7 +86,7 @@ class VariableNamespace:
 
     def __init__(self, instance: InstanceLike, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
-        object.__setattr__(self, "_namespace", str(namespace))
+        object.__setattr__(self, "_namespace", str(namespace) or DEFAULT_NAMESPACE)
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
@@ -198,7 +204,7 @@ class VariableNamespace:
 
 
 class SkillNamespace:
-    """A SKILL namespace scope; the empty name is the global scope."""
+    """A SKILL namespace scope; the default namespace is ``IL``."""
 
     __slots__ = ("_instance", "_name", "_function", "_variable", "_plist", "_dpl")
 
@@ -211,26 +217,26 @@ class SkillNamespace:
 
     def __init__(self, instance: InstanceLike, name: str) -> None:
         object.__setattr__(self, "_instance", instance)
-        object.__setattr__(self, "_name", str(name))
+        object.__setattr__(self, "_name", str(name) or DEFAULT_NAMESPACE)
         object.__setattr__(
             self,
             "_function",
-            FunctionNamespace(instance, namespace=name),
+            FunctionNamespace(instance, namespace=self._name),
         )
         object.__setattr__(
             self,
             "_variable",
-            VariableNamespace(instance, namespace=name),
+            VariableNamespace(instance, namespace=self._name),
         )
         object.__setattr__(
             self,
             "_plist",
-            PlistNamespace(instance, namespace=name),
+            PlistNamespace(instance, namespace=self._name),
         )
         object.__setattr__(
             self,
             "_dpl",
-            DPLAccessor(instance, namespace=name),
+            DPLAccessor(instance, namespace=self._name),
         )
 
     @property
@@ -264,18 +270,18 @@ class SkillNamespace:
         return self._dpl
 
     def _exists(self) -> bool:
-        if not self._name:
+        if self._name == DEFAULT_NAMESPACE:
             return True
         return bool(self._instance._op("namespace_get", name=self._name))
 
     def __repr__(self) -> str:
-        if not self._name:
-            return "<global namespace>"
+        if self._name == DEFAULT_NAMESPACE:
+            return f"<default namespace {DEFAULT_NAMESPACE}>"
         return f"SkillNamespace({self._name!r})"
 
 
 class NamespaceCollection:
-    """``inst.namespace``: global/named namespace lookup with caching."""
+    """``inst.namespace``: default/named namespace lookup with caching."""
 
     __slots__ = ("_instance", "_cache")
 
@@ -287,13 +293,13 @@ class NamespaceCollection:
         object.__setattr__(self, "_cache", {})
 
     def _lookup(self, name: Any) -> SkillNamespace:
-        key = "" if name is None else str(name)
+        key = DEFAULT_NAMESPACE if name is None else (str(name) or DEFAULT_NAMESPACE)
         with _instance_guard(self._instance):
             cache = object.__getattribute__(self, "_cache")
             found = cache.get(key)
             if found is not None:
                 return found
-            if key and not self._instance._op("namespace_get", name=key):
+            if key != DEFAULT_NAMESPACE and not self._instance._op("namespace_get", name=key):
                 raise NamespaceNotFound(f"namespace not found: {key}")
             namespace = SkillNamespace(self._instance, key)
             cache[key] = namespace
@@ -308,8 +314,8 @@ class NamespaceCollection:
             return default
 
     def _exists(self, name: Any) -> bool:
-        key = "" if name is None else str(name)
-        if not key:
+        key = DEFAULT_NAMESPACE if name is None else (str(name) or DEFAULT_NAMESPACE)
+        if key == DEFAULT_NAMESPACE:
             return True
         with _instance_guard(self._instance):
             return bool(self._instance._op("namespace_get", name=key))

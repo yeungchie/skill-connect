@@ -252,7 +252,7 @@ with Client.by_alias("eda-01", user="virtuoso-user") as client:
 创建多个 `Client`。local 模式下每个实例一条本地 Agent socket，可以同时绑定多个。
 `Client.active_instances()` 返回当前活跃实例的 tuple 快照。
 
-`inst.namespace` 是访问器的唯一入口：`inst.namespace()` 是全局作用域，
+`inst.namespace` 是访问器的唯一入口：`inst.namespace()` 是默认命名空间 `IL`，
 `inst.namespace.ycGeom`（等价于 `inst.namespace("ycGeom")` / `inst.namespace["ycGeom"]`）
 是命名空间作用域；两者都提供 `.function` / `.variable` / `.plist` / `.dpl`。
 这些访问器直接对应 SKILL 侧的活对象，不需要拼 SKILL 代码。`inst.exec` 只保留为原始

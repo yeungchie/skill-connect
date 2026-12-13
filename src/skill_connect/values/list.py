@@ -6,7 +6,7 @@ from typing import Any, Self
 
 from .._interfaces import InstanceLike
 from ..errors import ListIndexError, ListValueError
-from ._common import _finalize_release
+from ._common import DEFAULT_NAMESPACE, _finalize_release
 
 
 @dataclass(frozen=True)
@@ -50,7 +50,11 @@ class ListLocation:
 
     def to_wire(self) -> dict[str, Any]:
         if self.kind == "variable":
-            return {"kind": "variable", "namespace": self.namespace, "name": self.name}
+            return {
+                "kind": "variable",
+                "namespace": self.namespace or DEFAULT_NAMESPACE,
+                "name": self.name,
+            }
         if self.kind == "table":
             from ..convert import to_wire
 
@@ -60,7 +64,7 @@ class ListLocation:
 
             return {
                 "kind": self.kind,
-                "namespace": self.namespace,
+                "namespace": self.namespace or DEFAULT_NAMESPACE,
                 "name": self.name,
                 "key": to_wire(self.key),
             }

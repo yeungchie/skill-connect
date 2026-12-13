@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from typing import Any, Self
 
 from .._interfaces import InstanceLike
-from ._common import _as_symbol, _split_qualified
+from ._common import DEFAULT_NAMESPACE, _as_symbol, _split_qualified
 from .list import ListLocation, SkillList
 from .wire import Symbol
 
@@ -21,7 +21,7 @@ class SkillPlist:
     def __init__(self, instance: InstanceLike, symbol: str, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
         object.__setattr__(self, "_symbol", str(symbol))
-        object.__setattr__(self, "_namespace", str(namespace))
+        object.__setattr__(self, "_namespace", str(namespace) or DEFAULT_NAMESPACE)
 
     @classmethod
     def _open(
@@ -33,7 +33,7 @@ class SkillPlist:
         name = str(symbol)
         qualified_namespace, bare = _split_qualified(name)
         chosen_namespace = qualified_namespace if namespace is None else namespace
-        chosen_namespace = chosen_namespace or ""
+        chosen_namespace = chosen_namespace or DEFAULT_NAMESPACE
         return cls(
             instance,
             bare if chosen_namespace else name,
@@ -149,7 +149,7 @@ class PlistNamespace:
 
     def __init__(self, instance: InstanceLike, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
-        object.__setattr__(self, "_namespace", str(namespace))
+        object.__setattr__(self, "_namespace", str(namespace) or DEFAULT_NAMESPACE)
 
     def __call__(self, symbol: Any) -> SkillPlist:
         return self._get(symbol)

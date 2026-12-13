@@ -216,7 +216,7 @@ cv.__db__.lpp = value
   `funcall(fn 1)`；
 - `hasattr(cv, "foo")` 不可靠：缺失属性可能返回 nil，也可能直接报错；判断存在性用 `cv.__skill__.has("foo")`。
 
-## inst.namespace()：全局作用域
+## inst.namespace()：默认命名空间 IL
 
 ```python
 functions = inst.namespace().function
@@ -269,12 +269,12 @@ ns.dpl.someVar
 ```
 
 - `ns.func` / `ns.var` 分别是 `ns.function` / `ns.variable` 的短别名，返回同一个访问器；
-- `inst.namespace()` 是不带 namespace 的全局作用域；`inst.namespace.<ns>.*` 与
+- `inst.namespace()` 是默认命名空间 `IL`；`inst.namespace.<ns>.*` 与
   `inst.namespace().*` 使用同一套访问器，只是绑定了 namespace；
 - namespace 代理用 `findSymbol(name ?namespace ns)` 解析符号，不经过字符串拼接；
 - 导出符号为 `ns::sym`，私有符号为 `ns:::sym`；代理按实际符号访问，不伪造导出表；
 - 不存在的 namespace 抛 `NamespaceNotFound`；`inst.namespace._get(name)` 可返回 `None`；
-- 全局访问器仍接受限定名简写：`inst.namespace().function["ycGeom::Point"]`、
+- 默认访问器仍接受限定名简写：`inst.namespace().function["ycGeom::Point"]`、
   `inst.namespace().variable["ycGeom::someVar"]`、
   `inst.namespace().plist("ycGeom::someVar")` 会自动拆分 namespace。
 

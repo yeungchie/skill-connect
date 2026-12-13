@@ -371,7 +371,7 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
     let((t_kind t_namespace t_name t_ref t_key g_parent_loc t_symbol g_value g_ref g_key n_i g_parent)
         t_kind = _Field(g_loc "kind")
         t_namespace = _Field(g_loc "namespace")
-        when(t_namespace == nil t_namespace = "")
+        when(t_namespace == nil || t_namespace == "" t_namespace = "IL")
         t_name = _Field(g_loc "name")
         t_ref = _Field(g_loc "ref")
         t_key = _Field(g_loc "key")
@@ -558,7 +558,7 @@ procedure(_ListStore(g_loc g_ref t_session g_value "ggtg")  ; -> t
         else
             t_kind = _Field(g_loc "kind")
             t_namespace = _Field(g_loc "namespace")
-            when(t_namespace == nil t_namespace = "")
+            when(t_namespace == nil || t_namespace == "" t_namespace = "IL")
             t_name = _Field(g_loc "name")
             t_ref = _Field(g_loc "ref")
             t_key = _Field(g_loc "key")
@@ -993,16 +993,13 @@ procedure(_DplExists(t_name g_namespace "tg")  ; -> t | nil
     ;
     ; **参数**
     ;   t_name       (str) - 变量名
-    ;   g_namespace  (str|nil) - namespace；nil/空串表示全局
+    ;   g_namespace  (str|nil) - namespace；nil/空串表示默认 IL
     ;
     ; **返回**
     ;   (t|nil) - 变量已绑定为 t
     let((t_symbol)
-        t_symbol = if(
-            g_namespace && g_namespace != ""
-            findSymbol(t_name ?namespace g_namespace)
-            stringToSymbol(t_name)
-        )
+        g_namespace = if(g_namespace && g_namespace != "" g_namespace "IL")
+        t_symbol = findSymbol(t_name ?namespace g_namespace)
         t_symbol && boundp(t_symbol)
     )
 )
@@ -1013,16 +1010,13 @@ procedure(_DplValue(t_name g_namespace "tg")  ; -> list | nil
     ;
     ; **参数**
     ;   t_name       (str) - 变量名
-    ;   g_namespace  (str|nil) - namespace；nil/空串表示全局
+    ;   g_namespace  (str|nil) - namespace；nil/空串表示默认 IL
     ;
     ; **返回**
     ;   (list|nil) - `(head key value ...)`；无效时为 nil
     let((t_symbol g_result g_value b_valid)
-        t_symbol = if(
-            g_namespace && g_namespace != ""
-            findSymbol(t_name ?namespace g_namespace)
-            stringToSymbol(t_name)
-        )
+        g_namespace = if(g_namespace && g_namespace != "" g_namespace "IL")
+        t_symbol = findSymbol(t_name ?namespace g_namespace)
         when(t_symbol && boundp(t_symbol)
             g_result = errset(symeval(t_symbol) nil)
             when(

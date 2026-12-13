@@ -28,6 +28,7 @@ def _release_ref(instance_ref: "weakref.ReferenceType[Any]", ref_id: str) -> Non
 
 
 MISSING = object()
+DEFAULT_NAMESPACE = "IL"
 
 
 def _instance_guard(instance: InstanceLike) -> AbstractContextManager[Any]:

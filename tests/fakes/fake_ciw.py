@@ -163,7 +163,7 @@ class FakeCiw:
         if op == "namespace_get":
             body = {
                 "status": "ok",
-                "value": to_wire(payload.get("name") == "ycGeom"),
+                "value": to_wire(payload.get("name") in {"IL", "ycGeom"}),
             }
             self._send(f"RES_DATA {request_id} {json.dumps(body)}")
             return

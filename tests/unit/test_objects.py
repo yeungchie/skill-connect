@@ -66,7 +66,7 @@ class FakeInstance:
                     raise SkillError("printself failed")
                 return self.printself_value
             name = kwargs["name"]
-            if namespace:
+            if namespace and namespace != "IL":
                 name = f"{namespace}::{name}"
             return ("func", name, kwargs["args"], kwargs["kwargs"])
         if op == "funcall":
@@ -75,22 +75,38 @@ class FakeInstance:
                 target = kwargs.get("ref", "")
             return ("funcall", str(target), kwargs["args"], kwargs["kwargs"])
         if op == "namespace_get":
-            return kwargs["name"] in {"ycGeom", "ycJson"}
+            return kwargs["name"] in {"IL", "ycGeom", "ycJson"}
         if op == "get_var":
-            key = f"{namespace}::{kwargs['name']}" if namespace else kwargs["name"]
+            key = (
+                f"{namespace}::{kwargs['name']}"
+                if namespace and namespace != "IL"
+                else kwargs["name"]
+            )
             if key not in self.variables:
                 raise UnboundVariable("unbound")
             return self.variables[key]
         if op == "set_var":
-            key = f"{namespace}::{kwargs['name']}" if namespace else kwargs["name"]
+            key = (
+                f"{namespace}::{kwargs['name']}"
+                if namespace and namespace != "IL"
+                else kwargs["name"]
+            )
             self.variables[key] = kwargs["value"]
             return True
         if op == "unset_var":
-            key = f"{namespace}::{kwargs['name']}" if namespace else kwargs["name"]
+            key = (
+                f"{namespace}::{kwargs['name']}"
+                if namespace and namespace != "IL"
+                else kwargs["name"]
+            )
             self.variables.pop(key, None)
             return True
         if op == "is_bound":
-            key = f"{namespace}::{kwargs['name']}" if namespace else kwargs["name"]
+            key = (
+                f"{namespace}::{kwargs['name']}"
+                if namespace and namespace != "IL"
+                else kwargs["name"]
+            )
             return key in self.variables
         if op == "plist_get":
             return self.plist
@@ -443,7 +459,7 @@ def test_namespace_collection_global_scope() -> None:
     namespaces = NamespaceCollection(instance)
     global_scope = namespaces()
 
-    assert global_scope.name == ""
+    assert global_scope.name == "IL"
     assert namespaces() is global_scope
     assert namespaces("") is global_scope
     assert namespaces[None] is global_scope

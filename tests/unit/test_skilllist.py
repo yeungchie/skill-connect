@@ -264,7 +264,7 @@ def test_locations_are_sent_for_variables_tables_and_indices() -> None:
     values.append(3)
     assert fake.calls[-1]["loc"] == {
         "kind": "variable",
-        "namespace": "",
+        "namespace": "IL",
         "name": "lv",
     }
 
@@ -284,13 +284,13 @@ def test_locations_are_sent_for_variables_tables_and_indices() -> None:
     assert index.to_wire() == {
         "kind": "index",
         "index": 1,
-        "parent": {"kind": "variable", "namespace": "", "name": "lv"},
+        "parent": {"kind": "variable", "namespace": "IL", "name": "lv"},
     }
 
     plist = ListLocation.plist("", "pp", Symbol("items"))
     assert plist.to_wire() == {
         "kind": "plist",
-        "namespace": "",
+        "namespace": "IL",
         "name": "pp",
         "key": {"$t": "sym", "v": "items"},
     }

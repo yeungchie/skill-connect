@@ -431,6 +431,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                 t_op = _Field(g_req "op")
                 t_name = _Field(g_req "name")
                 t_namespace = _Field(g_req "namespace")
+                when(t_namespace == "" t_namespace = nil)
                 t_ref = _Field(g_req "ref")
                 t_loc = _Field(g_req "loc")
                 b_list_op = _OpIsList(t_op)
