@@ -82,7 +82,8 @@ class SkillTable:
                 value._set_parent(self)
             return value
         found, value = self._lookup(key)
-        return value if found else []
+        # 本地字面量在 SKILL 侧会建成无默认值的 table，缺键同样返回 unbound。
+        return value if found else Symbol("unbound")
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):

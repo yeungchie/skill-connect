@@ -106,7 +106,7 @@ inst.namespace().function.someFunc(cfg)
 - `Symbol("name")` 生成 SKILL symbol key；普通字符串是 string key，两者不会混用；
 - 这种手动构造的 `SkillTable` 是本地字面量；传给 SKILL 时创建一张新 table；
 - 手动构造的 `SkillTable` 与 Python `dict` 都还原成无默认值的 table：缺键读回
-  `Symbol("unbound")`；
+  `Symbol("unbound")`；本地字面量上的缺键读取同样如此；
 - 从 SKILL 返回的 `SkillTable` 是活引用，读写会直接作用到原表，不需要再使用 `exec`。
 
 ## SkillList

@@ -66,7 +66,7 @@ def test_table_helpers_do_not_shadow_keys() -> None:
     assert table["values"] == 2
     assert table["items"] == 3
     assert table["get"] == 4
-    assert table.keys == []
+    assert table.keys == Symbol("unbound")
     assert table._keys() == ["keys", "values", "items", "get"]
     assert table._get("keys") == 1
     assert table._get("missing", 9) == 9
@@ -122,3 +122,11 @@ def test_table_attribute_uses_symbol_key() -> None:
     table["a"] = 4
     assert table[Symbol("a")] == 3
     assert table["a"] == 4
+
+
+def test_local_table_missing_key_returns_unbound_symbol() -> None:
+    # 本地字面量在 SKILL 侧是无默认值的 table，缺键与远端读取保持一致。
+    table = SkillTable([(Symbol("a"), 1)])
+    value = table.missing
+    assert isinstance(value, Symbol)
+    assert value == "unbound"
