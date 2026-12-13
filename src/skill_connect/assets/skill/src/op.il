@@ -830,6 +830,10 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         b_wire = t
                         b_done = t
                     )
+                    ("table_read"
+                        g_value = _TableValue(_ycSkillConnectObj nth(0 _ycSkillConnectArgs))
+                        b_done = t
+                    )
                     ("table_set"
                         _ycSkillConnectObj[nth(0 _ycSkillConnectArgs)] = nth(1 _ycSkillConnectArgs)
                         g_value = t

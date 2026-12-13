@@ -123,6 +123,33 @@ let((g_send g_target_ref)
                 error("ops: dpl_get missing key")
             )
         )
+
+        ; live table 读取：[] 直接返回 table 的默认值，不做存在性检查。
+        let((l_table g_table_ref g_response)
+            l_table = makeTable("ops" "fallback")
+            l_table["x"] = 7
+            g_table_ref = ycJson::Decode(_NewRef(l_table "s_ops"))["$ref"]
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"table_read\",\"ref\":\"%s\",\"args\":[\"x\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_table_ref
+                )
+            )
+            unless(funcall(g_reply_value g_response) == 7
+                error("ops: table_read hit")
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"table_read\",\"ref\":\"%s\",\"args\":[\"missing\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_table_ref
+                )
+            )
+            unless(funcall(g_reply_value g_response) == "fallback"
+                error("ops: table_read default")
+            )
+        )
     )
 
     _ReleaseSession("s_ops")

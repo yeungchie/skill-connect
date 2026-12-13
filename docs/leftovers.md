@@ -13,8 +13,9 @@
   其他上下文（例如 `ycJson`）加载后原上下文保留。
 - **`ycCodec::Missing`**：v1 不把它映射为 `null`，跨协议时仍以 `$ref` 形式出现；需要显式
   处理缺失 key 时请先使用 table 默认值语义。
-- **table key 查找**：`_TableHas` 仍按 key 遍历比较，结果正确但复杂度为 O(n)；大 table
-  的高频查询性能遗留见 `TODO.md`。
+- **table 存在性查找**：`key in tb` / `table_has` 仍按 key 遍历比较，结果正确但复杂度
+  为 O(n)；`tb[key]` 已是直接读取，不做存在性检查。大 table 的高频 `in` 查询性能遗留见
+  `TODO.md`。
 
 - **交互式 MFA**：系统 SSH 以 `BatchMode=yes` 运行，不会提示密码或 keyboard-interactive/OTP；Paramiko 密码路径也不能完成 keyboard-interactive/MFA。初版要求公钥/agent，或在 skill-connect 之外建立可复用的 SSH 连接（例如 ControlMaster）。
 - **Paramiko 与 ProxyJump**：密码认证走 Paramiko，不支持 `ProxyCommand` / `ProxyJump`，检测到会直接报错；需要跳板时使用系统 SSH + 公钥，并写在 `~/.ssh/config`。

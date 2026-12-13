@@ -162,6 +162,8 @@ class FakeInstance:
             if op == "table_get":
                 key = args[0]
                 return [True, table[key]] if key in table else []
+            if op == "table_read":
+                return table.get(args[0], [])
             if op == "table_set":
                 table[args[0]] = args[1]
                 return True
@@ -532,6 +534,8 @@ def test_skill_table_live_mapping() -> None:
     assert table[Symbol("a")] == 1
     assert table.a == 1
     assert table["b"] == 2
+    assert instance.calls[-1][0] == "table_read"
+    assert all(op != "table_has" for op, _ in instance.calls)
     assert table._get("missing", 9) == 9
     assert len(table) == 2
     assert set(table) == {Symbol("a"), "b"}

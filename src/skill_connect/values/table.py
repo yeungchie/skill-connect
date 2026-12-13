@@ -73,7 +73,16 @@ class SkillTable:
         return False, []
 
     def __getitem__(self, key: Any) -> Any:
-        return self._lookup(key)[1]
+        if self._ref_id is not None:
+            # live table 的 [] 等价于 SKILL 的 table[key]：缺失时返回 table 默认值，
+            # 不做存在性判断。
+            value = self._live_op("table_read", (key,))
+            if isinstance(value, SkillList):
+                value._set_location(ListLocation.table(self._ref_id, key))
+                value._set_parent(self)
+            return value
+        found, value = self._lookup(key)
+        return value if found else []
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
