@@ -198,6 +198,49 @@ let((g_send g_target_ref)
                 error("ops: table_read default")
             )
         )
+
+        ; 缺失 key 按 table 默认值参与列表位置解析；默认 nil 即空列表，
+        ; 读取长度应为 0，写入时应创建该 key。
+        let((l_table g_table_ref g_missing g_response)
+            l_table = makeTable("ops" nil)
+            g_table_ref = ycJson::Decode(
+                ycSkillConnect::_NewRef(l_table "s_ops")
+            )["$ref"]
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"table_read\",\"ref\":\"%s\",\"args\":[\"missing\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_table_ref
+                )
+            )
+            g_missing = funcall(g_reply_value g_response)
+            unless(tablep(g_missing) && g_missing["$ref"]
+                error("ops: missing table value must be a list reference")
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"list_len\",\"loc\":{\"kind\":\"table\",\"ref\":\"%s\",\"key\":\"missing\"},\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_table_ref
+                )
+            )
+            unless(funcall(g_reply_value g_response) == 0
+                error("ops: missing table value must resolve as an empty list")
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"list_append\",\"loc\":{\"kind\":\"table\",\"ref\":\"%s\",\"key\":\"missing\"},\"args\":[9],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_table_ref
+                )
+            )
+            when(funcall(g_reply_code g_response)
+                error("ops: missing table list_append failed")
+            )
+            unless(equal(l_table["missing"] list(9))
+                error("ops: missing table list_append did not create the key")
+            )
+        )
     )
 
     ycSkillConnect::_ReleaseSession("s_ops")

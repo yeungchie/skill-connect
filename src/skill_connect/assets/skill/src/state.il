@@ -400,9 +400,8 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
                 )
                 g_value = _RefValue(g_loc["ref"] g_ref)
                 g_key = _ToSkill(g_loc["key"] t_session)
-                unless(_TableHas(g_value g_key)
-                    error("ycSkillConnect::_ListLocationValue: table key does not exist")
-                )
+                ; 缺失 key 按 table 默认值处理：默认值为 nil 时即空列表，
+                ; 与 table_read 的读取语义保持一致；写入时会创建该 key。
                 g_value = _TableValue(g_value g_key)
                 unless(listp(g_value)
                     error("ycSkillConnect::_ListLocationValue: table value is not a list")

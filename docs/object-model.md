@@ -80,7 +80,8 @@ table._release_now()  # 提前释放 $ref；也可用 with table:
 - `_to_dict()` 只在所有 key 都可哈希且不冲突时可用，否则抛 `TableKeyNotConvertible`。
 - `table.a` 使用 SKILL symbol key；`table["a"]` 使用 string key，两者不是同一个 key；
   symbol key 的属性名必须是合法 Python 标识符，其他情况用 `table[Symbol("...")]`；
-- 不存在的 key 返回该 table 的默认值（默认值为 nil 时是 `[]`；无默认值的 `unbound` 也按 `[]` 处理）；
+- 不存在的 key 返回该 table 的默认值（默认值为 nil 时是空 `SkillList`；无默认值的 `unbound`
+  也按空 `SkillList` 处理）；对这个空列表继续写入时会在原 table 中创建该 key；
   用 `key in table` 判断 key 是否真实存在；
 - `SkillTable` 引用按会话隔离，不设 TTL 与数量上限；对象被回收时客户端按批发送
   `RELEASE_BATCH`，连接正常结束时由 `RELEASE_SESSION` 统一回收；
