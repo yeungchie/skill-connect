@@ -79,6 +79,7 @@ let((t_table g_sym)
     t_table[1.0] = "float"
     t_table["1"] = "str"
     t_table[g_sym] = "sym"
+    t_table[list(1 2)] = "list"
     unless(ycSkillConnect::_TableHas(t_table 1)
         error("table: fixnum key missing")
     )
@@ -91,6 +92,12 @@ let((t_table g_sym)
     unless(ycSkillConnect::_TableHas(t_table g_sym)
         error("table: symbol key missing")
     )
+    unless(ycSkillConnect::_TableHas(t_table list(1 2))
+        error("table: equal list key missing")
+    )
+    when(ycSkillConnect::_TableHas(t_table list(2 1))
+        error("table: different list key matched")
+    )
     unless(ycSkillConnect::_TableValue(t_table 1) == "int"
         error("table: fixnum value")
     )
@@ -102,6 +109,9 @@ let((t_table g_sym)
     )
     unless(ycSkillConnect::_TableValue(t_table g_sym) == "sym"
         error("table: symbol value")
+    )
+    unless(ycSkillConnect::_TableValue(t_table list(1 2)) == "list"
+        error("table: list value")
     )
 )
 

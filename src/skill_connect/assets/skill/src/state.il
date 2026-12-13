@@ -924,6 +924,7 @@ procedure(_TableKeySame(g_a g_b "gg")  ; -> t | nil
         (and(floatp(g_a) floatp(g_b) g_a == g_b) t)
         (and(numberp(g_a) numberp(g_b)) nil)
         (and(stringp(g_a) stringp(g_b) g_a == g_b) t)
+        (and(listp(g_a) listp(g_b) equal(g_a g_b)) t)
         (eq(g_a g_b) t)
         (t nil)
     )
