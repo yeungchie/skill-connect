@@ -184,6 +184,11 @@ class SkillTable:
             result[key] = value
         return result
 
+    def to_dict(self) -> dict[Any, Any]:
+        """一次 `table_items` 调用物化为 Python dict；之后查询不再访问远端。"""
+
+        return self._to_dict()
+
     def _refresh(self) -> Self:
         return self
 
