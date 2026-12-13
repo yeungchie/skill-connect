@@ -111,7 +111,7 @@ inst.namespace().function.someFunc(cfg)
 
   ```python
   table = ns.func.makeTable("a", None)  # 默认值 nil 的活引用
-  ns.var.a = table                      # a 与 table 指向同一张表
+  ns.var.a = table  # a 与 table 指向同一张表
   ```
 
 - 从 SKILL 返回的 `SkillTable` 是活引用，读写会直接作用到原表，不需要再使用 `exec`。
@@ -161,7 +161,8 @@ list(items)  # 返回原生 list
 - `index()` / `count()` / `contains` 使用 SKILL `equal` 比较；`index()` 的
   `start` / `stop` 参数与 Python 一致；
 - `len()` 与按索引读取每次都向 CIW 查询，不做本地缓存；迭代按 256 元素窗口批量取；
-- `repr` 显示为 `SkillList([1, 2, 3, ...])`，最多预览前 5 个元素；
+- `repr` 显示为 `SkillList([1, 2, 3, ...])`，最多预览前 5 个元素；嵌套列表同样会
+  展开预览（最多两层），更深层显示为 `SkillList([...])`；
 - `SkillList` 不可哈希，因此不能作为 `dict` key 或 `set` 元素；
 - 显式提前释放用 `items.release()`；不调用则由 Python 对象回收自动批量释放。
 

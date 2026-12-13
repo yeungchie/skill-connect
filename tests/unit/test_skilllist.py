@@ -60,9 +60,20 @@ class FakeInstance:
             del items[args[0]]
             return True
         if op == "list_slice":
-            # 服务端按 range(start, stop, step) 的位置语义取切片，
-            # 不能直接用字面量切片（负步长时 stop=-1 的含义不同）。
-            return [items[index] for index in range(args[0], args[1], args[2])]
+            # 服务端按位置逐个判断，越界自动截断；负步长时 stop=-1 的含义
+            # 也与 Python 字面量切片不同，因此这里逐元素模拟。
+            start, stop, step = args
+            selected = []
+            for index, item in enumerate(items):
+                if step > 0:
+                    hit = start <= index < stop and (index - start) % step == 0
+                else:
+                    hit = stop < index <= start and (start - index) % -step == 0
+                if hit:
+                    selected.append(item)
+            if step < 0:
+                selected.reverse()
+            return selected
         if op == "list_setslice":
             start, stop, step, values = args
             if step != 1 and len(values) != len(range(start, stop, step)):
@@ -357,3 +368,22 @@ def test_finalizers_release_after_gc() -> None:
     del obj
     gc.collect()
     assert ("o1", False) in fake.released
+
+
+def test_repr_shows_nested_lists() -> None:
+    fake = FakeInstance()
+    outer = fake.make((fake.make((1, 2)), fake.make((3, 4))))
+    assert repr(outer) == "SkillList([SkillList([1, 2]), SkillList([3, 4])])"
+
+
+def test_repr_truncates_long_lists() -> None:
+    fake = FakeInstance()
+    assert repr(fake.make(tuple(range(6)))) == "SkillList([0, 1, 2, 3, 4, ...])"
+
+
+def test_repr_folds_beyond_depth_limit() -> None:
+    fake = FakeInstance()
+    level = fake.make((1,))
+    level = fake.make((level,))
+    level = fake.make((level,))
+    assert repr(level) == "SkillList([SkillList([SkillList([...])])])"

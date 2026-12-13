@@ -287,7 +287,7 @@ inner["x"] = 10
 
 ```python
 table = inst.namespace().func.makeTable("cfg", None)  # 默认值 nil 的活引用
-inst.namespace().var.cfg = table                      # 两者指向同一张表
+inst.namespace().var.cfg = table  # 两者指向同一张表
 ```
 
 `nil` 与空列表都是 `SkillList([])`；`bool(SkillList([]))` 为 `False`，与 SKILL 一致。

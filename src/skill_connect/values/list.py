@@ -408,21 +408,30 @@ class SkillList(Sequence[Any]):
     __hash__ = None
 
     def __repr__(self) -> str:
+        return self._preview(0)
+
+    def _preview(self, depth: int) -> str:
         try:
-            length = len(self)
-            if length == 0:
-                return "SkillList([])"
-            items = self._live_op("list_slice", (0, min(length, 5), 1)) or []
-            body = ", ".join(_preview(item) for item in items)
-            suffix = ", ..." if length > len(items) else ""
+            # 多取一个元素用于判断是否还有后续，省掉一次 list_len 往返。
+            items = self._live_op("list_slice", (0, _REPR_MAX_ITEMS + 1, 1)) or []
+            more = len(items) > _REPR_MAX_ITEMS
+            body = ", ".join(_preview(item, depth + 1) for item in items[:_REPR_MAX_ITEMS])
+            suffix = ", ..." if more else ""
             return f"SkillList([{body}{suffix}])"
         except Exception:
             return "SkillList(<unavailable>)"
 
 
-def _preview(value: Any, limit: int = 60) -> str:
+_REPR_MAX_ITEMS = 5
+# 两层足够看清二维结构；嵌套再深就折叠，避免 repr 触发大量往返。
+_REPR_MAX_DEPTH = 2
+
+
+def _preview(value: Any, depth: int, limit: int = 60) -> str:
     if isinstance(value, SkillList):
-        return "SkillList([...])"
+        if depth >= _REPR_MAX_DEPTH:
+            return "SkillList([...])"
+        return value._preview(depth)
     text = repr(value)
     if len(text) <= limit:
         return text
