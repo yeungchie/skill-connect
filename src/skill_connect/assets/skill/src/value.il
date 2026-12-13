@@ -52,9 +52,17 @@ procedure(_JsonMapGet(g_map g_key "gg")  ; -> any
     ;
     ; **返回**
     ;   (any) - 键值；缺键为 ycCodec::Missing
-    if(tablep(g_map)
-        g_map[g_key]
-        g_map->get(g_key ?default ycCodec:::Missing)
+    ;
+    ; table 无默认值时缺键读回 unbound 符号，这里折算为 Missing，与 Dict 的
+    ; 缺键语义保持一致；否则调用方会把哨兵当成真实值。
+    let((g_value)
+        if(tablep(g_map)
+        then
+            g_value = g_map[g_key]
+            if(g_value == 'unbound ycCodec:::Missing g_value)
+        else
+            g_map->get(g_key ?default ycCodec:::Missing)
+        )
     )
 )
 
@@ -106,6 +114,7 @@ procedure(_Wire(g_value t_session n_budget \@optional n_inline(0) "gtnx")  ; -> 
                     )
                     ((g_value == t) "{\"$t\":\"t\"}")
                     ((g_value == _ycSkillConnectFalse) "{\"$t\":\"false\"}")
+                    ((g_value == _ycSkillConnectUnbound) "{\"$t\":\"unbound\"}")
                     (numberp(g_value)
                         when(n_budget < 32 return(nil))
                         ycJson::Encode(g_value)

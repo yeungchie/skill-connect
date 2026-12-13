@@ -29,6 +29,13 @@ def test_false_and_nil_tags_decode_to_python_values() -> None:
     assert from_wire({"$t": "t"}) is True
 
 
+def test_unbound_tag_decodes_to_symbol() -> None:
+    # 无默认值的 table 缺键返回 unbound 符号，它无法作为变量值传输，用独立标签承载。
+    value = from_wire({"$t": "unbound"})
+    assert isinstance(value, Symbol)
+    assert value == "unbound"
+
+
 def test_bytes_are_rejected() -> None:
     with pytest.raises(TypeError):
         to_wire(b"abc")

@@ -225,6 +225,30 @@ let((g_send g_target_ref)
             )
         )
 
+        ; 无默认值的 table 缺键返回 unbound 符号，不能被折算成 nil。
+        let((l_table g_table_ref g_response g_value)
+            l_table = makeTable("ops-unbound")
+            g_table_ref = ycSkillConnect::_Field(
+                ycSkillConnect::_JsonDecode(
+                    ycSkillConnect::_NewRef(l_table "s_ops")
+                )
+                "$ref"
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"table_read\",\"ref\":\"%s\",\"args\":[\"missing\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_table_ref
+                )
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(
+                ycSkillConnect::_JsonMapP(g_value)
+                    && ycSkillConnect::_Field(g_value "$t") == "unbound"
+                error("ops: table_read without default must keep unbound")
+            )
+        )
+
         ; 缺失 key 按 table 默认值参与列表位置解析；默认 nil 即空列表，
         ; 读取长度应为 0，写入时应创建该 key。
         let((l_table g_table_ref g_missing g_response)

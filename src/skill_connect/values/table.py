@@ -75,7 +75,7 @@ class SkillTable:
     def __getitem__(self, key: Any) -> Any:
         if self._ref_id is not None:
             # live table 的 [] 等价于 SKILL 的 table[key]：缺失时返回 table 默认值，
-            # 不做存在性判断。
+            # 不做存在性判断。无默认值的 table 缺键返回 Symbol("unbound")。
             value = self._live_op("table_read", (key,))
             if isinstance(value, SkillList):
                 value._set_location(ListLocation.table(self._ref_id, key))

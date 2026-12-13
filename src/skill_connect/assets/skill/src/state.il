@@ -12,6 +12,8 @@ _ycSkillConnectXferLimit = 8
 _ycSkillConnectArgLimit = 8
 _ycSkillConnectXfers = 0
 _ycSkillConnectFalse = 'ycSkillConnectFalse
+; unbound 符号不能赋给变量（赋值即解绑），用独立哨兵承载“无默认值的缺键”。
+_ycSkillConnectUnbound = makeTable("ycSkillConnectUnbound")
 _ycSkillConnectListStore = nil
 
 _DbRefs = makeTable("ycSkillConnectDbRefs" nil)
@@ -968,19 +970,22 @@ procedure(_TableHas(g_table g_key "gg")  ; -> t | nil
 
 
 procedure(_TableValue(g_table g_key "gg")  ; -> any
-    ; 读取 table 的 key/default 值；无默认值且缺键时返回 nil。
+    ; 读取 table 的 key/default 值。
     ;
     ; **参数**
     ;   g_table  (table) - 目标表
     ;   g_key    (any)   - 待查 key
     ;
     ; **返回**
-    ;   (any) - key 值或 table 默认值；无默认值时 nil
+    ;   (any) - key 值或 table 默认值；无默认值且缺键时为 unbound 符号
+    ;
+    ; unbound 是 SKILL 的缺省哨兵，不能折成 nil，否则 Python 侧会把
+    ; “无默认值”误读成“值是空列表”；它又无法存入变量，改用独立哨兵承载。
     let((g_result)
         g_result = errset(g_table[g_key] nil)
         when(g_result
-            if(car(errset(car(g_result) == 'unbound nil))
-                nil
+            if(car(g_result) == 'unbound
+                _ycSkillConnectUnbound
                 car(g_result)
             )
         )

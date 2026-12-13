@@ -106,6 +106,9 @@ def from_wire(value: Any) -> Any:
         return None
     if tag == "sym":
         return Symbol(str(value.get("v", "")))
+    if tag == "unbound":
+        # SKILL 的 unbound 符号无法存进变量，单独用标签传输。
+        return Symbol("unbound")
     if tag == "b64":
         return base64.b64decode(value.get("v", ""))
     if tag == "list":

@@ -36,6 +36,7 @@ class FakeInstance:
         }
         self.variables = {"x": 3}
         self.tables: dict[str, dict] = {}
+        self.table_defaults: dict[str, object] = {}
         self.dpls: dict[str, list] = {}
         self.plist = [Symbol("y"), 20, Symbol("x"), 10]
         self.released: str | None = None
@@ -179,7 +180,7 @@ class FakeInstance:
                 key = args[0]
                 return [True, table[key]] if key in table else []
             if op == "table_read":
-                return table.get(args[0], [])
+                return table.get(args[0], self.table_defaults.get(kwargs["ref"], []))
             if op == "table_set":
                 table[args[0]] = args[1]
                 return True
@@ -574,6 +575,24 @@ def test_skill_table_live_mapping() -> None:
     assert table.c == []
     with pytest.raises(KeyError):
         del table[Symbol("c")]
+
+
+def test_skill_table_missing_key_keeps_table_default() -> None:
+    instance = FakeInstance()
+    instance.tables["t_default"] = {}
+    instance.table_defaults["t_default"] = "fallback"
+    instance.tables["t_unbound"] = {}
+    # 无默认值的 SKILL table 缺键返回 unbound 符号，必须原样保留，
+    # 不能折算成 nil（Python 侧会变成空列表）。
+    instance.table_defaults["t_unbound"] = Symbol("unbound")
+
+    defaulted = SkillTable(instance=instance, ref_id="t_default")
+    assert defaulted.missing == "fallback"
+
+    unbound = SkillTable(instance=instance, ref_id="t_unbound")
+    value = unbound.missing
+    assert isinstance(value, Symbol)
+    assert value == "unbound"
 
 
 def test_table_public_surface_has_no_shadowing_members() -> None:

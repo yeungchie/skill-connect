@@ -103,6 +103,7 @@ Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
 {"$t":"sym","v":"foo"}
 {"$t":"t"}
 {"$t":"false"}
+{"$t":"unbound"}
 {"$t":"table","v":[["a",1],["b",2]]}
 []
 null
@@ -120,6 +121,8 @@ null
 - 客户端上传参数时，`False` 与 `None` 仍分别编码为 `[]` 与 `null`，落到 SKILL 侧都是 `nil`；
 - `ycCodec::Null` 编码为 `null`；`ycCodec::True` / `ycCodec::False` 分别编码为
   `{"$t":"t"}` / `{"$t":"false"}`；`ycCodec::Missing` 暂按 `$ref` 处理；
+- SKILL 的 `unbound` 符号不能作为变量值存在（赋值即解绑），因此用 `{"$t":"unbound"}`
+  单独传输，客户端解码为 `Symbol("unbound")`；
 - list 用 JSON 数组；Python 本地 table 字面量用 entries 数组，不用 JSON object，避免 key 类型丢失；
 - SKILL 返回的 table 登记到 `_TableRefs`，返回 `kind="table"` 的 `$ref`，由客户端按需读取；
 - 不可序列化对象登记到分类引用表（`_DbRefs` / `_PortRefs` / `_WinRefs` / `_TableRefs` /
@@ -241,6 +244,9 @@ namespace 是否存在；`IL` 是内置默认命名空间。namespace 不能嵌�
 `table_*` 操作都以 `ref` 指向 `_TableRefs` 中的活表，`args` 依次是 key / value：
 `table_get` 返回 `[t, value]` 或 `[false, default]`，`table_set` / `table_del` / `table_has` / `table_len` /
 `table_keys` / `table_items` 分别完成写入、删除、存在性、长度、key 列表与键值对枚举。
+`table_read` 直接返回 `table[key]` 的结果：缺键时是该 table 的默认值，无默认值时为
+`unbound`（线上编码为 `{"$t":"unbound"}`，客户端得到 `Symbol("unbound")`），
+不会折算成 `nil`。
 `table_del` 使用 SKILL 的 `remove(key table)` 破坏性删除 key。
 
 列表操作以 `ref` 指向 `_ListRefs` 中的列表槽位；来自变量、表项或嵌套元素时同时带
