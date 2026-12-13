@@ -244,6 +244,11 @@ class SkillNamespace:
         return self._name
 
     @property
+    def instance(self) -> InstanceLike:
+        """返回该命名空间所属的实例。"""
+        return self._instance
+
+    @property
     def function(self) -> FunctionNamespace:
         return self._function
 

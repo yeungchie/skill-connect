@@ -12,6 +12,7 @@ from skill_connect.values import (
     FunctionNamespace,
     NamespaceCollection,
     PlistNamespace,
+    SkillNamespace,
     SkillObject,
     SkillPlist,
     SkillTable,
@@ -421,6 +422,12 @@ def test_variable_namespace() -> None:
         variables._get("missing")
     assert hasattr(variables, "_names") is False
     assert hasattr(variables, "_refresh") is False
+
+
+def test_skill_namespace_exposes_instance() -> None:
+    instance = FakeInstance()
+    namespace = SkillNamespace(instance, "IL")
+    assert namespace.instance is instance
 
 
 def test_namespace_proxy_function_variable_and_plist() -> None:

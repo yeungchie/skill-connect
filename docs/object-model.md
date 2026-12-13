@@ -257,6 +257,7 @@ ns = inst.namespace.ycGeom
 ns = inst.namespace("ycGeom")
 ns = inst.namespace["ycGeom"]
 ns.name  # "ycGeom"
+ns.instance  # 该命名空间所属的 Instance
 
 ns.function.Point([1, 2])  # ycGeom::Point
 ns.function["Point"]([1, 2])
