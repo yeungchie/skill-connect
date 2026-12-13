@@ -560,6 +560,19 @@ def test_skill_table_live_mapping() -> None:
         del table[Symbol("c")]
 
 
+def test_table_public_surface_keeps_release_only() -> None:
+    public = {name for name in dir(SkillTable) if not name.startswith("_")}
+    assert public == {"release"}
+
+
+def test_table_attribute_named_to_dict_is_a_key() -> None:
+    instance = FakeInstance()
+    instance.tables["t_1"] = {Symbol("to_dict"): 5}
+    table = SkillTable(instance=instance, ref_id="t_1")
+
+    assert table.to_dict == 5
+
+
 def test_plist_members_shadow_helper_names() -> None:
     instance = FakeInstance()
     instance.plist = [
