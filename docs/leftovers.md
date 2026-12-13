@@ -15,7 +15,7 @@
   处理缺失 key 时请先使用 table 默认值语义。
 - **table 存在性查找**：`key in tb` / `table_has` 仍按 key 遍历比较，结果正确但复杂度
   为 O(n)；`tb[key]` 已是直接读取，不做存在性检查。live 对象性能不是主要目标；需要
-  高频查询时用 `tb.to_dict()` 一次物化为普通 Python dict。
+  高频查询时由用户自行物化。
 
 - **交互式 MFA**：系统 SSH 以 `BatchMode=yes` 运行，不会提示密码或 keyboard-interactive/OTP；Paramiko 密码路径也不能完成 keyboard-interactive/MFA。初版要求公钥/agent，或在 skill-connect 之外建立可复用的 SSH 连接（例如 ControlMaster）。
 - **Paramiko 与 ProxyJump**：密码认证走 Paramiko，不支持 `ProxyCommand` / `ProxyJump`，检测到会直接报错；需要跳板时使用系统 SSH + 公钥，并写在 `~/.ssh/config`。

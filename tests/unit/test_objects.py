@@ -552,9 +552,6 @@ def test_skill_table_live_mapping() -> None:
     assert set(table._keys()) == {Symbol("a"), "b", Symbol("c"), Symbol("d")}
     assert set(table._values()) == {9, 3, 4, 5}
     assert table._to_dict() == {Symbol("a"): 9, "b": 3, Symbol("c"): 4, Symbol("d"): 5}
-    instance.calls.clear()
-    assert table.to_dict() == {Symbol("a"): 9, "b": 3, Symbol("c"): 4, Symbol("d"): 5}
-    assert [op for op, _ in instance.calls] == ["table_items"]
 
     del table[Symbol("c")]
     assert Symbol("c") not in table
