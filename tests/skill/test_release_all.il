@@ -24,6 +24,7 @@ let((g_ref l_tables)
     ycSkillConnect::_ycSkillConnectArgsTail = list("t_release_all")
     ycSkillConnect::_ycSkillConnectStatusId = "st_release_all"
     ycSkillConnect::_ycSkillConnectStatusReply = list("r_release_all")
+    ycSkillConnect::_ycSkillConnectHello = list("h_release_all")
 
     unless(length(ycSkillConnect::_ListRefs) > 0
         error("test_release_all: setup did not create a list ref")
@@ -65,6 +66,7 @@ let((g_ref l_tables)
         ycSkillConnect::_ycSkillConnectArgsTail
         ycSkillConnect::_ycSkillConnectStatusId
         ycSkillConnect::_ycSkillConnectStatusReply
+        ycSkillConnect::_ycSkillConnectHello
     )
         unless(null(g_value)
             error("test_release_all: scratch state was not reset")

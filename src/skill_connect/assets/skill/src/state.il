@@ -1683,7 +1683,7 @@ procedure(_ReleaseSession(t_session "t")  ; -> t
 
 
 procedure(_ReleaseAll()  ; -> t
-    ; 清空所有会话的引用、传输与大参数。
+    ; 清空所有会话的引用、传输、大参数，以及 Agent 缓存与暂存状态。
     ;
     ; Agent 退出后旧会话建立的引用都已失效；整体换新表而不是逐条删除，
     ; 避免大表遍历，也避免旧数据滞留到下一次 Start。
@@ -1712,6 +1712,8 @@ procedure(_ReleaseAll()  ; -> t
     _ycSkillConnectArgsTail = nil
     _ycSkillConnectStatusId = nil
     _ycSkillConnectStatusReply = nil
+    ; HELLO 缓存描述的是上一个 Agent，启动新 Agent 前必须失效。
+    _ycSkillConnectHello = nil
     t
 )
     )

@@ -251,7 +251,6 @@ procedure(_Start(l_args "l")  ; -> AsyncJob
         ; 只有当前 Agent 退出才清空：被 Stop/新 Start 接管的旧任务回调不能碰新会话。
         when(eq(g_job _ycSkillConnectJob)
             _ycSkillConnectJob = nil
-            _ycSkillConnectHello = nil
             _ReleaseAll()
         )
         printf("[skill-connect] agent exited\n")
@@ -390,7 +389,6 @@ procedure(Stop()  ; -> t
         when(eq(job _ycSkillConnectJob)
             _ycSkillConnectJob = nil
         )
-        _ycSkillConnectHello = nil
         _ReleaseAll()
     )
     t
