@@ -88,7 +88,8 @@
 - 客户端把待释放 ID 攒批发送（默认 256 条一批）；显式 `SkillList.release()`、
   `with table:` / `with obj:` 或 `_release_now()` 立即发送；
 - 正常 `BYE` 发 `RELEASE_SESSION`，一次释放该会话全部资源；
-- Agent/CIW 退出后引用随进程消失。
+- `ycSkillConnect::Stop()` 或 Agent 意外退出后，CIW 侧清空所有会话的引用、传输与
+  大参数；再次 `Start()` 从空表开始。
 
 ## 升级
 

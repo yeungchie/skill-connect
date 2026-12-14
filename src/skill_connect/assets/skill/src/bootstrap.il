@@ -246,7 +246,12 @@ procedure(_Start(l_args "l")  ; -> AsyncJob
         printf("[skill-connect] agent: %s\n" g_line)
     )
     _ycSkillConnectJob->callback->post = lambda((g_job g_data "gg")
-        _ycSkillConnectHello = nil
+        ; 只有当前 Agent 退出才清空：被 Stop/新 Start 接管的旧任务回调不能碰新会话。
+        when(eq(g_job _ycSkillConnectJob)
+            _ycSkillConnectJob = nil
+            _ycSkillConnectHello = nil
+            _ReleaseAll()
+        )
         printf("[skill-connect] agent exited\n")
     )
     _ycSkillConnectJob->start()
@@ -370,15 +375,22 @@ procedure(Stop()  ; -> t
     ;
     ; **返回**
     ;   (t) - 停止完成；没有运行中的 Agent 时也返回 t
-    when(_ycSkillConnectJob && _ycSkillConnectJob->state() == 'active
-        errset(_SendLine("SHUTDOWN") nil)
-        errset(_ycSkillConnectJob->wait(1) nil)
-        when(_ycSkillConnectJob->state() == 'active
-            _ycSkillConnectJob->kill()
+    let((job)
+        ; 先存局部引用：wait 期间可能泵到 post 回调，把全局 job 置空。
+        job = _ycSkillConnectJob
+        when(job && job->state() == 'active
+            errset(_SendLine("SHUTDOWN") nil)
+            errset(job->wait(1) nil)
+            when(job->state() == 'active
+                job->kill()
+            )
         )
+        when(eq(job _ycSkillConnectJob)
+            _ycSkillConnectJob = nil
+        )
+        _ycSkillConnectHello = nil
+        _ReleaseAll()
     )
-    _ycSkillConnectJob = nil
-    _ycSkillConnectHello = nil
     t
 )
 

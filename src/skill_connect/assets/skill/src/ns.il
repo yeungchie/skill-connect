@@ -59,6 +59,7 @@ addToNamespace("ycSkillConnect"
         _ArgCount
         _ArgDropOldest
         _ReleaseSession
+        _ReleaseAll
         _ycSkillConnectSeq
         _ycSkillConnectInline
         _ycSkillConnectChunk

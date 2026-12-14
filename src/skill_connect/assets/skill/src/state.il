@@ -1680,6 +1680,34 @@ procedure(_ReleaseSession(t_session "t")  ; -> t
         t
     )
 )
+
+
+procedure(_ReleaseAll()  ; -> t
+    ; 清空所有会话的引用、传输与大参数。
+    ;
+    ; Agent 退出后旧会话建立的引用都已失效；整体换新表而不是逐条删除，
+    ; 避免大表遍历，也避免旧数据滞留到下一次 Start。
+    ;
+    ; **返回**
+    ;   (t) - 清理完成
+    _DbRefs = makeTable("ycSkillConnectDbRefs" nil)
+    _PortRefs = makeTable("ycSkillConnectPortRefs" nil)
+    _WinRefs = makeTable("ycSkillConnectWinRefs" nil)
+    _TableRefs = makeTable("ycSkillConnectTableRefs" nil)
+    _ListRefs = makeTable("ycSkillConnectListRefs" nil)
+    _OtherRefs = makeTable("ycSkillConnectOtherRefs" nil)
+    _RefTableList = list(_DbRefs _PortRefs _WinRefs _TableRefs _ListRefs _OtherRefs)
+    _ListXfers = makeTable("ycSkillConnectListXfers" nil)
+    _StringXfers = makeTable("ycSkillConnectStringXfers" nil)
+    _TableXfers = makeTable("ycSkillConnectTableXfers" nil)
+    _ArgTemps = makeTable("ycSkillConnectArgTemps" nil)
+    _ycSkillConnectInlineBySession = makeTable("ycSkillConnectInlineBySession" nil)
+    _ycSkillConnectChunkBySession = makeTable("ycSkillConnectChunkBySession" nil)
+    _ycSkillConnectXfers = 0
+    _ycSkillConnectUsedArgs = nil
+    _ycSkillConnectListStore = nil
+    t
+)
     )
     unuseNamespace("ycSkillConnect")
 )
