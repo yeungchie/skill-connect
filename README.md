@@ -138,16 +138,16 @@ with Client.by_alias("eda-01", user="virtuoso-user") as client:
 
 ```python
 ns = inst.namespace()
-ns.variable.count = 3            # 普通名字可直接属性赋值
-ns.variable["_ref"] = 3          # `_` 开头的名字只能用下标
+ns.variable.count = 3  # 普通名字可直接属性赋值
+ns.variable["_ref"] = 3  # `_` 开头的名字只能用下标
 
-ns.variable.items = [1, 2, 3]    # Python list 写入后成为 SKILL list
-items = ns.variable.items        # 读回来是 SkillList 活引用
+ns.variable.items = [1, 2, 3]  # Python list 写入后成为 SKILL list
+items = ns.variable.items  # 读回来是 SkillList 活引用
 items[0] = 10
 items.append(11)
 
-ns.variable.cfg = {"count": 0}   # Python dict 写入后成为 SKILL table
-cfg = ns.variable.cfg            # 读回来是 SkillTable 活映射
+ns.variable.cfg = {"count": 0}  # Python dict 写入后成为 SKILL table
+cfg = ns.variable.cfg  # 读回来是 SkillTable 活映射
 cfg["count"] = 3
 ```
 
