@@ -155,6 +155,38 @@ ycSkillConnect::Serve(?timeout 60)  ; 最多服务 60 秒
 setShellEnvVar("SKILL_CONNECT_AGENT_SCRIPT" "/path/to/run-agent.sh")
 ```
 
+## 日志
+
+Agent 与 Bridge 各写独立目录，每行一个 JSON 事件：
+
+```text
+<log_dir>/<host>/<YYYY-MM-DD>/<HH-MM-SS>/agents/<CODE>-ciw<pid>-agent<pid>/agent-1.jsonl
+<log_dir>/<host>/<YYYY-MM-DD>/<HH-MM-SS>/bridges/bridge-<pid>/bridge-1.jsonl
+```
+
+单个文件超过 `log_max_bytes` 后不轮转，继续写 `agent-2.jsonl`、`agent-3.jsonl`……，
+旧文件不自动清理。Agent 默认单段 50 MiB，Bridge 默认 10 MiB。日志目录不可写时
+只向 stderr 报警，不影响请求。
+
+`Start` 可覆盖日志参数：
+
+```lisp
+ycSkillConnect::Start(?logDir "/data/logs" ?logLevel "debug" ?logMaxBytes 52428800)
+ycSkillConnect::Start(?logCode nil)  ; 不记录 SKILL 代码正文
+```
+
+也可以使用环境变量 `SKILL_CONNECT_LOG_DIR`、`SKILL_CONNECT_LOG_LEVEL`、
+`SKILL_CONNECT_LOG_MAX_BYTES`、`SKILL_CONNECT_LOG_CODE`，或写入 `server.toml`。
+
+状态与日志位置：
+
+```lisp
+ycSkillConnect::Status()          ; 只读 HELLO 缓存
+ycSkillConnect::Status(?live t)   ; 200 ms 内查询 Agent 队列
+ycSkillConnect::LogDir()
+ycSkillConnect::LogFile()
+```
+
 ## SSH 入口
 
 客户端默认执行：
@@ -173,6 +205,8 @@ code，不包含任何服务端解释器或路径配置。
 ```text
 command="$HOME/.skill-connect/server/run-bridge.sh",no-pty,no-port-forwarding ssh-ed25519 AAAA...
 ```
+
+`install --print-ssh-hardening` 会打印同样的示例，默认不打印。
 
 ### 空闲与断网
 
