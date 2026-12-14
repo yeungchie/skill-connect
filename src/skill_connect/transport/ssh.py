@@ -23,6 +23,34 @@ _AUTH_FAILURE_MARKERS = (
 )
 
 
+def _has_ssh_option(options: Sequence[str] | None, name: str) -> bool:
+    """判断用户是否已经给出某个 -o 选项。
+
+    OpenSSH 对同一参数取第一个出现的值，所以默认值必须写在用户选项之后才生效；
+    反过来，只要用户给了同名选项，就不能再注入默认值。
+    """
+
+    if not options:
+        return False
+    wanted = name.casefold()
+    tokens = list(options)
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "-o" and index + 1 < len(tokens):
+            value = tokens[index + 1]
+            index += 2
+        elif token.startswith("-o") and len(token) > 2:
+            value = token[2:]
+            index += 1
+        else:
+            index += 1
+            continue
+        if value.split("=", 1)[0].strip().casefold() == wanted:
+            return True
+    return False
+
+
 def _build_args(
     destination: str,
     *,
@@ -46,13 +74,13 @@ def _build_args(
         "LogLevel=ERROR",
         "-o",
         f"ConnectTimeout={int(connect_timeout)}",
-        "-o",
-        "ServerAliveInterval=15",
-        # 15s × 8：断网 2 分钟内 TCP 仍可重传恢复；超过后客户端主动退出，
-        # 避免 Python 调用无限期挂住。
-        "-o",
-        "ServerAliveCountMax=8",
     ]
+    # 15s × 8：断网 2 分钟内 TCP 仍可重传恢复；超过后客户端主动退出，
+    # 避免 Python 调用无限期挂住。用户显式给出的同名选项优先。
+    if not _has_ssh_option(ssh_options, "ServerAliveInterval"):
+        args += ["-o", "ServerAliveInterval=15"]
+    if not _has_ssh_option(ssh_options, "ServerAliveCountMax"):
+        args += ["-o", "ServerAliveCountMax=8"]
     if key:
         args += ["-i", os.path.expanduser(key)]
     if port:

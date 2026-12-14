@@ -106,6 +106,38 @@ def test_ssh_args_include_batchmode_and_proxyjump() -> None:
     assert args[-3:] == ["--", "lab", ssh_transport.DEFAULT_REMOTE_COMMAND]
 
 
+def test_ssh_args_let_user_override_keepalive() -> None:
+    args = ssh_transport._build_args(
+        "lab",
+        user=None,
+        port=None,
+        key=None,
+        ssh_options=["-o", "ServerAliveInterval=30", "-oServerAliveCountMax=12"],
+        remote_command=None,
+        connect_timeout=10.0,
+    )
+
+    assert "ServerAliveInterval=15" not in args
+    assert "ServerAliveCountMax=8" not in args
+    assert "ServerAliveInterval=30" in args
+    assert "-oServerAliveCountMax=12" in args
+
+
+def test_ssh_args_keep_default_for_partial_override() -> None:
+    args = ssh_transport._build_args(
+        "lab",
+        user=None,
+        port=None,
+        key=None,
+        ssh_options=["-o", "ServerAliveInterval=30"],
+        remote_command=None,
+        connect_timeout=10.0,
+    )
+
+    assert "ServerAliveInterval=15" not in args
+    assert "ServerAliveCountMax=8" in args
+
+
 def test_ssh_error_text_includes_authentication_hint() -> None:
     transport = object.__new__(ssh_transport.SSHTransport)
     transport.command = ["ssh", "lab"]

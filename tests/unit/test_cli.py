@@ -75,6 +75,47 @@ def test_cli_local_profile_passes_chunk(tmp_path: Path) -> None:
         client.close()
 
 
+def test_cli_profile_passes_ssh_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    from skill_connect import client as client_module
+
+    seen: dict[str, object] = {}
+
+    def fake_by_alias(alias: str, **kwargs: object) -> object:
+        seen["alias"] = alias
+        seen.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(
+        client_module.Client,
+        "by_alias",
+        staticmethod(fake_by_alias),
+    )
+    config = {
+        "current": {"profile": "lab"},
+        "profiles": {
+            "lab": {
+                "alias": "eda-01",
+                "ssh_options": ["-o", "ServerAliveCountMax=30"],
+            }
+        },
+    }
+
+    _make_client(config, None)
+
+    assert seen["alias"] == "eda-01"
+    assert seen["ssh_options"] == ["-o", "ServerAliveCountMax=30"]
+
+
+def test_cli_rejects_non_list_ssh_options() -> None:
+    config = {
+        "current": {"profile": "lab"},
+        "profiles": {"lab": {"alias": "eda-01", "ssh_options": "-o Foo=bar"}},
+    }
+
+    with pytest.raises(cli.SkillConnectError):
+        _make_client(config, None)
+
+
 def test_cli_preview_and_output(tmp_path: Path) -> None:
     value = ["x" * 300000, 1]
     text = _preview(value)

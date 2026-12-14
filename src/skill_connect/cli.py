@@ -120,10 +120,16 @@ def _make_client(config: dict[str, Any], profile_name: str | None) -> "Client":
         )
     from .client import Client
 
+    ssh_options = profile.get("ssh_options")
+    if ssh_options is not None and (
+        not isinstance(ssh_options, list) or not all(isinstance(item, str) for item in ssh_options)
+    ):
+        raise SkillConnectError(f"profile {name!r} 'ssh_options' must be an array of strings")
     options = {
         "user": profile.get("user"),
         "key": profile.get("key"),
         "port": profile.get("port"),
+        "ssh_options": ssh_options,
         "remote_command": profile.get("remote_command"),
         "inline": profile.get("inline"),
         "chunk": profile.get("chunk"),
