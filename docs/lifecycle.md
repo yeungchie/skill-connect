@@ -90,6 +90,8 @@
 - 正常 `BYE` 发 `RELEASE_SESSION`，一次释放该会话全部资源；
 - `ycSkillConnect::Stop()` 或 Agent 意外退出后，CIW 侧清空所有会话的引用、传输与
   大参数；再次 `Start()` 从空表开始。
+- `Stop()` 后 `Status()` 返回 `stopped`，`LogDir()` / `LogFile()` 返回空串；
+  新 `Start()` 在 HELLO 到达前状态为 `allocated`。
 
 ## 升级
 

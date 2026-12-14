@@ -238,6 +238,8 @@ procedure(_Start(l_args "l")  ; -> AsyncJob
     when(_ycSkillConnectJob && _ycSkillConnectJob->state() == 'active
         _ycSkillConnectJob->kill()
     )
+    ; 先摘掉旧句柄：CreateJob 失败时保持“无 Agent”，而不是指向已死的任务。
+    _ycSkillConnectJob = nil
     ; 新 Agent 启动前不可能有活会话，遗留引用都来自已退出的 Agent。
     _ReleaseAll()
     _ycSkillConnectJob = apply('ycSubProcess::CreateJob l_args)

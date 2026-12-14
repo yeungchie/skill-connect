@@ -80,6 +80,18 @@ let((g_ref l_tables)
         error("test_release_all: ref table is not usable after reset")
     )
     ycSkillConnect::_ReleaseAll()
+
+    ; 没有 Agent 时 Stop() 也必须清空状态，确保 Stop 接线本身被覆盖。
+    g_ref = ycSkillConnect::_NewRef(list(7 8 9) "s_stop_only")
+    unless(g_ref error("test_release_all: _NewRef failed for Stop"))
+    ycSkillConnect::_ycSkillConnectHello = list("h_stop_only")
+    ycSkillConnect::Stop()
+    unless(null(ycSkillConnect::_ycSkillConnectHello)
+        error("test_release_all: Stop did not clear hello")
+    )
+    unless(length(ycSkillConnect::_ListRefs) == 0
+        error("test_release_all: Stop did not clear refs")
+    )
 )
 printf("RELEASE ALL ACCEPTANCE PASS\n")
 
