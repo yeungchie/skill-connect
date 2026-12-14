@@ -238,6 +238,8 @@ procedure(_Start(l_args "l")  ; -> AsyncJob
     when(_ycSkillConnectJob && _ycSkillConnectJob->state() == 'active
         _ycSkillConnectJob->kill()
     )
+    ; 新 Agent 启动前不可能有活会话，遗留引用都来自已退出的 Agent。
+    _ReleaseAll()
     _ycSkillConnectJob = apply('ycSubProcess::CreateJob l_args)
     _ycSkillConnectJob->callback->stdoutLine = lambda((g_job g_line "gg")
         _HandleLine(g_line)

@@ -18,6 +18,7 @@ let((g_ref l_tables)
     ycSkillConnect::_ArgTemps["a_release_all"] = makeTable("arg_release_all" nil)
     ycSkillConnect::_ycSkillConnectInlineBySession["s_release_all"] = 1024
     ycSkillConnect::_ycSkillConnectChunkBySession["s_release_all"] = 1024
+    ycSkillConnect::_ycSkillConnectUsedArgs = list("a_release_all")
 
     unless(length(ycSkillConnect::_ListRefs) > 0
         error("test_release_all: setup did not create a list ref")
@@ -49,6 +50,9 @@ let((g_ref l_tables)
     )
     unless(ycSkillConnect::_ycSkillConnectXfers == 0
         error("test_release_all: transfer counter was not reset")
+    )
+    unless(null(ycSkillConnect::_ycSkillConnectUsedArgs)
+        error("test_release_all: used-args chain was not reset")
     )
 )
 printf("RELEASE ALL ACCEPTANCE PASS\n")
