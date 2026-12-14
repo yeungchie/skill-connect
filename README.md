@@ -157,7 +157,7 @@ cfg["count"] = 3
 - 不可序列化对象返回 `SkillObject`，属性与 funobj 按 SKILL 名字访问，支持 TAB 补全。
 - `nil` 与空 list 都是 `SkillList([])`。
 - `_` 开头的名字保留给 Python；SKILL 侧同名变量和 `"NS::name"` 形式都要用下标访问，
-  例如 `ns.variable["_cfg"]`。
+  例如 `ns.variable["_ref"]`。
 - `inst.exec()` 是原始 SKILL 逃生口，返回 `Result`；常规操作使用结构化接口。
 
 完整类型映射与边界见 `docs/object-model.md`。
