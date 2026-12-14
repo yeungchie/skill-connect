@@ -19,6 +19,11 @@ let((g_ref l_tables)
     ycSkillConnect::_ycSkillConnectInlineBySession["s_release_all"] = 1024
     ycSkillConnect::_ycSkillConnectChunkBySession["s_release_all"] = 1024
     ycSkillConnect::_ycSkillConnectUsedArgs = list("a_release_all")
+    ycSkillConnect::_ycSkillConnectObj = list("o_release_all")
+    ycSkillConnect::_ycSkillConnectArgs = list("g_release_all")
+    ycSkillConnect::_ycSkillConnectArgsTail = list("t_release_all")
+    ycSkillConnect::_ycSkillConnectStatusId = "st_release_all"
+    ycSkillConnect::_ycSkillConnectStatusReply = list("r_release_all")
 
     unless(length(ycSkillConnect::_ListRefs) > 0
         error("test_release_all: setup did not create a list ref")
@@ -54,6 +59,25 @@ let((g_ref l_tables)
     unless(null(ycSkillConnect::_ycSkillConnectUsedArgs)
         error("test_release_all: used-args chain was not reset")
     )
+    foreach(g_value list(
+        ycSkillConnect::_ycSkillConnectObj
+        ycSkillConnect::_ycSkillConnectArgs
+        ycSkillConnect::_ycSkillConnectArgsTail
+        ycSkillConnect::_ycSkillConnectStatusId
+        ycSkillConnect::_ycSkillConnectStatusReply
+    )
+        unless(null(g_value)
+            error("test_release_all: scratch state was not reset")
+        )
+    )
+
+    ; 换表后新表仍可正常登记引用。
+    g_ref = ycSkillConnect::_NewRef(list(4 5 6) "s_release_all")
+    unless(g_ref error("test_release_all: _NewRef failed after reset"))
+    unless(length(ycSkillConnect::_ListRefs) == 1
+        error("test_release_all: ref table is not usable after reset")
+    )
+    ycSkillConnect::_ReleaseAll()
 )
 printf("RELEASE ALL ACCEPTANCE PASS\n")
 

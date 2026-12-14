@@ -1706,6 +1706,12 @@ procedure(_ReleaseAll()  ; -> t
     _ycSkillConnectXfers = 0
     _ycSkillConnectUsedArgs = nil
     _ycSkillConnectListStore = nil
+    ; 调用与状态查询的暂存变量也可能指向最后一次操作的对象，一并断开。
+    _ycSkillConnectObj = nil
+    _ycSkillConnectArgs = nil
+    _ycSkillConnectArgsTail = nil
+    _ycSkillConnectStatusId = nil
+    _ycSkillConnectStatusReply = nil
     t
 )
     )
