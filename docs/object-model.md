@@ -51,7 +51,7 @@
 成员访问专门映射 SKILL symbol key，其他 key 用下标：
 
 ```python
-table = inst.namespace().variable.cfg  # 等价于 inst.namespace().variable["cfg"]
+table = inst.namespace().variable.cfg  # 普通名字，与 variable["cfg"] 读取同一变量
 table["a"]  # 读取 SKILL 表
 table["a"] = 2  # 原地写入 SKILL 表
 table.a  # 等价于 table[Symbol("a")]，即 SKILL 的 tb['a]
