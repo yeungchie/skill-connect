@@ -100,6 +100,8 @@ def test_ssh_args_include_batchmode_and_proxyjump() -> None:
     )
 
     assert "BatchMode=yes" in args
+    assert "ServerAliveInterval=15" in args
+    assert "ServerAliveCountMax=8" in args
     assert "ProxyJump=jump.example" in args
     assert args[-3:] == ["--", "lab", ssh_transport.DEFAULT_REMOTE_COMMAND]
 

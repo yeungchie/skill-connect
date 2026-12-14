@@ -174,6 +174,25 @@ code，不包含任何服务端解释器或路径配置。
 command="$HOME/.skill-connect/server/run-bridge.sh",no-pty,no-port-forwarding ssh-ed25519 AAAA...
 ```
 
+### 空闲与断网
+
+客户端 SSH 使用 `ServerAliveInterval=15`、`ServerAliveCountMax=8`：连续约 120 秒
+收不到服务端响应就退出。短于该窗口的断网（网线松动、Wi-Fi 抖动）由 TCP 重传恢复，
+链路回来后客户端、Bridge 与会话继续使用，不需要重新连接；超过 120 秒则客户端退出，
+服务端 Bridge 随后因 stdin EOF 关闭会话并释放 SKILL 侧引用。
+
+客户端“静默消失”（休眠、断电、直接拔网线）时，服务端 sshd 默认要等 TCP keepalive
+（Linux 约 2 小时）才发现，期间 Bridge 进程与会话引用会滞留。可在服务端的
+`sshd_config` 中收敛（可选，属于运维配置，skill-connect 不修改）：
+
+```text
+ClientAliveInterval 60
+ClientAliveCountMax 4
+```
+
+即 240 秒，比客户端的 120 秒长，保证通常是客户端先退出、连接正常关闭。
+Paramiko 路径只设置 15 秒 keepalive，没有对应的计数上限，断网检测依赖 TCP 本身。
+
 ## 运行期 socket 目录
 
 Agent 的 socket 与实例注册表放在：

@@ -48,6 +48,10 @@ def _build_args(
         f"ConnectTimeout={int(connect_timeout)}",
         "-o",
         "ServerAliveInterval=15",
+        # 15s × 8：断网 2 分钟内 TCP 仍可重传恢复；超过后客户端主动退出，
+        # 避免 Python 调用无限期挂住。
+        "-o",
+        "ServerAliveCountMax=8",
     ]
     if key:
         args += ["-i", os.path.expanduser(key)]

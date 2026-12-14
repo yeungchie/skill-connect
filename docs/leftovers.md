@@ -18,6 +18,9 @@
   高频查询时由用户自行物化。
 
 - **交互式 MFA**：系统 SSH 以 `BatchMode=yes` 运行，不会提示密码或 keyboard-interactive/OTP；Paramiko 密码路径也不能完成 keyboard-interactive/MFA。初版要求公钥/agent，或在 skill-connect 之外建立可复用的 SSH 连接（例如 ControlMaster）。
+- **断网回收窗口**：客户端约 120 秒无响应即退出；服务端 sshd 默认约 2 小时才判定
+  对端死亡，期间 Bridge 与活引用会滞留。可选 `ClientAliveInterval 60` /
+  `ClientAliveCountMax 4` 收敛到 240 秒，见 `deployment.md`。
 - **Paramiko 与 ProxyJump**：密码认证走 Paramiko，不支持 `ProxyCommand` / `ProxyJump`，检测到会直接报错；需要跳板时使用系统 SSH + 公钥，并写在 `~/.ssh/config`。
 - 非 local 的 Client 同时只能有一个活跃 Instance；需要互不干涉的多个远程实例时，
   创建多个 Client。
