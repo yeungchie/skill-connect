@@ -16,6 +16,8 @@ from ._pump import ReaderPump
 from ._target import validate_destination
 
 DEFAULT_REMOTE_COMMAND = "sh ~/.skill-connect/server/run-bridge.sh"
+_DEFAULT_SERVER_ALIVE_INTERVAL = 15
+_DEFAULT_SERVER_ALIVE_COUNT_MAX = 8
 _AUTH_FAILURE_MARKERS = (
     "permission denied",
     "authentication failed",
@@ -51,6 +53,28 @@ def _has_ssh_option(options: Sequence[str] | None, name: str) -> bool:
     return False
 
 
+def _validate_server_alive(
+    interval: int | None,
+    count_max: int | None,
+) -> tuple[int, int]:
+    """校验探活参数并返回实际生效值；``None`` 表示沿用默认值。"""
+
+    resolved: list[int] = []
+    for name, value, default in (
+        ("server_alive_interval", interval, _DEFAULT_SERVER_ALIVE_INTERVAL),
+        ("server_alive_count_max", count_max, _DEFAULT_SERVER_ALIVE_COUNT_MAX),
+    ):
+        if value is None:
+            resolved.append(default)
+            continue
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TypeError(f"{name} must be a non-negative integer")
+        if value < 0:
+            raise ValueError(f"{name} must be a non-negative integer")
+        resolved.append(value)
+    return resolved[0], resolved[1]
+
+
 def _build_args(
     destination: str,
     *,
@@ -60,10 +84,13 @@ def _build_args(
     ssh_options: Sequence[str] | None,
     remote_command: str | None,
     connect_timeout: float,
+    server_alive_interval: int | None = None,
+    server_alive_count_max: int | None = None,
 ) -> list[str]:
     """构造系统 OpenSSH 命令行，便于单测检查认证与跳板参数。"""
 
     destination = validate_destination(destination)
+    interval, count_max = _validate_server_alive(server_alive_interval, server_alive_count_max)
     args = [
         "ssh",
         "-T",
@@ -75,12 +102,23 @@ def _build_args(
         "-o",
         f"ConnectTimeout={int(connect_timeout)}",
     ]
-    # 15s × 8：断网 2 分钟内 TCP 仍可重传恢复；超过后客户端主动退出，
-    # 避免 Python 调用无限期挂住。用户显式给出的同名选项优先。
-    if not _has_ssh_option(ssh_options, "ServerAliveInterval"):
-        args += ["-o", "ServerAliveInterval=15"]
-    if not _has_ssh_option(ssh_options, "ServerAliveCountMax"):
-        args += ["-o", "ServerAliveCountMax=8"]
+    # 默认 15s × 8：断网 2 分钟内 TCP 仍可重传恢复；超过后客户端主动退出，
+    # 避免 Python 调用无限期挂住。
+    # 同名 -o 与一等参数只能二选一：OpenSSH 取首个值，静默覆盖会很难排查。
+    if _has_ssh_option(ssh_options, "ServerAliveInterval"):
+        if server_alive_interval is not None:
+            raise ValueError(
+                "server_alive_interval conflicts with ssh_options 'ServerAliveInterval'"
+            )
+    else:
+        args += ["-o", f"ServerAliveInterval={interval}"]
+    if _has_ssh_option(ssh_options, "ServerAliveCountMax"):
+        if server_alive_count_max is not None:
+            raise ValueError(
+                "server_alive_count_max conflicts with ssh_options 'ServerAliveCountMax'"
+            )
+    else:
+        args += ["-o", f"ServerAliveCountMax={count_max}"]
     if key:
         args += ["-i", os.path.expanduser(key)]
     if port:
@@ -120,6 +158,8 @@ class SSHTransport:
         ssh_options: Sequence[str] | None = None,
         remote_command: str | None = None,
         connect_timeout: float = 10.0,
+        server_alive_interval: int | None = None,
+        server_alive_count_max: int | None = None,
     ) -> None:
         args = _build_args(
             destination,
@@ -129,6 +169,8 @@ class SSHTransport:
             ssh_options=ssh_options,
             remote_command=remote_command,
             connect_timeout=connect_timeout,
+            server_alive_interval=server_alive_interval,
+            server_alive_count_max=server_alive_count_max,
         )
         self.command = args
         self.proc = subprocess.Popen(

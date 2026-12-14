@@ -125,11 +125,20 @@ def _make_client(config: dict[str, Any], profile_name: str | None) -> "Client":
         not isinstance(ssh_options, list) or not all(isinstance(item, str) for item in ssh_options)
     ):
         raise SkillConnectError(f"profile {name!r} 'ssh_options' must be an array of strings")
-    options = {
+    keepalive: dict[str, int] = {}
+    for key in ("server_alive_interval", "server_alive_count_max"):
+        value = profile.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise SkillConnectError(f"profile {name!r} '{key}' must be a non-negative integer")
+        keepalive[key] = value
+    options: dict[str, Any] = {
         "user": profile.get("user"),
         "key": profile.get("key"),
         "port": profile.get("port"),
         "ssh_options": ssh_options,
+        **keepalive,
         "remote_command": profile.get("remote_command"),
         "inline": profile.get("inline"),
         "chunk": profile.get("chunk"),

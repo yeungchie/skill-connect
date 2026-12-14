@@ -17,6 +17,7 @@ from .. import protocol
 from ..errors import ConnectionClosed, TransportError
 from ._pump import ReaderPump
 from ._target import validate_destination
+from .ssh import _validate_server_alive
 
 DEFAULT_REMOTE_COMMAND = "sh ~/.skill-connect/server/run-bridge.sh"
 
@@ -133,6 +134,8 @@ class ParamikoTransport:
         connect_timeout: float = 10.0,
         known_hosts: str | None = None,
         host_key_policy: str = "reject",
+        server_alive_interval: int | None = None,
+        server_alive_count_max: int | None = None,
     ) -> None:
         try:
             paramiko = importlib.import_module("paramiko")
@@ -145,6 +148,14 @@ class ParamikoTransport:
         destination = validate_destination(destination)
         if host_key_policy not in {"reject", "auto"}:
             raise TransportError("host_key_policy must be 'reject' or 'auto'")
+        # Paramiko 的 keepalive 只有间隔，没有“连续多少次失败即断开”；
+        # 配置里写了计数值时显式报错，避免用户以为它生效了。
+        if server_alive_count_max is not None:
+            raise TransportError(
+                "Paramiko cannot apply server_alive_count_max; "
+                "use public-key authentication with the system ssh client"
+            )
+        interval, _ = _validate_server_alive(server_alive_interval, None)
         target = _resolve_alias(destination) if alias else _AliasTarget(destination)
         if target.proxy:
             raise TransportError(
@@ -194,7 +205,7 @@ class ParamikoTransport:
             )
             transport = self.client.get_transport()
             if transport is not None:
-                transport.set_keepalive(15)
+                transport.set_keepalive(interval)
             stdin, stdout, stderr = self.client.exec_command(self.command)
         except Exception as exc:  # noqa: BLE001 - optional backend boundary
             self.client.close()

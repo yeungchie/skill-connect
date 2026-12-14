@@ -196,8 +196,10 @@ key = "~/.ssh/id_ed25519"
 - `inline` 可写入 profile，例如 `skill-connect server add lab --inline 65536`；
 - `chunk` 控制大结果/大参数的分块大小，例如 `skill-connect server add lab --chunk 131072`；
   默认 64 KiB，范围 4 KiB–512 KiB；
-- `ssh_options` 接受 OpenSSH 选项数组，例如
-  `ssh_options = ["-o", "ServerAliveCountMax=30"]`；与默认值同名的选项以此处为准；
+- `server_alive_interval` / `server_alive_count_max` 控制 SSH 探活，默认 15 秒 × 8 次
+  （约 120 秒无响应即断开）；`server_alive_interval = 0` 关闭探活；
+- 其余 OpenSSH 选项用 `ssh_options` 数组透传，例如
+  `ssh_options = ["-o", "ProxyJump=jump.example"]`；
 - 配置会从当前目录逐级向父目录查找，也可以用 `--config` 或 `SKILL_CONNECT_CONFIG` 指定。
 
 ### SSH 认证与跳板支持范围

@@ -96,6 +96,7 @@ def test_cli_profile_passes_ssh_options(monkeypatch: pytest.MonkeyPatch) -> None
             "lab": {
                 "alias": "eda-01",
                 "ssh_options": ["-o", "ServerAliveCountMax=30"],
+                "server_alive_interval": 30,
             }
         },
     }
@@ -104,12 +105,23 @@ def test_cli_profile_passes_ssh_options(monkeypatch: pytest.MonkeyPatch) -> None
 
     assert seen["alias"] == "eda-01"
     assert seen["ssh_options"] == ["-o", "ServerAliveCountMax=30"]
+    assert seen["server_alive_interval"] == 30
 
 
 def test_cli_rejects_non_list_ssh_options() -> None:
     config = {
         "current": {"profile": "lab"},
         "profiles": {"lab": {"alias": "eda-01", "ssh_options": "-o Foo=bar"}},
+    }
+
+    with pytest.raises(cli.SkillConnectError):
+        _make_client(config, None)
+
+
+def test_cli_rejects_negative_server_alive() -> None:
+    config = {
+        "current": {"profile": "lab"},
+        "profiles": {"lab": {"alias": "eda-01", "server_alive_count_max": -1}},
     }
 
     with pytest.raises(cli.SkillConnectError):

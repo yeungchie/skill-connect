@@ -28,6 +28,7 @@ from .result import SessionInfo, _int_or_none, _session_from_registry
 from .transport import LocalTransport, ParamikoTransport, SSHTransport, Transport
 from .transport._target import validate_destination
 from .transport.local import default_runtime_dir, list_instances
+from .transport.ssh import _validate_server_alive
 
 if TYPE_CHECKING:
     from .local_client import LocalClient
@@ -54,6 +55,8 @@ class Client:
         key: str | None = None,
         port: int | None = None,
         ssh_options: Sequence[str] | None = None,
+        server_alive_interval: int | None = None,
+        server_alive_count_max: int | None = None,
         remote_command: str | None = None,
         known_hosts: str | None = None,
         host_key_policy: str = "reject",
@@ -93,6 +96,10 @@ class Client:
         self._key = key
         self._port = port
         self._ssh_options = list(ssh_options or ())
+        # 提前校验探活参数，避免等到首次建立连接才报错。
+        _validate_server_alive(server_alive_interval, server_alive_count_max)
+        self._server_alive_interval = server_alive_interval
+        self._server_alive_count_max = server_alive_count_max
         self._remote_command = remote_command
         self._known_hosts = known_hosts
         self._host_key_policy = host_key_policy
@@ -147,6 +154,8 @@ class Client:
         key: str | None = None,
         port: int | None = None,
         ssh_options: Sequence[str] | None = None,
+        server_alive_interval: int | None = None,
+        server_alive_count_max: int | None = None,
         remote_command: str | None = None,
         known_hosts: str | None = None,
         host_key_policy: str = "reject",
@@ -163,6 +172,8 @@ class Client:
             key=key,
             port=port,
             ssh_options=ssh_options,
+            server_alive_interval=server_alive_interval,
+            server_alive_count_max=server_alive_count_max,
             remote_command=remote_command,
             known_hosts=known_hosts,
             host_key_policy=host_key_policy,
@@ -180,6 +191,8 @@ class Client:
         key: str | None = None,
         port: int | None = None,
         ssh_options: Sequence[str] | None = None,
+        server_alive_interval: int | None = None,
+        server_alive_count_max: int | None = None,
         remote_command: str | None = None,
         known_hosts: str | None = None,
         host_key_policy: str = "reject",
@@ -196,6 +209,8 @@ class Client:
             key=key,
             port=port,
             ssh_options=ssh_options,
+            server_alive_interval=server_alive_interval,
+            server_alive_count_max=server_alive_count_max,
             remote_command=remote_command,
             known_hosts=known_hosts,
             host_key_policy=host_key_policy,
@@ -241,6 +256,8 @@ class Client:
                 remote_command=self._remote_command,
                 known_hosts=self._known_hosts,
                 host_key_policy=self._host_key_policy,
+                server_alive_interval=self._server_alive_interval,
+                server_alive_count_max=self._server_alive_count_max,
             )
         return SSHTransport(
             destination,
@@ -249,6 +266,8 @@ class Client:
             key=self._key,
             ssh_options=self._ssh_options,
             remote_command=self._remote_command,
+            server_alive_interval=self._server_alive_interval,
+            server_alive_count_max=self._server_alive_count_max,
         )
 
     def _remote(self) -> Transport:

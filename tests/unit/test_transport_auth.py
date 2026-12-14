@@ -138,6 +138,76 @@ def test_ssh_args_keep_default_for_partial_override() -> None:
     assert "ServerAliveCountMax=8" in args
 
 
+def test_ssh_args_accept_server_alive_parameters() -> None:
+    args = ssh_transport._build_args(
+        "lab",
+        user=None,
+        port=None,
+        key=None,
+        ssh_options=None,
+        remote_command=None,
+        connect_timeout=10.0,
+        server_alive_interval=30,
+        server_alive_count_max=12,
+    )
+
+    assert "ServerAliveInterval=30" in args
+    assert "ServerAliveCountMax=12" in args
+
+
+def test_ssh_args_reject_conflicting_server_alive() -> None:
+    with pytest.raises(ValueError, match="conflicts with ssh_options"):
+        ssh_transport._build_args(
+            "lab",
+            user=None,
+            port=None,
+            key=None,
+            ssh_options=["-o", "ServerAliveCountMax=30"],
+            remote_command=None,
+            connect_timeout=10.0,
+            server_alive_count_max=12,
+        )
+
+
+def test_ssh_args_reject_negative_server_alive() -> None:
+    with pytest.raises(ValueError, match="non-negative"):
+        ssh_transport._build_args(
+            "lab",
+            user=None,
+            port=None,
+            key=None,
+            ssh_options=None,
+            remote_command=None,
+            connect_timeout=10.0,
+            server_alive_interval=-1,
+        )
+
+
+def test_client_passes_server_alive_to_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    from skill_connect import Client
+    from skill_connect import client as client_module
+
+    seen: dict[str, object] = {}
+
+    class FakeTransport:
+        def __init__(self, destination: str, **kwargs: object) -> None:
+            seen["destination"] = destination
+            seen.update(kwargs)
+
+    monkeypatch.setattr(client_module, "SSHTransport", FakeTransport)
+    client = Client.by_alias(
+        "eda-01",
+        server_alive_interval=30,
+        server_alive_count_max=12,
+    )
+
+    client._make_remote_transport()
+
+    assert seen["destination"] == "eda-01"
+    assert seen["server_alive_interval"] == 30
+    assert seen["server_alive_count_max"] == 12
+
+
 def test_ssh_error_text_includes_authentication_hint() -> None:
     transport = object.__new__(ssh_transport.SSHTransport)
     transport.command = ["ssh", "lab"]
