@@ -434,6 +434,7 @@ def test_function_namespace_reuses_calls_per_namespace() -> None:
     assert functions.foo is functions["foo"]
     assert other.foo is other["foo"]
     assert functions.foo is not other.foo
+    assert not any(op == "function_help" for op, _ in instance.calls)
 
 
 def test_function_doc_fetches_and_caches_remote_help() -> None:

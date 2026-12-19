@@ -590,8 +590,10 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                             )
                             ; IL/全局作用域下允许按名字构造符号，供尚未进入符号表的标准 API 查文档。
                             when(
-                                !t_symbol
-                                && (t_namespace == nil || t_namespace == "IL")
+                                and(
+                                    !t_symbol
+                                    or(t_namespace == nil t_namespace == "IL")
+                                )
                                 t_symbol = stringToSymbol(t_name)
                             )
                             when(t_symbol

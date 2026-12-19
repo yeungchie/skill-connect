@@ -4,8 +4,7 @@
 用户，Bridge 把请求转发到该用户某个 CIW 里的 Agent，由 SKILL 执行并返回活引用。
 
 服务端运行期只依赖 Python 3.12+ 标准库；客户端第三方依赖在 `full` extra 中。
-服务端要求 Virtuoso 侧已加载 `skill-oo`，缺少 `ycJson`、`ycCodec`、`ycSubProcess`、
-`ycDateTime`、`ycException` 时加载 bootstrap 会直接报错。
+服务端要求 Virtuoso 侧已加载 `skill-oo`；`load.il` 会检查它提供的依赖模块，缺少时直接报错。
 
 ![skill-connect 架构图](docs/img/architecture.svg)
 

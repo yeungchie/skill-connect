@@ -402,6 +402,13 @@ let((g_send g_target_ref)
             unless(stringp(g_value) && length(g_value) > 0
                 error("ops: function_help builtin must return docs")
             )
+            when(
+                pcreMatchp(
+                    "Loading skillDev\\.cxt|Consulting cdsFinder database"
+                    g_value
+                )
+                error("ops: function_help must not include the cdsFinder warmup banner")
+            )
 
             g_response = funcall(
                 g_send_op
