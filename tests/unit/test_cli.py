@@ -244,7 +244,8 @@ def test_cli_exec_verbose_prints_detailed_lines(
     assert "queue_ms: 1" in lines
     assert "exec_ms: 2" in lines
     assert "executed: true" in lines
-    assert lines[-2:] == ["value:", "3"]
+    assert lines[-1] == "value: 3"
+    assert "value:" not in lines
     assert captured.err == ""
 
 
@@ -467,7 +468,7 @@ def test_cli_exec_materializes_live_result_before_closing_client(
         assert json.loads(captured.out)["value"] == [1, 2, 3]
     elif mode == ["--verbose"]:
         assert captured.err == ""
-        assert captured.out.splitlines()[-1] == "[1, 2, 3]"
+        assert captured.out.splitlines()[-1] == "value: [1, 2, 3]"
     else:
         assert captured.out == "[1, 2, 3]\n"
         assert captured.err == ""

@@ -421,7 +421,7 @@ def _verbose_result_text(result: "Result") -> str:
             ]
         )
     else:
-        lines.extend(["value:", _result_value_text(result.value)])
+        lines.append(f"value: {_result_value_text(result.value)}")
     return "\n".join(lines)
 
 
