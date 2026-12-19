@@ -7,9 +7,8 @@ from ..errors import NamespaceNotFound, UnboundVariable
 from ._common import (
     DEFAULT_NAMESPACE,
     MISSING,
+    _bound_name,
     _instance_guard,
-    _name,
-    _split_qualified,
 )
 from .dpl import DPLAccessor
 from .list import ListLocation, SkillList
@@ -34,13 +33,8 @@ class FunctionNamespace:
         return _FunctionCall(self._instance, name, namespace=self._namespace)
 
     def __getitem__(self, name: Any) -> "_FunctionCall":
-        text = _name(name)
-        namespace, bare = _split_qualified(text)
-        return _FunctionCall(
-            self._instance,
-            bare,
-            namespace=namespace or self._namespace,
-        )
+        text = _bound_name(name)
+        return _FunctionCall(self._instance, text, namespace=self._namespace)
 
     def __repr__(self) -> str:
         if self._namespace:
@@ -100,14 +94,10 @@ class VariableNamespace:
         self._set(name, value)
 
     def __getitem__(self, name: Any) -> Any:
-        text = _name(name)
-        namespace, bare = _split_qualified(text)
-        return self._get(bare, namespace=namespace or self._namespace)
+        return self._get(name)
 
     def __setitem__(self, name: Any, value: Any) -> None:
-        text = _name(name)
-        namespace, bare = _split_qualified(text)
-        self._set(bare, value, namespace=namespace or self._namespace)
+        self._set(name, value)
 
     def __delitem__(self, name: Any) -> None:
         if not self._is_bound(name):
@@ -127,73 +117,53 @@ class VariableNamespace:
         self,
         name: Any,
         default: Any = MISSING,
-        *,
-        namespace: str | None = None,
     ) -> Any:
-        text = _name(name)
-        qualified_namespace, bare = _split_qualified(text)
-        if qualified_namespace:
-            namespace = qualified_namespace
-            text = bare
-        chosen_namespace = self._namespace if namespace is None else namespace
+        text = _bound_name(name)
         try:
             value = self._instance._op(
                 "get_var",
                 name=text,
-                namespace=chosen_namespace,
+                namespace=self._namespace,
             )
         except UnboundVariable:
             if default is MISSING:
                 raise
             return default
         if isinstance(value, SkillList):
-            value._set_location(ListLocation.variable(chosen_namespace, text))
+            value._set_location(ListLocation.variable(self._namespace, text))
         return value
 
     def _set(
         self,
         name: Any,
         value: Any,
-        *,
-        namespace: str | None = None,
     ) -> Any:
-        text = _name(name)
-        qualified_namespace, bare = _split_qualified(text)
-        if qualified_namespace:
-            namespace = qualified_namespace
-            text = bare
+        text = _bound_name(name)
         return self._instance._op(
             "set_var",
             name=text,
-            namespace=self._namespace if namespace is None else namespace,
+            namespace=self._namespace,
             value=value,
         )
 
     def _unset(
         self,
         name: Any,
-        *,
-        namespace: str | None = None,
     ) -> Any:
-        text = _name(name)
-        qualified_namespace, bare = _split_qualified(text)
-        if qualified_namespace:
-            namespace = qualified_namespace
-            text = bare
+        text = _bound_name(name)
         return self._instance._op(
             "unset_var",
             name=text,
-            namespace=self._namespace if namespace is None else namespace,
+            namespace=self._namespace,
         )
 
     def _is_bound(self, name: Any) -> bool:
-        text = _name(name)
-        namespace, bare = _split_qualified(text)
+        text = _bound_name(name)
         return bool(
             self._instance._op(
                 "is_bound",
-                name=bare,
-                namespace=namespace or self._namespace,
+                name=text,
+                namespace=self._namespace,
             )
         )
 

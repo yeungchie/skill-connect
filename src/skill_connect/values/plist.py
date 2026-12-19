@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from typing import Any, Self
 
 from .._interfaces import InstanceLike
-from ._common import DEFAULT_NAMESPACE, _as_symbol, _split_qualified
+from ._common import DEFAULT_NAMESPACE, _as_symbol, _bound_name
 from .list import ListLocation, SkillList
 from .wire import Symbol
 
@@ -30,15 +30,10 @@ class SkillPlist:
         symbol: Any,
         namespace: str | None = None,
     ) -> Self:
-        name = str(symbol)
-        qualified_namespace, bare = _split_qualified(name)
-        chosen_namespace = qualified_namespace if namespace is None else namespace
+        name = _bound_name(symbol)
+        chosen_namespace = namespace if namespace is not None else DEFAULT_NAMESPACE
         chosen_namespace = chosen_namespace or DEFAULT_NAMESPACE
-        return cls(
-            instance,
-            bare if chosen_namespace else name,
-            namespace=chosen_namespace,
-        )
+        return cls(instance, name, namespace=chosen_namespace)
 
     def _fetch(self) -> list[tuple[Symbol, Any]]:
         if self._namespace:
@@ -155,12 +150,7 @@ class PlistNamespace:
         return self._get(symbol)
 
     def _get(self, symbol: Any) -> SkillPlist:
-        text = str(symbol)
-        qualified, bare = _split_qualified(text)
-        # 显式限定名优先；否则用访问器绑定的 namespace。
-        if qualified:
-            return SkillPlist._open(self._instance, text)
-        return SkillPlist._open(self._instance, bare, namespace=self._namespace)
+        return SkillPlist._open(self._instance, symbol, namespace=self._namespace)
 
     def __getattr__(self, name: str) -> SkillPlist:
         if name.startswith("_"):

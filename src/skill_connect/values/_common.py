@@ -48,12 +48,13 @@ def _as_symbol(value: Any) -> Symbol:
     return value if isinstance(value, Symbol) else Symbol(str(value))
 
 
-def _split_qualified(name: str) -> tuple[str, str]:
-    """Split ``namespace::name`` / ``namespace:::name`` into its two parts."""
+def _bound_name(value: Any) -> str:
+    """Return a name for a namespace-bound accessor; reject qualified names."""
 
-    for marker in (":::", "::"):
-        if marker in name:
-            namespace, _, bare = name.rpartition(marker)
-            if namespace and bare:
-                return namespace, bare
-    return "", name
+    text = _name(value)
+    if "::" in text:
+        raise ValueError(
+            f"qualified name {text!r} is not allowed; "
+            "select the namespace via inst.namespace.<name> or inst.namespace[name]"
+        )
+    return text

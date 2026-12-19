@@ -289,9 +289,11 @@ ns.dpl.someVar
 - namespace 代理用 `findSymbol(name ?namespace ns)` 解析符号，不经过字符串拼接；
 - 导出符号为 `ns::sym`，私有符号为 `ns:::sym`；代理按实际符号访问，不伪造导出表；
 - 不存在的 namespace 抛 `NamespaceNotFound`；`inst.namespace._get(name)` 可返回 `None`；
-- 默认访问器仍接受限定名简写：`inst.namespace().function["ycGeom::Point"]`、
-  `inst.namespace().variable["ycGeom::someVar"]`、
-  `inst.namespace().plist("ycGeom::someVar")` 会自动拆分 namespace。
+- 绑定后的访问器只作用于该 namespace，不接受跨 namespace 限定名；传入含 `::`/`:::`
+  的名字会抛 `ValueError`。切换 namespace 必须重新从 `inst.namespace.<ns>`（或
+  `inst.namespace(name)` / `inst.namespace[name]`）选择；例如先取
+  `ns = inst.namespace.ycGeom`，再用 `ns.function.Point`，不能写成
+  `inst.namespace().function["ycGeom::Point"]` 或 `ns.function["ycGeom::Point"]`。
 
 ## plist / dpl / DPL
 

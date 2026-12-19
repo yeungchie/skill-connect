@@ -461,6 +461,7 @@ def test_namespace_proxy_function_variable_and_plist() -> None:
     assert hasattr(namespace.function, "_names") is False
     assert hasattr(namespace.variable, "_names") is False
     assert hasattr(namespaces, "missing") is False
+    assert hasattr(namespace, "ycGeom") is False
     with pytest.raises(NamespaceNotFound):
         namespaces["missing"]
 
@@ -505,23 +506,39 @@ def test_namespace_accessors_share_one_shape() -> None:
     assert namespace.dpl.a.x == 1
 
 
-def test_qualified_names_keep_working() -> None:
+def test_namespace_bound_accessors_reject_qualified_names() -> None:
     instance = FakeInstance()
-    functions = FunctionNamespace(instance)
-    variables = VariableNamespace(instance)
-    assert functions["ycGeom::Point"]([1, 2]) == (
+    functions = FunctionNamespace(instance, "ycGeom")
+    variables = VariableNamespace(instance, "ycGeom")
+    plist_namespace = PlistNamespace(instance, "ycGeom")
+    dpl_accessor = DPLAccessor(instance, "ycGeom")
+
+    assert functions.Point([1, 2]) == (
         "func",
         "ycGeom::Point",
         ([1, 2],),
         {},
     )
-    variables["ycGeom::x"] = 5
-    assert variables["ycGeom::x"] == 5
-    assert variables._get("ycGeom::x") == 5
-    assert variables._is_bound("ycGeom::x") is True
-    plist = SkillPlist._open(instance, Symbol("ycGeom::x"))
-    assert plist is not None
-    assert plist.x == 10
+    with pytest.raises(ValueError, match="qualified name"):
+        functions["ycGeom::Point"]
+
+    call_count = len(instance.calls)
+    for operation in (
+        lambda: variables["ycGeom::x"],
+        lambda: variables.__setitem__("ycGeom::x", 5),
+        lambda: variables._get("ycGeom::x"),
+        lambda: variables._is_bound("ycGeom::x"),
+        lambda: variables.__delitem__("ycGeom::x"),
+        lambda: "ycGeom::x" in variables,
+        lambda: plist_namespace("ycGeom::x"),
+        lambda: plist_namespace["ycGeom::x"],
+        lambda: SkillPlist._open(instance, Symbol("ycGeom::x")),
+        lambda: dpl_accessor("ycGeom::a"),
+        lambda: dpl_accessor["ycGeom::a"],
+    ):
+        with pytest.raises(ValueError, match="qualified name"):
+            operation()
+    assert len(instance.calls) == call_count
 
 
 def test_skill_plist_snapshot_and_refresh() -> None:
