@@ -101,8 +101,8 @@ key = "~/.ssh/id_ed25519"
 多服务器与本机模式：
 
 ```bash
-skill-connect server add lab --alias eda-02 --user virtuoso-user
-skill-connect server use lab
+skill-connect config profile add lab --alias eda-02 --user virtuoso-user
+skill-connect config profile use lab
 skill-connect init . --local
 ```
 
@@ -179,7 +179,7 @@ cfg["count"] = 3
 
 ```bash
 skill-connect sessions
-skill-connect instance use 7K4M-2XQ9
+skill-connect config instance use 7K4M-2XQ9
 skill-connect busy
 skill-connect status --live
 ```
@@ -196,7 +196,8 @@ skill-connect busy --ssh-alias eda-01 --user virtuoso-user --code 7K4M-2XQ9
 
 `exec` 默认只输出结果本身；`--verbose` 分多行输出执行详情，`--json` 输出结构化详情
 JSON。`--ssh-alias` 与 `--host` 互斥，`--code` 与 `--label` 互斥；显式目标参数会绕过
-配置文件。`server` / `instance` 管理命令仍使用配置文件。
+配置文件。`init` 创建配置；`config profile add|list|remove|use` 管理服务器档案，
+`config instance use|clear` 管理当前实例选择。
 
 ## 文档
 

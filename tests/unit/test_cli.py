@@ -25,13 +25,14 @@ def test_cli_config_flow(tmp_path: Path) -> None:
     assert path.is_file()
     assert 'alias = "eda-01"' in path.read_text(encoding="utf-8")
 
-    assert main(["--config", str(path), "server", "list"]) == 0
+    assert main(["--config", str(path), "config", "profile", "list"]) == 0
     assert (
         main(
             [
                 "--config",
                 str(path),
-                "server",
+                "config",
+                "profile",
                 "add",
                 "other",
                 "--hostname",
@@ -46,8 +47,8 @@ def test_cli_config_flow(tmp_path: Path) -> None:
         )
         == 0
     )
-    assert main(["--config", str(path), "server", "use", "other"]) == 0
-    assert main(["--config", str(path), "instance", "use", "ABCD-2345"]) == 0
+    assert main(["--config", str(path), "config", "profile", "use", "other"]) == 0
+    assert main(["--config", str(path), "config", "instance", "use", "ABCD-2345"]) == 0
     assert main(["--config", str(path), "status"]) == 0
 
     text = path.read_text(encoding="utf-8")
@@ -66,7 +67,20 @@ def test_cli_local_profile_passes_chunk(tmp_path: Path) -> None:
     assert main(["init", str(tmp_path), "--local"]) == 0
     path = tmp_path / CONFIG_NAME
     assert (
-        main(["--config", str(path), "server", "add", "local", "--local", "--chunk", "8192"]) == 0
+        main(
+            [
+                "--config",
+                str(path),
+                "config",
+                "profile",
+                "add",
+                "local",
+                "--local",
+                "--chunk",
+                "8192",
+            ]
+        )
+        == 0
     )
 
     client = _make_client(_read_config(path), "local")
@@ -145,8 +159,21 @@ def test_cli_preview_and_output(tmp_path: Path) -> None:
 def _prepare_exec_config(tmp_path: Path) -> Path:
     assert main(["init", str(tmp_path), "--local"]) == 0
     path = tmp_path / CONFIG_NAME
-    assert main(["--config", str(path), "instance", "use", "ABCD2345"]) == 0
+    assert main(["--config", str(path), "config", "instance", "use", "ABCD2345"]) == 0
     return path
+
+
+def test_cli_config_profile_remove_and_instance_clear(tmp_path: Path) -> None:
+    path = _prepare_exec_config(tmp_path)
+    assert main(["--config", str(path), "config", "profile", "add", "tmp", "--local"]) == 0
+    config = _read_config(path)
+    assert "tmp" in config["profiles"]
+
+    assert main(["--config", str(path), "config", "instance", "clear"]) == 0
+    assert _read_config(path)["current"]["instance"] == ""
+
+    assert main(["--config", str(path), "config", "profile", "remove", "tmp"]) == 0
+    assert "tmp" not in _read_config(path)["profiles"]
 
 
 def _patch_exec_result(
@@ -802,7 +829,7 @@ def test_cli_status_live(
 ) -> None:
     assert main(["init", str(tmp_path), "--local"]) == 0
     path = tmp_path / CONFIG_NAME
-    assert main(["--config", str(path), "instance", "use", "ABCD2345"]) == 0
+    assert main(["--config", str(path), "config", "instance", "use", "ABCD2345"]) == 0
 
     class FakeClient:
         @property

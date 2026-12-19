@@ -103,7 +103,7 @@ def _make_client(config: dict[str, Any], profile_name: str | None) -> "Client":
     current = config.get("current") or {}
     name = profile_name or current.get("profile")
     if not name:
-        raise SkillConnectError("no profile selected; run skill-connect server use <name>")
+        raise SkillConnectError("no profile selected; run skill-connect config profile use <name>")
     profile = profiles.get(name)
     if not profile:
         raise SkillConnectError(f"profile not found: {name}")
@@ -207,7 +207,7 @@ def _select_instance(
         selected = (config.get("current") or {}).get("instance")
         if selected:
             return str(selected), None
-    suffix = " or run skill-connect instance use <code>" if config is not None else ""
+    suffix = " or run skill-connect config instance use <code>" if config is not None else ""
     raise SkillConnectError(f"no instance selected; pass --code or --label{suffix}")
 
 
@@ -684,8 +684,8 @@ def _edit_config(args: argparse.Namespace) -> tuple[Path, "tomlkit.TOMLDocument"
     return path, document
 
 
-def _cmd_server(args: argparse.Namespace) -> int:
-    if args.server_command == "list":
+def _cmd_config(args: argparse.Namespace) -> int:
+    if args.config_command == "profile" and args.profile_command == "list":
         path = _config_path(args.config)
         if path is None:
             raise SkillConnectError(f"{CONFIG_NAME} not found; run skill-connect init .")
@@ -693,57 +693,53 @@ def _cmd_server(args: argparse.Namespace) -> int:
             print(name)
         return 0
     path, document = _edit_config(args)
-    profiles = document.get("profiles")
-    if profiles is None:
-        profiles = {}
-        document["profiles"] = profiles
-    if args.server_command == "add":
-        # 与 init 保持同一规则：alias / hostname / local 三选一。
-        if args.local and (args.alias or args.hostname):
-            raise SkillConnectError("--local cannot be combined with --alias or --hostname")
-        if not args.local and not (args.alias or args.hostname):
-            raise SkillConnectError("pass --alias, --hostname, or --local")
-        target = (
-            {}
-            if args.local
-            else {
-                ("alias" if args.alias else "hostname"): args.alias or args.hostname,
-                "user": args.user,
+    if args.config_command == "profile":
+        profiles = document.get("profiles")
+        if profiles is None:
+            profiles = {}
+            document["profiles"] = profiles
+        if args.profile_command == "add":
+            # 与 init 保持同一规则：alias / hostname / local 三选一。
+            if args.local and (args.alias or args.hostname):
+                raise SkillConnectError("--local cannot be combined with --alias or --hostname")
+            if not args.local and not (args.alias or args.hostname):
+                raise SkillConnectError("pass --alias, --hostname, or --local")
+            target = (
+                {}
+                if args.local
+                else {
+                    ("alias" if args.alias else "hostname"): args.alias or args.hostname,
+                    "user": args.user,
+                }
+            )
+            profiles[args.name] = {
+                "transport": "local" if args.local else "ssh",
+                **target,
             }
-        )
-        profiles[args.name] = {
-            "transport": "local" if args.local else "ssh",
-            **target,
-        }
-        if args.key and not args.local:
-            profiles[args.name]["key"] = args.key
-        if args.inline is not None:
-            profiles[args.name]["inline"] = args.inline
-        if args.chunk is not None:
-            profiles[args.name]["chunk"] = args.chunk
-    elif args.server_command == "remove":
-        profiles.pop(args.name, None)
-    elif args.server_command == "use":
-        if args.name not in profiles:
-            raise SkillConnectError(f"profile not found: {args.name}")
-        if document.get("current") is None:
-            document["current"] = {}
-        document["current"]["profile"] = args.name
-        document["current"]["instance"] = ""
-    _write_config(path, document)
-    return 0
-
-
-def _cmd_instance(args: argparse.Namespace) -> int:
-    path, document = _edit_config(args)
-    current = document.get("current")
-    if current is None:
-        current = {}
-        document["current"] = current
-    if args.instance_command == "use":
-        current["instance"] = args.code
-    elif args.instance_command == "clear":
-        current["instance"] = ""
+            if args.key and not args.local:
+                profiles[args.name]["key"] = args.key
+            if args.inline is not None:
+                profiles[args.name]["inline"] = args.inline
+            if args.chunk is not None:
+                profiles[args.name]["chunk"] = args.chunk
+        elif args.profile_command == "remove":
+            profiles.pop(args.name, None)
+        elif args.profile_command == "use":
+            if args.name not in profiles:
+                raise SkillConnectError(f"profile not found: {args.name}")
+            if document.get("current") is None:
+                document["current"] = {}
+            document["current"]["profile"] = args.name
+            document["current"]["instance"] = ""
+    else:
+        current = document.get("current")
+        if current is None:
+            current = {}
+            document["current"] = current
+        if args.instance_command == "use":
+            current["instance"] = args.code
+        elif args.instance_command == "clear":
+            current["instance"] = ""
     _write_config(path, document)
     return 0
 
@@ -920,16 +916,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="print protocol trace frames to stderr",
     )
 
-    server_parser = sub.add_parser(
-        "server",
+    config_parser = sub.add_parser(
+        "config",
+        help="manage skill-connect.toml",
+        description="Manage profiles and instance selection in skill-connect.toml.",
+    )
+    config_sub = config_parser.add_subparsers(dest="config_command", required=True)
+
+    profile_parser = config_sub.add_parser(
+        "profile",
         help="manage server profiles",
         description="Manage server profiles in skill-connect.toml.",
     )
-    server_sub = server_parser.add_subparsers(dest="server_command", required=True)
-    add_parser = server_sub.add_parser(
+    profile_sub = profile_parser.add_subparsers(dest="profile_command", required=True)
+    add_parser = profile_sub.add_parser(
         "add",
-        help="add or replace a server profile",
-        description="Add or replace a server profile.",
+        help="add or replace a profile",
+        description="Add or replace a profile.",
     )
     add_parser.add_argument("name", help="profile name")
     add_target = add_parser.add_mutually_exclusive_group()
@@ -954,25 +957,25 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="use local transport instead of SSH",
     )
-    server_sub.add_parser(
+    profile_sub.add_parser(
         "list",
-        help="list server profiles",
-        description="List server profiles.",
+        help="list profiles",
+        description="List profiles.",
     )
-    remove_parser = server_sub.add_parser(
+    remove_parser = profile_sub.add_parser(
         "remove",
-        help="remove a server profile",
-        description="Remove a server profile.",
+        help="remove a profile",
+        description="Remove a profile.",
     )
     remove_parser.add_argument("name", help="profile name to remove")
-    use_parser = server_sub.add_parser(
+    use_parser = profile_sub.add_parser(
         "use",
-        help="select the active server profile",
-        description="Select the active server profile.",
+        help="select the active profile",
+        description="Select the active profile.",
     )
     use_parser.add_argument("name", help="profile name to activate")
 
-    instance_parser = sub.add_parser(
+    instance_parser = config_sub.add_parser(
         "instance",
         help="manage the selected instance",
         description="Manage the selected instance in skill-connect.toml.",
@@ -1007,10 +1010,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_busy(args)
         if args.command == "query":
             return _cmd_query(args)
-        if args.command == "server":
-            return _cmd_server(args)
-        if args.command == "instance":
-            return _cmd_instance(args)
+        if args.command == "config":
+            return _cmd_config(args)
     except SkillConnectError as exc:
         print(f"skill-connect: {exc}", file=sys.stderr)
         return 2
