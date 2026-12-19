@@ -8,6 +8,7 @@ unless(findNamespace("ycNamespace") && findSymbol("AssertFunction" ?namespace "y
     error("skill-connect: skill-oo is not loaded; load skill-oo/load.il first")
 )
 ycNamespace::AssertFunction('Path "skill-connect: skill-oo pathlib module is not loaded" ?namespace "ycPathLib")
+ycNamespace::AssertFunction('ToString "skill-connect: skill-oo io module is not loaded" ?namespace "ycIO")
 
 ; CurrentFile 只在加载期间有效，先取一次；Path->load 自带存在性预检。
 ; 用 absolute 而不是 resolve：保留调用方给的符号链接路径。

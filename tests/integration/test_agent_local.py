@@ -81,6 +81,26 @@ def test_busy_reports_idle(stack) -> None:
         client.close()
 
 
+def test_function_doc_roundtrip_and_cache(stack) -> None:
+    agent, ciw = stack
+    ciw.help_docs["dbCreateRect"] = "Draws a rectangle."
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        call = inst.namespace().func.dbCreateRect
+        assert call.__doc__ == "Draws a rectangle."
+        assert inst.namespace().func["dbCreateRect"] is call
+        assert call.__doc__ == "Draws a rectangle."
+
+        assert len(ciw.help_requests) == 1
+        request = ciw.help_requests[0]
+        assert request["op"] == "function_help"
+        assert request["name"] == "dbCreateRect"
+        assert request["namespace"] == "IL"
+    finally:
+        client.close()
+
+
 def test_large_argument_upload_and_variable_roundtrip(stack) -> None:
     agent, _ = stack
     client = Client.local(runtime=agent.runtime)

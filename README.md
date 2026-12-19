@@ -166,6 +166,8 @@ cfg["count"] = 3
 - `_` 开头的名字保留给 Python；SKILL 侧同名变量用下标访问，例如 `ns.variable["_ref"]`。
 - 命名空间通过 `inst.namespace.<ns>` / `inst.namespace(name)` 选择；绑定后的
   `ns.function` / `ns.variable` / `ns.plist` / `ns.dpl` 不接受 `NS::name` 这类跨命名空间限定名。
+- 同一命名空间内函数访问对象会复用；`fn.__doc__` 按需查询 cdsFinder 文档并缓存，
+  实例忙或超时返回 `None`（下次重试），用户过程与 `yc*` 函数没有 cdsFinder 文档。
 - `inst.exec()` 是原始 SKILL 逃生口，返回 `Result`；常规操作使用结构化接口。
 
 完整类型映射与边界见 `docs/object-model.md`。

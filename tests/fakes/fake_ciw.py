@@ -26,6 +26,8 @@ class FakeCiw:
         self.args: dict[str, dict[str, Any]] = {}
         self.pending: dict[str, dict[str, Any]] = {}
         self.xfers: dict[str, dict[str, Any]] = {}
+        self.help_docs: dict[str, str] = {}
+        self.help_requests: list[dict[str, Any]] = []
         self.slow_delay = 0.4
         self.chunk_delay = 0.0
         self._stop = threading.Event()
@@ -160,6 +162,17 @@ class FakeCiw:
 
     def _op(self, request_id: str, payload: dict[str, Any]) -> None:
         op = payload.get("op")
+        if op == "function_help":
+            self.help_requests.append(payload)
+            name = str(payload.get("name", ""))
+            namespace = str(payload.get("namespace") or "")
+            key = f"{namespace}::{name}" if namespace and namespace != "IL" else name
+            body = {
+                "status": "ok",
+                "value": to_wire(self.help_docs.get(key, "")),
+            }
+            self._send(f"RES_DATA {request_id} {json.dumps(body)}")
+            return
         if op == "namespace_get":
             body = {
                 "status": "ok",

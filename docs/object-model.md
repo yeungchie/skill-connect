@@ -252,12 +252,19 @@ variables._is_bound("x")
 - 控制流和局部状态在 Python 侧完成：循环、条件、局部变量不需要 `exec`；`exec` 只作为
   原始 SKILL 代码的逃生口，不是常规变量/控制流接口。
 - 函数名原样保留，不做驼峰/蛇形转换；
+- 同一命名空间的函数访问会复用同一个对象（`ns.func.foo is ns.func["foo"]`），
+  不同命名空间的同名函数互不复用；
+- 函数访问对象的 `__doc__` 按需查询 cdsFinder 文档并缓存：查询不排队
+  （`queue=False`）、超时 10 秒；实例忙或超时返回 `None` 且不缓存、下次访问重试；
+  服务端确认无文档（含用户过程与 `yc*` 函数）缓存为 `None`；`inspect.getdoc()`
+  可直接使用；
 - SKILL `alias(f ff)` 定义的名字可以直接调用：服务端会先把 alias 展开到目标函数再调用，
   位置参数与关键字参数都按原语义传递；Python 侧名字保持 `f`；
 - Python 关键字、非标识符或与代理方法冲突的名字用下标；
 - `variables` 的代理辅助接口统一以下划线开头：`_get()` / `_set()` / `_is_bound()`；
   因此 `variables.get` 等名字优先按 SKILL 符号解析；
-- 不提供 `function` / `variable` 成员枚举 API，也不提供对应的补全缓存。
+- 不提供 `function` / `variable` 成员枚举 API，也不提供成员补全缓存；
+  函数文档缓存随函数访问对象持有，没有单独的刷新接口。
 
 ## inst.namespace.<ns>：命名空间作用域
 

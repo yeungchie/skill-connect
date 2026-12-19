@@ -3,7 +3,7 @@
 from typing import TYPE_CHECKING, Any, cast
 
 from .._interfaces import InstanceLike
-from ..errors import NamespaceNotFound, UnboundVariable
+from ..errors import BusyError, NamespaceNotFound, SkillTimeout, UnboundVariable
 from ._common import (
     DEFAULT_NAMESPACE,
     MISSING,
@@ -21,23 +21,34 @@ if TYPE_CHECKING:
 class FunctionNamespace:
     """``inst.namespace().function``: exact SKILL names, no snake/camel conversion."""
 
-    __slots__ = ("_instance", "_namespace")
+    __slots__ = ("_instance", "_namespace", "_calls")
 
     _instance: InstanceLike
     _namespace: str
+    _calls: dict[str, "_FunctionCall"]
 
     def __init__(self, instance: InstanceLike, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
         object.__setattr__(self, "_namespace", str(namespace) or DEFAULT_NAMESPACE)
+        object.__setattr__(self, "_calls", {})
+
+    def _call(self, name: Any) -> "_FunctionCall":
+        text = _bound_name(name)
+        with _instance_guard(self._instance):
+            calls = object.__getattribute__(self, "_calls")
+            call = calls.get(text)
+            if call is None:
+                call = _FunctionCall(self._instance, text, namespace=self._namespace)
+                calls[text] = call
+            return call
 
     def __getattr__(self, name: str) -> "_FunctionCall":
         if name.startswith("_"):
             raise AttributeError(name)
-        return _FunctionCall(self._instance, name, namespace=self._namespace)
+        return self._call(name)
 
     def __getitem__(self, name: Any) -> "_FunctionCall":
-        text = _bound_name(name)
-        return _FunctionCall(self._instance, text, namespace=self._namespace)
+        return self._call(name)
 
     def __repr__(self) -> str:
         if self._namespace:
@@ -46,16 +57,40 @@ class FunctionNamespace:
 
 
 class _FunctionCall:
-    __slots__ = ("_instance", "_name", "_namespace")
+    __slots__ = ("_instance", "_name", "_namespace", "_doc")
 
     _instance: InstanceLike
     _name: str
     _namespace: str
+    _doc: Any
 
     def __init__(self, instance: InstanceLike, name: str, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
         object.__setattr__(self, "_name", name)
         object.__setattr__(self, "_namespace", str(namespace) or DEFAULT_NAMESPACE)
+        object.__setattr__(self, "_doc", MISSING)
+
+    @property
+    def __doc__(self) -> str | None:
+        """按需查询 cdsFinder 文档；忙或超时不缓存，下次访问重试。"""
+
+        with _instance_guard(self._instance):
+            cached = self._doc
+            if cached is not MISSING:
+                return cached
+            try:
+                text = self._instance._op(
+                    "function_help",
+                    name=self._name,
+                    namespace=self._namespace,
+                    queue=False,
+                    timeout=10.0,
+                )
+            except (BusyError, SkillTimeout):
+                return None
+            doc = (text.strip() or None) if isinstance(text, str) else None
+            self._doc = doc
+            return doc
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         return self._instance._op(

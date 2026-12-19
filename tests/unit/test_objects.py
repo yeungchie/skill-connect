@@ -1,9 +1,16 @@
+import inspect
+
 import pytest
 
 from skill_connect.errors import (
+    BusyError,
     DPLFormatError,
     NamespaceNotFound,
+    ProtocolError,
+    SessionGone,
     SkillError,
+    SkillTimeout,
+    TransportError,
     UnboundVariable,
 )
 from skill_connect.values import (
@@ -44,6 +51,8 @@ class FakeInstance:
         self.released: str | None = None
         self.fail_printself = False
         self.printself_value = "fake printself"
+        self.help_docs: dict[str, str] = {}
+        self.help_errors: list[Exception | None] = []
 
     def _op(self, op: str, **kwargs):
         self.calls.append((op, kwargs))
@@ -63,6 +72,17 @@ class FakeInstance:
             return True
         if op == "call":
             return ("call", kwargs["name"], kwargs["args"])
+        if op == "function_help":
+            if self.help_errors:
+                error = self.help_errors.pop(0)
+                if error is not None:
+                    raise error
+            key = (
+                f"{namespace}::{kwargs['name']}"
+                if namespace and namespace != "IL"
+                else kwargs["name"]
+            )
+            return self.help_docs.get(key, "")
         if op == "call_func":
             if kwargs["name"] == "printself":
                 if self.fail_printself:
@@ -403,6 +423,80 @@ def test_function_namespace_preserves_names_and_kwargs() -> None:
     assert hasattr(functions, "_refresh") is False
     with pytest.raises(AttributeError):
         assert functions._private is not None
+
+
+def test_function_namespace_reuses_calls_per_namespace() -> None:
+    instance = FakeInstance()
+    functions = FunctionNamespace(instance)
+    other = FunctionNamespace(instance, "ycGeom")
+
+    assert functions.foo is functions.foo
+    assert functions.foo is functions["foo"]
+    assert other.foo is other["foo"]
+    assert functions.foo is not other.foo
+
+
+def test_function_doc_fetches_and_caches_remote_help() -> None:
+    instance = FakeInstance()
+    instance.help_docs["dbCreateRect"] = "  Draws a rectangle.\n"
+    functions = FunctionNamespace(instance)
+
+    call = functions.dbCreateRect
+    assert call.__doc__ == "Draws a rectangle."
+    assert call.__doc__ == "Draws a rectangle."
+    assert inspect.getdoc(call) == "Draws a rectangle."
+    assert repr(call) == "Function('IL::dbCreateRect')"
+    help_calls = [(op, kwargs) for op, kwargs in instance.calls if op == "function_help"]
+    assert len(help_calls) == 1
+    assert help_calls[0][1]["namespace"] == "IL"
+    assert help_calls[0][1]["queue"] is False
+    assert help_calls[0][1]["timeout"] == 10.0
+
+
+def test_function_doc_caches_confirmed_missing_docs() -> None:
+    instance = FakeInstance()
+    instance.help_docs["blank"] = " \n\t"
+    functions = FunctionNamespace(instance)
+
+    assert functions.blank.__doc__ is None
+    assert functions.blank.__doc__ is None
+    assert functions.missing.__doc__ is None
+    assert functions.missing.__doc__ is None
+    assert sum(1 for op, _ in instance.calls if op == "function_help") == 2
+
+
+def test_function_doc_retries_after_busy_or_timeout() -> None:
+    instance = FakeInstance()
+    instance.help_docs["later"] = "Available later"
+    instance.help_errors[:] = [BusyError("busy"), SkillTimeout("timeout")]
+    call = FunctionNamespace(instance).later
+
+    assert call.__doc__ is None
+    assert call.__doc__ is None
+    assert call.__doc__ == "Available later"
+    assert call.__doc__ == "Available later"
+    assert sum(1 for op, _ in instance.calls if op == "function_help") == 3
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ProtocolError("bad protocol"),
+        SessionGone("gone"),
+        TransportError("transport lost"),
+    ],
+)
+def test_function_doc_propagates_transport_failures_without_caching(error: Exception) -> None:
+    instance = FakeInstance()
+    instance.help_docs["flaky"] = "Recovered docs"
+    instance.help_errors[:] = [error]
+    call = FunctionNamespace(instance).flaky
+
+    with pytest.raises(type(error)):
+        _ = call.__doc__
+
+    assert call.__doc__ == "Recovered docs"
+    assert sum(1 for op, _ in instance.calls if op == "function_help") == 2
 
 
 def test_variable_namespace() -> None:

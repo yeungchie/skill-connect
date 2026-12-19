@@ -15,6 +15,17 @@ let((t_dir)
 
 _OpsLast = nil
 
+procedure(_OpsHelpProbe(n_value "n")  ; -> int
+    ; 用于确认 help 对用户 procedure 返回空文档。
+    ;
+    ; **参数**
+    ;   n_value  (int) - 原样返回的整数
+    ;
+    ; **返回**
+    ;   (int) - 与输入相同
+    n_value
+)
+
 let((g_send g_target_ref)
     unwindProtect(
         progn(
@@ -374,6 +385,85 @@ let((g_send g_target_ref)
             )
             unless(equal(l_table["missing"] list(9))
                 error("ops: missing table list_append did not create the key")
+            )
+        )
+
+        ; function_help：内置 API 返回文档；缺失、用户过程与 yc* 函数返回空串；
+        ; 命名空间内缺失的函数不能回退到同名全局 API。
+        let((g_response g_value)
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_help\",\"name\":\"dbOpenCellViewByType\",\"namespace\":\"IL\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            when(funcall(g_reply_code g_response)
+                error("ops: function_help builtin failed")
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(stringp(g_value) && length(g_value) > 0
+                error("ops: function_help builtin must return docs")
+            )
+
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_help\",\"name\":\"_OpsNoSuchHelpProbe\",\"namespace\":\"IL\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            when(funcall(g_reply_code g_response)
+                error("ops: function_help missing failed")
+            )
+            unless(funcall(g_reply_value g_response) == ""
+                error("ops: function_help missing must return empty text")
+            )
+
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_help\",\"name\":\"_OpsHelpProbe\",\"namespace\":\"IL\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            when(funcall(g_reply_code g_response)
+                error("ops: function_help user failed")
+            )
+            unless(funcall(g_reply_value g_response) == ""
+                error("ops: function_help user procedure must return empty text")
+            )
+
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_help\",\"name\":\"dbOpenCellViewByType\",\"namespace\":\"ycGeom\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            when(funcall(g_reply_code g_response)
+                error("ops: function_help namespace failed")
+            )
+            unless(funcall(g_reply_value g_response) == ""
+                error("ops: function_help must not fall back to global API")
+            )
+
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_help\",\"name\":\"Point\",\"namespace\":\"ycGeom\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            when(funcall(g_reply_code g_response)
+                error("ops: function_help ycGeom failed")
+            )
+            unless(funcall(g_reply_value g_response) == ""
+                error("ops: function_help must ignore ycGeom functions")
+            )
+
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_help\",\"name\":\"Start\",\"namespace\":\"ycSkillConnect\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            when(funcall(g_reply_code g_response)
+                error("ops: function_help ycSkillConnect failed")
+            )
+            unless(funcall(g_reply_value g_response) == ""
+                error("ops: function_help must ignore ycSkillConnect functions")
+            )
+
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_help\",\"name\":\"Point\",\"namespace\":\"ycNoSuchHelpNs\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(funcall(g_reply_code g_response) == "NAMESPACE_NOT_FOUND"
+                error("ops: function_help missing namespace must report NAMESPACE_NOT_FOUND")
             )
         )
     )
