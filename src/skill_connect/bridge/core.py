@@ -16,6 +16,15 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from .. import _runtime, protocol, server_config, server_log
+from ..i18n import (
+    add_language_options,
+    detect_language,
+    finalize_parser,
+    parser_class,
+    prescan_language,
+    resolve_language,
+    strings_for,
+)
 
 VERSION = "0.1.0"
 WATCHDOG_INTERVAL = 1.0
@@ -576,43 +585,49 @@ def _as_int(value: Any) -> int | None:
         return None
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="skill-connect Bridge")
+def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
+    lang = lang or detect_language()
+    strings = strings_for(lang)
+    parser = parser_class(lang)(description=strings["bridge_description"])
     parser.add_argument(
         "--runtime-dir",
         default=None,
-        help="runtime directory (default: server.toml or per-user runtime)",
+        help=strings["runtime_dir_help"],
     )
     parser.add_argument(
         "--log-dir",
         default=None,
-        help="log root directory (default: ~/.skill-connect/logs)",
+        help=strings["log_dir_help"],
     )
     parser.add_argument(
         "--log-level",
         default=None,
-        help="log level: debug, info, warning, error, or off",
+        help=strings["log_level_help"],
     )
     parser.add_argument(
         "--log-max-bytes",
         type=int,
         default=None,
-        help="maximum size of each log file in bytes",
+        help=strings["log_max_bytes_help"],
     )
     parser.add_argument(
         "--no-group-read",
         dest="group_read",
         action="store_false",
         default=None,
-        help="make Bridge logs owner-only instead of group-readable",
+        help=strings["bridge_no_group_read"],
     )
+    add_language_options(parser, strings)
+    finalize_parser(parser, strings)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     config = server_config.load()
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    parser = build_parser(prescan_language(arguments))
+    args = parser.parse_args(arguments)
+    resolve_language(args, parser)
     runtime = server_config.pick(
         args.runtime_dir,
         "SKILL_CONNECT_RUNTIME_DIR",

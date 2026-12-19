@@ -17,6 +17,15 @@ from typing import TYPE_CHECKING, Any, Protocol
 from ._runtime import normalize_code
 from .convert import to_wire
 from .errors import SkillConnectError
+from .i18n import (
+    add_language_options,
+    detect_language,
+    finalize_parser,
+    parser_class,
+    prescan_language,
+    resolve_language,
+    strings_for,
+)
 from .values import SkillList, SkillTable
 
 if TYPE_CHECKING:
@@ -745,18 +754,18 @@ def _add_target_arguments(
     parser: argparse.ArgumentParser,
     *,
     bypass_config: bool,
+    strings: dict[str, str],
 ) -> None:
-    suffix = " (bypasses config file)" if bypass_config else ""
     target_group = parser.add_mutually_exclusive_group()
     target_group.add_argument(
         "--ssh-alias",
         default=None,
-        help=f"SSH host alias from ~/.ssh/config{suffix}",
+        help=strings["client_ssh_alias_bypass" if bypass_config else "client_ssh_alias"],
     )
     target_group.add_argument(
         "--host",
         default=None,
-        help=f"literal host name or address{suffix}",
+        help=strings["client_host_bypass" if bypass_config else "client_host"],
     )
 
 
@@ -764,240 +773,331 @@ def _add_client_target_arguments(
     parser: argparse.ArgumentParser,
     *,
     with_instance: bool,
+    strings: dict[str, str],
 ) -> None:
-    _add_target_arguments(parser, bypass_config=True)
-    parser.add_argument("--user", default=None, help="SSH user for --ssh-alias/--host")
+    _add_target_arguments(parser, bypass_config=True, strings=strings)
+    parser.add_argument("--user", default=None, help=strings["client_user_target"])
     if with_instance:
         instance_group = parser.add_mutually_exclusive_group()
         instance_group.add_argument(
             "--code",
             dest="code",
             default=None,
-            help="target instance code (overrides config)",
+            help=strings["client_target_code"],
         )
         instance_group.add_argument(
             "--label",
             default=None,
-            help="target instance label (overrides config)",
+            help=strings["client_target_label"],
         )
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
+    lang = lang or detect_language()
+    strings = strings_for(lang)
+    parsers: list[tuple[argparse.ArgumentParser, bool]] = []
+
+    def add_subparser(
+        parent_sub: Any,
+        name: str,
+        *,
+        help_key: str,
+        description_key: str,
+        subcommands: bool = False,
+    ) -> argparse.ArgumentParser:
+        child = parent_sub.add_parser(
+            name,
+            help=strings[help_key],
+            description=strings[description_key],
+        )
+        parsers.append((child, subcommands))
+        return child
+
+    parser = parser_class(lang)(
         prog="skill-connect",
-        description="Connect to SKILL instances and run commands.",
+        description=strings["client_description"],
     )
     parser.add_argument(
         "--config",
         default=None,
-        help="path to skill-connect.toml (default: search upward from current directory)",
+        help=strings["client_config"],
     )
     parser.add_argument(
         "--profile",
         default=None,
-        help="profile name in the config file (default: current.profile)",
+        help=strings["client_profile"],
     )
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", required=True, title=strings["commands"])
 
-    init_parser = sub.add_parser(
+    init_parser = add_subparser(
+        sub,
         "init",
-        help="create skill-connect.toml",
-        description="Create a skill-connect.toml config file.",
+        help_key="client_command_init",
+        description_key="client_init_description",
     )
     init_parser.add_argument(
         "directory",
         nargs="?",
         default=".",
-        help="directory in which to create skill-connect.toml (default: current directory)",
+        help=strings["client_init_directory"],
     )
-    _add_target_arguments(init_parser, bypass_config=False)
-    init_parser.add_argument("--user", default="", help="SSH user for the remote server")
-    init_parser.add_argument("--key", default=None, help="SSH private key path")
+    _add_target_arguments(init_parser, bypass_config=False, strings=strings)
+    init_parser.add_argument("--user", default="", help=strings["client_user_init"])
+    init_parser.add_argument("--key", default=None, help=strings["client_key"])
     init_parser.add_argument(
         "--local",
         action="store_true",
-        help="create a local-mode profile instead of SSH",
+        help=strings["client_local_init"],
     )
     init_parser.add_argument(
         "--force",
         action="store_true",
-        help="overwrite an existing skill-connect.toml",
+        help=strings["client_init_force"],
     )
 
-    sessions_parser = sub.add_parser(
+    sessions_parser = add_subparser(
+        sub,
         "sessions",
-        help="list live instances",
-        description="List live SKILL instances on the selected server.",
+        help_key="client_command_sessions",
+        description_key="client_sessions_description",
     )
-    _add_client_target_arguments(sessions_parser, with_instance=False)
-    sessions_parser.add_argument("--json", action="store_true", help="print instances as JSON")
+    _add_client_target_arguments(sessions_parser, with_instance=False, strings=strings)
+    sessions_parser.add_argument(
+        "--json",
+        action="store_true",
+        help=strings["client_sessions_json"],
+    )
 
-    exec_parser = sub.add_parser(
+    exec_parser = add_subparser(
+        sub,
         "exec",
-        help="execute SKILL in the selected instance",
-        description="Execute SKILL code in the selected instance.",
+        help_key="client_command_exec",
+        description_key="client_exec_description",
     )
     exec_parser.add_argument(
         "skill_code",
         metavar="SKILL_CODE",
-        help="SKILL expression or code to execute",
+        help=strings["client_exec_skill_code"],
     )
-    _add_client_target_arguments(exec_parser, with_instance=True)
+    _add_client_target_arguments(exec_parser, with_instance=True, strings=strings)
     exec_parser.add_argument(
         "--timeout",
         type=float,
         default=30.0,
-        help="execution timeout in seconds (default: 30)",
+        help=strings["client_exec_timeout"],
     )
     exec_parser.add_argument(
         "--no-queue",
         action="store_true",
-        help="reject immediately when the instance is busy instead of queuing",
+        help=strings["client_exec_no_queue"],
     )
     detail_group = exec_parser.add_mutually_exclusive_group()
-    detail_group.add_argument("--json", action="store_true", help="print detailed result as JSON")
+    detail_group.add_argument(
+        "--json",
+        action="store_true",
+        help=strings["client_exec_json"],
+    )
     detail_group.add_argument(
         "--verbose",
         action="store_true",
-        help="print detailed result information",
+        help=strings["client_exec_verbose"],
     )
     exec_parser.add_argument(
         "--output",
         default=None,
-        help="write the output to a file instead of stdout",
+        help=strings["client_exec_output"],
     )
     exec_parser.add_argument(
         "--trace",
         action="store_true",
-        help="print protocol trace frames to stderr",
+        help=strings["client_trace"],
     )
 
-    status_parser = sub.add_parser(
+    status_parser = add_subparser(
+        sub,
         "status",
-        help="show config and selection",
-        description="Show the effective configuration and selected instance.",
+        help_key="client_command_status",
+        description_key="client_status_description",
     )
-    _add_client_target_arguments(status_parser, with_instance=True)
-    status_parser.add_argument("--live", action="store_true", help="query instance liveness")
-    status_parser.add_argument("--json", action="store_true", help="print status as JSON")
+    _add_client_target_arguments(status_parser, with_instance=True, strings=strings)
+    status_parser.add_argument(
+        "--live",
+        action="store_true",
+        help=strings["client_status_live"],
+    )
+    status_parser.add_argument(
+        "--json",
+        action="store_true",
+        help=strings["client_status_json"],
+    )
 
-    busy_parser = sub.add_parser(
+    busy_parser = add_subparser(
+        sub,
         "busy",
-        help="query the selected instance",
-        description="Query whether the selected instance is busy.",
+        help_key="client_command_busy",
+        description_key="client_busy_description",
     )
-    _add_client_target_arguments(busy_parser, with_instance=True)
+    _add_client_target_arguments(busy_parser, with_instance=True, strings=strings)
     busy_parser.add_argument(
         "--timeout",
         type=float,
         default=1.0,
-        help="liveness probe timeout in seconds (default: 1)",
+        help=strings["client_busy_timeout"],
     )
-    busy_parser.add_argument("--json", action="store_true", help="print busy status as JSON")
+    busy_parser.add_argument(
+        "--json",
+        action="store_true",
+        help=strings["client_busy_json"],
+    )
 
-    query_parser = sub.add_parser(
+    query_parser = add_subparser(
+        sub,
         "query",
-        help="query a request receipt",
-        description="Query a request receipt by request ID.",
+        help_key="client_command_query",
+        description_key="client_query_description",
     )
-    query_parser.add_argument("request_id", help="request ID to look up")
-    _add_client_target_arguments(query_parser, with_instance=True)
-    query_parser.add_argument("--json", action="store_true", help="print the receipt as JSON")
+    query_parser.add_argument(
+        "request_id",
+        help=strings["client_query_request_id"],
+    )
+    _add_client_target_arguments(query_parser, with_instance=True, strings=strings)
+    query_parser.add_argument(
+        "--json",
+        action="store_true",
+        help=strings["client_query_json"],
+    )
     query_parser.add_argument(
         "--full",
         action="store_true",
-        help="print the full result value instead of a preview",
+        help=strings["client_query_full"],
     )
     query_parser.add_argument(
         "--output",
         default=None,
-        help="write the result value to a file instead of stdout",
+        help=strings["client_query_output"],
     )
     query_parser.add_argument(
         "--trace",
         action="store_true",
-        help="print protocol trace frames to stderr",
+        help=strings["client_trace"],
     )
 
-    config_parser = sub.add_parser(
+    config_parser = add_subparser(
+        sub,
         "config",
-        help="manage skill-connect.toml",
-        description="Manage profiles and instance selection in skill-connect.toml.",
+        help_key="client_command_config",
+        description_key="client_config_description",
+        subcommands=True,
     )
-    config_sub = config_parser.add_subparsers(dest="config_command", required=True)
+    config_sub = config_parser.add_subparsers(
+        dest="config_command",
+        required=True,
+        title=strings["commands"],
+    )
 
-    profile_parser = config_sub.add_parser(
+    profile_parser = add_subparser(
+        config_sub,
         "profile",
-        help="manage server profiles",
-        description="Manage server profiles in skill-connect.toml.",
+        help_key="client_command_profile",
+        description_key="client_profile_description",
+        subcommands=True,
     )
-    profile_sub = profile_parser.add_subparsers(dest="profile_command", required=True)
-    add_parser = profile_sub.add_parser(
+    profile_sub = profile_parser.add_subparsers(
+        dest="profile_command",
+        required=True,
+        title=strings["commands"],
+    )
+    add_parser = add_subparser(
+        profile_sub,
         "add",
-        help="add or replace a profile",
-        description="Add or replace a profile.",
+        help_key="client_profile_add_help",
+        description_key="client_profile_add_description",
     )
-    add_parser.add_argument("name", help="profile name")
-    _add_target_arguments(add_parser, bypass_config=False)
-    add_parser.add_argument("--user", default="", help="SSH user for this server")
-    add_parser.add_argument("--key", default=None, help="SSH private key path")
+    add_parser.add_argument("name", help=strings["client_profile_name"])
+    _add_target_arguments(add_parser, bypass_config=False, strings=strings)
+    add_parser.add_argument("--user", default="", help=strings["client_user_profile"])
+    add_parser.add_argument("--key", default=None, help=strings["client_key"])
     add_parser.add_argument(
         "--inline",
         type=int,
         default=None,
-        help="inline result budget in bytes (default: 256 KiB)",
+        help=strings["client_inline"],
     )
     add_parser.add_argument(
         "--chunk",
         type=int,
         default=None,
-        help="result chunk size in bytes (default: 64 KiB)",
+        help=strings["client_chunk"],
     )
     add_parser.add_argument(
         "--local",
         action="store_true",
-        help="use local transport instead of SSH",
+        help=strings["client_local_profile"],
     )
-    profile_sub.add_parser(
+    add_subparser(
+        profile_sub,
         "list",
-        help="list profiles",
-        description="List profiles.",
+        help_key="client_profile_list_help",
+        description_key="client_profile_list_description",
     )
-    remove_parser = profile_sub.add_parser(
+    remove_parser = add_subparser(
+        profile_sub,
         "remove",
-        help="remove a profile",
-        description="Remove a profile.",
+        help_key="client_profile_remove_help",
+        description_key="client_profile_remove_description",
     )
-    remove_parser.add_argument("name", help="profile name to remove")
-    use_parser = profile_sub.add_parser(
+    remove_parser.add_argument("name", help=strings["client_profile_remove_name"])
+    use_parser = add_subparser(
+        profile_sub,
         "use",
-        help="select the active profile",
-        description="Select the active profile.",
+        help_key="client_profile_use_help",
+        description_key="client_profile_use_description",
     )
-    use_parser.add_argument("name", help="profile name to activate")
+    use_parser.add_argument("name", help=strings["client_profile_use_name"])
 
-    instance_parser = config_sub.add_parser(
+    instance_parser = add_subparser(
+        config_sub,
         "instance",
-        help="manage the selected instance",
-        description="Manage the selected instance in skill-connect.toml.",
+        help_key="client_command_instance",
+        description_key="client_instance_description",
+        subcommands=True,
     )
-    instance_sub = instance_parser.add_subparsers(dest="instance_command", required=True)
-    use_parser = instance_sub.add_parser(
+    instance_sub = instance_parser.add_subparsers(
+        dest="instance_command",
+        required=True,
+        title=strings["commands"],
+    )
+    use_parser = add_subparser(
+        instance_sub,
         "use",
-        help="select the instance code for the current profile",
-        description="Select the instance code for the current profile.",
+        help_key="client_instance_use_help",
+        description_key="client_instance_use_description",
     )
-    use_parser.add_argument("code", help="instance code (hyphens are optional)")
-    instance_sub.add_parser(
+    use_parser.add_argument("code", help=strings["client_instance_code"])
+    add_subparser(
+        instance_sub,
         "clear",
-        help="clear the selected instance for the current profile",
-        description="Clear the selected instance for the current profile.",
+        help_key="client_instance_clear_help",
+        description_key="client_instance_clear_description",
     )
+
+    add_language_options(parser, strings)
+    finalize_parser(parser, strings, positional_title=strings["commands"])
+    for child, has_subcommands in parsers:
+        add_language_options(child, strings, suppress_default=True)
+        finalize_parser(
+            child,
+            strings,
+            positional_title=strings["commands"] if has_subcommands else strings["positional"],
+        )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    parser = build_parser(prescan_language(arguments))
+    args = parser.parse_args(arguments)
+    resolve_language(args, parser)
     try:
         if args.command == "init":
             return _cmd_init(args)

@@ -20,6 +20,15 @@ from typing import Any
 
 from . import PROTOCOL_VERSION, _runtime
 from . import __version__ as VERSION
+from .i18n import (
+    add_language_options,
+    detect_language,
+    finalize_parser,
+    parser_class,
+    prescan_language,
+    resolve_language,
+    strings_for,
+)
 
 MIN_PYTHON = (3, 12)
 ASSETS = Path(__file__).resolve().parent / "assets"
@@ -424,75 +433,105 @@ def status(prefix: Path) -> dict[str, Any]:
     }
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="python -m skill_connect.server",
-        description="Install or inspect the skill-connect server runtime.",
-    )
-    sub = parser.add_subparsers(dest="command", required=True)
+def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
+    lang = lang or detect_language()
+    strings = strings_for(lang)
+    parsers: list[argparse.ArgumentParser] = []
 
-    install_parser = sub.add_parser(
+    def add_subparser(
+        parent_sub: Any,
+        name: str,
+        *,
+        help_key: str,
+        description_key: str,
+    ) -> argparse.ArgumentParser:
+        child = parent_sub.add_parser(
+            name,
+            help=strings[help_key],
+            description=strings[description_key],
+        )
+        parsers.append(child)
+        return child
+
+    parser = parser_class(lang)(
+        prog="python -m skill_connect.server",
+        description=strings["server_description"],
+    )
+    sub = parser.add_subparsers(dest="command", required=True, title=strings["commands"])
+
+    install_parser = add_subparser(
+        sub,
         "install",
-        help="write run-python.sh and link the server shims (no code is copied)",
-        description="Write run-python.sh, create server.toml, and link the server shims.",
+        help_key="server_install_help",
+        description_key="server_install_description",
     )
     install_parser.add_argument(
         "--prefix",
         default="~/.skill-connect",
-        help="installation root (default: ~/.skill-connect)",
+        help=strings["server_prefix"],
     )
     install_parser.add_argument(
         "--python",
         default="auto",
-        help="interpreter path, or a version such as 3.12 to resolve through uv (default: auto)",
+        help=strings["server_python"],
     )
     install_parser.add_argument(
         "--uv-python",
         default=None,
-        help="run agent/bridge through `uv run --no-project --python <version> python` "
-        "instead of a fixed interpreter path",
+        help=strings["server_uv_python"],
     )
     install_parser.add_argument(
         "--print-ssh-hardening",
         action="store_true",
-        help="print an optional authorized_keys forced-command example (disabled by default)",
+        help=strings["server_print_ssh_hardening"],
     )
     install_parser.add_argument(
         "--no-group-read",
         dest="group_read",
         action="store_false",
-        help="keep server files private to the owner instead of group-readable",
+        help=strings["server_no_group_read"],
     )
     install_parser.add_argument(
         "--allow-bytecode-cache",
         dest="bytecode_cache",
         action="store_true",
-        help="allow Python to write __pycache__ next to server sources (disabled by default)",
+        help=strings["server_allow_bytecode_cache"],
     )
 
-    status_parser = sub.add_parser(
+    status_parser = add_subparser(
+        sub,
         "status",
-        help="show the configured entrypoint and links",
-        description="Show the configured entrypoint, links, and server config.",
+        help_key="server_status_help",
+        description_key="server_status_description",
     )
     status_parser.add_argument(
         "--prefix",
         default="~/.skill-connect",
-        help="installation root (default: ~/.skill-connect)",
+        help=strings["server_prefix"],
     )
 
-    sub.add_parser(
+    add_subparser(
+        sub,
         "path",
-        help="print the load() line for this checkout",
-        description="Print the SKILL load() line for this checkout.",
+        help_key="server_path_help",
+        description_key="server_path_description",
     )
+
+    add_language_options(parser, strings)
+    finalize_parser(parser, strings, positional_title=strings["commands"])
+    for child in parsers:
+        add_language_options(child, strings, suppress_default=True)
+        finalize_parser(child, strings, positional_title=strings["positional"])
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     if sys.version_info < MIN_PYTHON:
         raise SystemExit(f"run the installer with Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]} or newer")
-    args = build_parser().parse_args(argv)
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    parser = build_parser(prescan_language(arguments))
+    args = parser.parse_args(arguments)
+    resolve_language(args, parser)
     if args.command == "install":
         result = install(
             prefix=Path(args.prefix),

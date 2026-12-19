@@ -199,6 +199,10 @@ JSON。`--ssh-alias` 与 `--host` 互斥，`--code` 与 `--label` 互斥；显�
 配置文件。`init` 创建配置；`config profile add|list|remove|use` 管理服务器档案，
 `config instance use|clear` 管理当前实例选择。
 
+各 CLI 的帮助支持中英文自适应：只读取 `$LANG`，值以 `zh` 开头时显示中文，其他或
+未设置时显示英文；也可用互斥的 `--zh` / `--en` 强制指定，写在子命令前后均可。
+该开关只影响帮助文本与参数解析提示，不改变命令输出及 `--json` 结构。
+
 ## 文档
 
 `docs/deployment.md`（部署、日志与运行参数）、`docs/object-model.md`（类型映射）、
