@@ -13,7 +13,7 @@ from skill_connect.cli import (
     _read_config,
     main,
 )
-from skill_connect.errors import TransportError
+from skill_connect.errors import SessionGone, TransportError
 from skill_connect.result import BusyStatus, ErrorInfo, Result, SessionInfo
 from skill_connect.values.list import SkillList
 from skill_connect.values.table import SkillTable
@@ -405,6 +405,72 @@ def test_cli_exec_output_file_modes(
     assert captured.out == ""
     assert "wrote " in captured.err
     assert json.loads(json_output.read_text(encoding="utf-8"))["value"] == "abc"
+
+
+@pytest.mark.parametrize("mode", [[], ["--verbose"], ["--json"]])
+def test_cli_exec_materializes_live_result_before_closing_client(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: list[str],
+) -> None:
+    path = _prepare_exec_config(tmp_path)
+    closed = False
+    remote_reads = 0
+
+    class FakeLiveInstance:
+        def _op(self, op: str, args: tuple[object, ...] = (), **_kwargs: object) -> object:
+            nonlocal remote_reads
+            if closed:
+                raise SessionGone("instance is closed")
+            remote_reads += 1
+            if op == "list_len":
+                return 3
+            if op == "list_get":
+                return [1, 2, 3][int(args[0])]
+            if op == "list_slice":
+                start, stop, step = (int(item) for item in args)
+                return [1, 2, 3][start:stop:step]
+            raise AssertionError(op)
+
+        def _release(self, _ref: str, flush: bool = True) -> None:
+            assert flush
+
+    class FakeInstance:
+        def exec(self, code: str, *, timeout: float = 30.0, queue: bool = True) -> Result:
+            assert code == "x"
+            return Result(
+                status="ok",
+                value=SkillList(FakeLiveInstance(), ref_id="r_live"),
+                instance="ABCD-2345",
+                request_id="r_1",
+            )
+
+    class FakeClient:
+        def instance(self, code: str) -> FakeInstance:
+            assert code == "ABCD2345"
+            return FakeInstance()
+
+        def close(self) -> None:
+            nonlocal closed
+            closed = True
+
+    monkeypatch.setattr(cli, "_make_client", lambda config, profile: FakeClient())
+    capsys.readouterr()
+
+    assert main(["--config", str(path), "exec", *mode, "x"]) == 0
+    captured = capsys.readouterr()
+    assert closed is True
+    assert remote_reads > 0
+    if mode == ["--json"]:
+        assert captured.err == ""
+        assert json.loads(captured.out)["value"] == [1, 2, 3]
+    elif mode == ["--verbose"]:
+        assert captured.err == ""
+        assert captured.out.splitlines()[-1] == "[1, 2, 3]"
+    else:
+        assert captured.out == "[1, 2, 3]\n"
+        assert captured.err == ""
 
 
 def test_cli_exec_without_config_uses_ssh_alias_and_code(

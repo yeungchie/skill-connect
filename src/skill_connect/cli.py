@@ -515,6 +515,20 @@ def _cmd_exec(args: argparse.Namespace) -> int:
                 timeout=args.timeout,
                 queue=not args.no_queue,
             )
+            # 输出前必须在连接仍可用时物化活引用（SkillList/SkillTable/SkillObject），
+            # 否则 client.close() 后再读取远端引用会触发 instance is closed。
+            if args.json:
+                output_text = json.dumps(_result_payload(result), ensure_ascii=False)
+                output_stream = sys.stdout
+            elif args.verbose:
+                output_text = _verbose_result_text(result)
+                output_stream = sys.stdout if result.ok else sys.stderr
+            elif result.ok:
+                output_text = _result_value_text(result.value)
+                output_stream = sys.stdout
+            else:
+                output_text = None
+                output_stream = sys.stderr
         finally:
             client.close()
     except SkillConnectError as exc:
@@ -530,20 +544,11 @@ def _cmd_exec(args: argparse.Namespace) -> int:
             )
             return 2
         raise
-    if args.json:
-        payload = json.dumps(_result_payload(result), ensure_ascii=False)
-        _emit_text(payload, output=args.output)
-    elif args.verbose:
-        _emit_text(
-            _verbose_result_text(result),
-            output=args.output,
-            stream=sys.stdout if result.ok else sys.stderr,
-        )
-    elif result.ok:
-        _emit_text(_result_value_text(result.value), output=args.output)
-    else:
+    if output_text is None:
         message = result.error.message if result.error else result.status
         print(f"{result.status}: {message}", file=sys.stderr)
+    else:
+        _emit_text(output_text, output=args.output, stream=output_stream)
     if result.ok:
         return 0
     return 1
