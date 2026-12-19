@@ -45,7 +45,7 @@ def test_paramiko_rejects_proxyjump_before_connecting(monkeypatch: pytest.Monkey
     )
 
     with pytest.raises(TransportError, match="ProxyCommand or ProxyJump"):
-        paramiko_transport.ParamikoTransport("lab", alias=True, password="secret")
+        paramiko_transport.ParamikoTransport("lab", ssh_alias=True, password="secret")
 
 
 def test_paramiko_authentication_failure_mentions_mfa(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -195,7 +195,7 @@ def test_client_passes_server_alive_to_transport(monkeypatch: pytest.MonkeyPatch
             seen.update(kwargs)
 
     monkeypatch.setattr(client_module, "SSHTransport", FakeTransport)
-    client = Client.by_alias(
+    client = Client.by_ssh_alias(
         "eda-01",
         server_alive_interval=30,
         server_alive_count_max=12,
@@ -284,4 +284,4 @@ def test_client_rejects_option_like_alias() -> None:
     from skill_connect.client import Client
 
     with pytest.raises(TransportError, match="must not start"):
-        Client.by_alias("-oProxyCommand=echo")
+        Client.by_ssh_alias("-oProxyCommand=echo")

@@ -65,7 +65,7 @@ python -m pip install 'skill-connect[full]'
 
 ```bash
 skill-connect init . \
-  --alias eda-01 \
+  --ssh-alias eda-01 \
   --user virtuoso-user \
   --key ~/.ssh/id_ed25519
 ```
@@ -80,13 +80,13 @@ instance = ""
 
 [profiles.default]
 transport = "ssh"
-alias = "eda-01"
+ssh_alias = "eda-01"
 user = "virtuoso-user"
 auth = "key"
 key = "~/.ssh/id_ed25519"
 ```
 
-- `alias` 走 `~/.ssh/config` 的 Host 别名，`hostname` 直接使用地址，二者互斥；
+- `ssh_alias` 走 `~/.ssh/config` 的 Host 别名，`host` 直接使用地址，二者互斥；
 - `user` 是运行 Virtuoso 的服务端账号，不是客户端账号；
 - `inline` / `chunk` 调整结果内联预算（默认 256 KiB）与分块大小（默认 64 KiB）；
 - `server_alive_interval` / `server_alive_count_max` 控制 SSH 探活，默认 15 秒 × 8 次，
@@ -101,7 +101,7 @@ key = "~/.ssh/id_ed25519"
 多服务器与本机模式：
 
 ```bash
-skill-connect config profile add lab --alias eda-02 --user virtuoso-user
+skill-connect config profile add lab --ssh-alias eda-02 --user virtuoso-user
 skill-connect config profile use lab
 skill-connect init . --local
 ```
@@ -111,7 +111,7 @@ skill-connect init . --local
 ```python
 from skill_connect import Client
 
-with Client.by_alias("eda-01", user="virtuoso-user") as client:
+with Client.by_ssh_alias("eda-01", user="virtuoso-user") as client:
     client.check_connection()  # 主动确保并校验连接
 
     for session in client.sessions:
@@ -125,10 +125,10 @@ with Client.by_alias("eda-01", user="virtuoso-user") as client:
         print(inst.namespace().variable.cfg)
 ```
 
-构造入口是 `Client.by_alias()`、`Client.by_hostname()`、`Client.local()`；
+构造入口是 `Client.by_ssh_alias()`、`Client.by_host()`、`Client.local()`；
 `Client` 与 `Instance` 都支持 `with`。
 
-`Client.by_alias()` / `Client.by_hostname()` 创建时只保存配置，不建立 SSH；
+`Client.by_ssh_alias()` / `Client.by_host()` 创建时只保存配置，不建立 SSH；
 首次远程操作（`sessions`、`instance` 或其他 Client 级操作）时才懒建连。
 `client.check_connection(timeout=10.0)` 可主动校验：未连接时先建连并完成握手，
 再通过 `LIST` 做一次往返；成功返回 `None` 并保留连接，失败抛异常且不自动重连。

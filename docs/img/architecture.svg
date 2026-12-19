@@ -63,7 +63,7 @@
   <text class="body" x="80" y="207">Windows / Linux</text>
   <text class="body" x="80" y="229">Python 脚本：长连接</text>
   <text class="body" x="80" y="251">CLI：每次命令临时连接</text>
-  <text class="small" x="80" y="281">local / by_alias / by_hostname</text>
+  <text class="small" x="80" y="281">local / by_ssh_alias / by_host</text>
 
   <rect class="box transport" x="350" y="185" width="170" height="95" rx="12"/>
   <text class="box-title" x="370" y="213">SSH 传输</text>

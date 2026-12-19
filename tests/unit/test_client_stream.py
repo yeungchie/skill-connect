@@ -84,29 +84,29 @@ def test_client_requires_exactly_one_target_kind() -> None:
     with pytest.raises(TypeError):
         Client()
     with pytest.raises(TypeError):
-        Client(alias="eda7")
+        Client(ssh_alias="eda7")
     with pytest.raises(TypeError):
-        Client.by_alias("")
+        Client.by_ssh_alias("")
     with pytest.raises(TypeError):
-        Client.by_hostname("")
+        Client.by_host("")
 
 
-def test_client_keeps_alias_and_hostname_distinct() -> None:
-    by_alias = Client.by_alias("eda7")
-    by_hostname = Client.by_hostname("192.0.2.10")
+def test_client_keeps_ssh_alias_and_host_distinct() -> None:
+    by_ssh_alias = Client.by_ssh_alias("eda7")
+    by_host = Client.by_host("192.0.2.10")
 
-    assert by_alias.alias == "eda7"
-    assert by_alias.hostname is None
-    assert by_alias.is_local is False
-    assert by_hostname.alias is None
-    assert by_hostname.hostname == "192.0.2.10"
-    assert by_hostname.is_local is False
+    assert by_ssh_alias.ssh_alias == "eda7"
+    assert by_ssh_alias.host is None
+    assert by_ssh_alias.is_local is False
+    assert by_host.ssh_alias is None
+    assert by_host.host == "192.0.2.10"
+    assert by_host.is_local is False
 
 
 def test_client_factories_return_concrete_classes() -> None:
     assert isinstance(Client.local(), LocalClient)
-    assert isinstance(Client.by_alias("eda7"), RemoteClient)
-    assert isinstance(Client.by_hostname("192.0.2.10"), RemoteClient)
+    assert isinstance(Client.by_ssh_alias("eda7"), RemoteClient)
+    assert isinstance(Client.by_host("192.0.2.10"), RemoteClient)
     assert LocalClient.allow_multiple_instances is True
     assert RemoteClient.allow_multiple_instances is False
 
@@ -203,17 +203,17 @@ def test_instance_context_manager_closes_instance() -> None:
 
 
 def test_client_named_remote_constructors() -> None:
-    alias_client = Client.by_alias("eda7", user="B", inline=8192, chunk=32768)
-    hostname_client = Client.by_hostname("192.0.2.10", user="B", inline=8192, chunk=32768)
+    ssh_alias_client = Client.by_ssh_alias("eda7", user="B", inline=8192, chunk=32768)
+    host_client = Client.by_host("192.0.2.10", user="B", inline=8192, chunk=32768)
 
-    assert alias_client.alias == "eda7"
-    assert alias_client.user == "B"
-    assert alias_client.inline == 8192
-    assert alias_client.chunk == 32768
-    assert alias_client.is_local is False
-    assert hostname_client.hostname == "192.0.2.10"
-    assert hostname_client.chunk == 32768
-    assert hostname_client.is_local is False
+    assert ssh_alias_client.ssh_alias == "eda7"
+    assert ssh_alias_client.user == "B"
+    assert ssh_alias_client.inline == 8192
+    assert ssh_alias_client.chunk == 32768
+    assert ssh_alias_client.is_local is False
+    assert host_client.host == "192.0.2.10"
+    assert host_client.chunk == 32768
+    assert host_client.is_local is False
 
 
 def test_instance_gone_is_a_session_gone_subtype() -> None:

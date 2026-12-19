@@ -20,10 +20,10 @@ from skill_connect.values.table import SkillTable
 
 
 def test_cli_config_flow(tmp_path: Path) -> None:
-    assert main(["init", str(tmp_path), "--alias", "eda-01", "--user", "B"]) == 0
+    assert main(["init", str(tmp_path), "--ssh-alias", "eda-01", "--user", "B"]) == 0
     path = tmp_path / CONFIG_NAME
     assert path.is_file()
-    assert 'alias = "eda-01"' in path.read_text(encoding="utf-8")
+    assert 'ssh_alias = "eda-01"' in path.read_text(encoding="utf-8")
 
     assert main(["--config", str(path), "config", "profile", "list"]) == 0
     assert (
@@ -35,7 +35,7 @@ def test_cli_config_flow(tmp_path: Path) -> None:
                 "profile",
                 "add",
                 "other",
-                "--hostname",
+                "--host",
                 "192.0.2.10",
                 "--user",
                 "C",
@@ -55,7 +55,7 @@ def test_cli_config_flow(tmp_path: Path) -> None:
     assert "[profiles.other]" in text
     assert "inline = 8192" in text
     assert "chunk = 32768" in text
-    assert 'hostname = "192.0.2.10"' in text
+    assert 'host = "192.0.2.10"' in text
     assert 'instance = "ABCD-2345"' in text
 
 
@@ -95,21 +95,21 @@ def test_cli_profile_passes_ssh_options(monkeypatch: pytest.MonkeyPatch) -> None
 
     seen: dict[str, object] = {}
 
-    def fake_by_alias(alias: str, **kwargs: object) -> object:
-        seen["alias"] = alias
+    def fake_by_ssh_alias(ssh_alias: str, **kwargs: object) -> object:
+        seen["ssh_alias"] = ssh_alias
         seen.update(kwargs)
         return object()
 
     monkeypatch.setattr(
         client_module.Client,
-        "by_alias",
-        staticmethod(fake_by_alias),
+        "by_ssh_alias",
+        staticmethod(fake_by_ssh_alias),
     )
     config = {
         "current": {"profile": "lab"},
         "profiles": {
             "lab": {
-                "alias": "eda-01",
+                "ssh_alias": "eda-01",
                 "ssh_options": ["-o", "ServerAliveCountMax=30"],
                 "server_alive_interval": 30,
             }
@@ -118,15 +118,47 @@ def test_cli_profile_passes_ssh_options(monkeypatch: pytest.MonkeyPatch) -> None
 
     _make_client(config, None)
 
-    assert seen["alias"] == "eda-01"
+    assert seen["ssh_alias"] == "eda-01"
     assert seen["ssh_options"] == ["-o", "ServerAliveCountMax=30"]
     assert seen["server_alive_interval"] == 30
+
+
+def test_cli_profile_passes_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    from skill_connect import client as client_module
+
+    seen: dict[str, object] = {}
+
+    def fake_by_host(host: str, **kwargs: object) -> object:
+        seen["host"] = host
+        seen.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(client_module.Client, "by_host", staticmethod(fake_by_host))
+    config = {
+        "current": {"profile": "lab"},
+        "profiles": {"lab": {"host": "192.0.2.10", "user": "B"}},
+    }
+
+    _make_client(config, None)
+
+    assert seen["host"] == "192.0.2.10"
+    assert seen["user"] == "B"
+
+
+def test_cli_profile_rejects_both_ssh_alias_and_host() -> None:
+    config = {
+        "current": {"profile": "lab"},
+        "profiles": {"lab": {"ssh_alias": "eda-01", "host": "192.0.2.10"}},
+    }
+
+    with pytest.raises(cli.SkillConnectError, match="cannot set both 'ssh_alias' and 'host'"):
+        _make_client(config, None)
 
 
 def test_cli_rejects_non_list_ssh_options() -> None:
     config = {
         "current": {"profile": "lab"},
-        "profiles": {"lab": {"alias": "eda-01", "ssh_options": "-o Foo=bar"}},
+        "profiles": {"lab": {"ssh_alias": "eda-01", "ssh_options": "-o Foo=bar"}},
     }
 
     with pytest.raises(cli.SkillConnectError):
@@ -136,7 +168,7 @@ def test_cli_rejects_non_list_ssh_options() -> None:
 def test_cli_rejects_negative_server_alive() -> None:
     config = {
         "current": {"profile": "lab"},
-        "profiles": {"lab": {"alias": "eda-01", "server_alive_count_max": -1}},
+        "profiles": {"lab": {"ssh_alias": "eda-01", "server_alive_count_max": -1}},
     }
 
     with pytest.raises(cli.SkillConnectError):
@@ -527,12 +559,12 @@ def test_cli_exec_without_config_uses_ssh_alias_and_code(
 
     fake_client = FakeClient()
 
-    def fake_by_alias(alias: str, **kwargs: object) -> FakeClient:
-        calls["alias"] = alias
-        calls["alias_kwargs"] = kwargs
+    def fake_by_ssh_alias(ssh_alias: str, **kwargs: object) -> FakeClient:
+        calls["ssh_alias"] = ssh_alias
+        calls["ssh_alias_kwargs"] = kwargs
         return fake_client
 
-    monkeypatch.setattr(client_module.Client, "by_alias", staticmethod(fake_by_alias))
+    monkeypatch.setattr(client_module.Client, "by_ssh_alias", staticmethod(fake_by_ssh_alias))
     monkeypatch.setattr(
         cli,
         "_config_path",
@@ -557,8 +589,8 @@ def test_cli_exec_without_config_uses_ssh_alias_and_code(
     captured = capsys.readouterr()
     assert captured.out == "native\n"
     assert captured.err == ""
-    assert calls["alias"] == "eda7"
-    assert calls["alias_kwargs"] == {"user": "yeung"}
+    assert calls["ssh_alias"] == "eda7"
+    assert calls["ssh_alias_kwargs"] == {"user": "yeung"}
     assert calls["instance_code"] == "ABCD-2345"
     assert calls["instance_label"] is None
     assert calls["skill_code"] == "1 + 2"
@@ -586,12 +618,12 @@ def test_cli_exec_without_config_uses_host_and_label(
         def close(self) -> None:
             calls["closed"] = True
 
-    def fake_by_hostname(hostname: str, **kwargs: object) -> FakeClient:
-        calls["hostname"] = hostname
-        calls["hostname_kwargs"] = kwargs
+    def fake_by_host(host: str, **kwargs: object) -> FakeClient:
+        calls["host"] = host
+        calls["host_kwargs"] = kwargs
         return FakeClient()
 
-    monkeypatch.setattr(client_module.Client, "by_hostname", staticmethod(fake_by_hostname))
+    monkeypatch.setattr(client_module.Client, "by_host", staticmethod(fake_by_host))
 
     assert (
         main(
@@ -610,8 +642,8 @@ def test_cli_exec_without_config_uses_host_and_label(
     )
     captured = capsys.readouterr()
     assert captured.out == "7\n"
-    assert calls["hostname"] == "192.0.2.10"
-    assert calls["hostname_kwargs"] == {"user": "virtuoso-user"}
+    assert calls["host"] == "192.0.2.10"
+    assert calls["host_kwargs"] == {"user": "virtuoso-user"}
     assert calls["instance_code"] is None
     assert calls["instance_label"] == "main#123"
     assert calls["closed"] is True
@@ -633,12 +665,12 @@ def test_cli_sessions_without_config_uses_ssh_alias(
         def close(self) -> None:
             seen["closed"] = True
 
-    def fake_by_alias(alias: str, **kwargs: object) -> FakeClient:
-        seen["alias"] = alias
+    def fake_by_ssh_alias(ssh_alias: str, **kwargs: object) -> FakeClient:
+        seen["ssh_alias"] = ssh_alias
         seen["kwargs"] = kwargs
         return FakeClient()
 
-    monkeypatch.setattr(client_module.Client, "by_alias", staticmethod(fake_by_alias))
+    monkeypatch.setattr(client_module.Client, "by_ssh_alias", staticmethod(fake_by_ssh_alias))
     monkeypatch.setattr(
         cli,
         "_config_path",
@@ -648,7 +680,7 @@ def test_cli_sessions_without_config_uses_ssh_alias(
     assert main(["sessions", "--ssh-alias", "eda7", "--user", "yeung", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload[0]["code"] == "ABCD2345"
-    assert seen["alias"] == "eda7"
+    assert seen["ssh_alias"] == "eda7"
     assert seen["kwargs"] == {"user": "yeung"}
     assert seen["closed"] is True
 
@@ -677,7 +709,7 @@ def test_cli_busy_without_config_uses_host_and_code(
 
     monkeypatch.setattr(
         client_module.Client,
-        "by_hostname",
+        "by_host",
         staticmethod(lambda host, **kwargs: FakeClient()),
     )
 
@@ -719,8 +751,8 @@ def test_cli_status_live_without_config(
 
     monkeypatch.setattr(
         client_module.Client,
-        "by_alias",
-        staticmethod(lambda alias, **kwargs: FakeClient()),
+        "by_ssh_alias",
+        staticmethod(lambda ssh_alias, **kwargs: FakeClient()),
     )
 
     assert (

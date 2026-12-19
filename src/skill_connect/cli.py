@@ -71,8 +71,8 @@ def _write_config(path: Path, document: "tomlkit.TOMLDocument") -> None:
 
 
 def _template(
-    alias: str | None,
-    hostname: str | None,
+    ssh_alias: str | None,
+    host: str | None,
     user: str,
     key: str | None,
     local: bool,
@@ -86,8 +86,8 @@ def _template(
         f'transport = "{"local" if local else "ssh"}"',
     ]
     if not local:
-        # 配置里保留用户显式选择的类型，不在模板阶段猜测 alias/hostname。
-        target = f'alias = "{alias}"' if alias else f'hostname = "{hostname}"'
+        # 配置里保留用户显式选择的类型，不在模板阶段猜测 ssh_alias/host。
+        target = f'ssh_alias = "{ssh_alias}"' if ssh_alias else f'host = "{host}"'
         lines += [
             target,
             f'user = "{user}"',
@@ -107,11 +107,6 @@ def _make_client(config: dict[str, Any], profile_name: str | None) -> "Client":
     profile = profiles.get(name)
     if not profile:
         raise SkillConnectError(f"profile not found: {name}")
-    # 旧配置的 host 无法判断是别名还是地址，要求用户显式迁移。
-    if "host" in profile:
-        raise SkillConnectError(
-            f"profile {name!r} uses ambiguous 'host'; replace it with 'alias' or 'hostname'"
-        )
     if profile.get("transport") == "local":
         from .client import Client
 
@@ -145,14 +140,16 @@ def _make_client(config: dict[str, Any], profile_name: str | None) -> "Client":
         "inline": profile.get("inline"),
         "chunk": profile.get("chunk"),
     }
-    # alias/hostname 在配置里互斥，分别走对应的构造工厂，避免组合参数。
-    alias = profile.get("alias")
-    if alias is not None:
-        return Client.by_alias(alias, **options)
-    hostname = profile.get("hostname")
-    if hostname is not None:
-        return Client.by_hostname(hostname, **options)
-    raise SkillConnectError(f"profile {name!r} needs 'alias' or 'hostname'")
+    # ssh_alias/host 在配置里互斥，分别走对应的构造工厂，避免组合参数。
+    ssh_alias = profile.get("ssh_alias")
+    host = profile.get("host")
+    if ssh_alias is not None and host is not None:
+        raise SkillConnectError(f"profile {name!r} cannot set both 'ssh_alias' and 'host'")
+    if ssh_alias is not None:
+        return Client.by_ssh_alias(ssh_alias, **options)
+    if host is not None:
+        return Client.by_host(host, **options)
+    raise SkillConnectError(f"profile {name!r} needs 'ssh_alias' or 'host'")
 
 
 def _client_from_target(
@@ -165,9 +162,9 @@ def _client_from_target(
     if ssh_alias is not None and host is not None:
         raise SkillConnectError("pass either --ssh-alias or --host, not both")
     if ssh_alias is not None:
-        return Client.by_alias(ssh_alias, user=user)
+        return Client.by_ssh_alias(ssh_alias, user=user)
     if host is not None:
-        return Client.by_hostname(host, user=user)
+        return Client.by_host(host, user=user)
     raise SkillConnectError("pass --ssh-alias or --host")
 
 
@@ -450,18 +447,18 @@ def _verbose_exception_text(exc: SkillConnectError, instance: str | None) -> str
 
 
 def _cmd_init(args: argparse.Namespace) -> int:
-    # 目标类型必须显式指定，避免生成无法判断 alias/hostname 的配置。
-    if args.local and (args.alias or args.hostname):
-        raise SkillConnectError("--local cannot be combined with --alias or --hostname")
-    if not args.local and not (args.alias or args.hostname):
-        raise SkillConnectError("pass --alias, --hostname, or --local")
+    # 目标类型必须显式指定，避免生成无法判断 ssh_alias/host 的配置。
+    if args.local and (args.ssh_alias or args.host):
+        raise SkillConnectError("--local cannot be combined with --ssh-alias or --host")
+    if not args.local and not (args.ssh_alias or args.host):
+        raise SkillConnectError("pass --ssh-alias, --host, or --local")
     directory = Path(args.directory).expanduser().resolve()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / CONFIG_NAME
     if path.exists() and not args.force:
         raise SkillConnectError(f"{path} already exists; pass --force to overwrite")
     path.write_text(
-        _template(args.alias, args.hostname, args.user, args.key, args.local),
+        _template(args.ssh_alias, args.host, args.user, args.key, args.local),
         encoding="utf-8",
         newline="\n",
     )
@@ -585,7 +582,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         payload = {
             "config": str(path),
             "profile": profile_name,
-            "host": profile.get("alias") or profile.get("hostname") or "",
+            "host": profile.get("ssh_alias") or profile.get("host") or "",
             "user": profile.get("user", ""),
             "instance": args.code or args.label or current.get("instance", ""),
         }
@@ -699,16 +696,16 @@ def _cmd_config(args: argparse.Namespace) -> int:
             profiles = {}
             document["profiles"] = profiles
         if args.profile_command == "add":
-            # 与 init 保持同一规则：alias / hostname / local 三选一。
-            if args.local and (args.alias or args.hostname):
-                raise SkillConnectError("--local cannot be combined with --alias or --hostname")
-            if not args.local and not (args.alias or args.hostname):
-                raise SkillConnectError("pass --alias, --hostname, or --local")
+            # 与 init 保持同一规则：ssh_alias / host / local 三选一。
+            if args.local and (args.ssh_alias or args.host):
+                raise SkillConnectError("--local cannot be combined with --ssh-alias or --host")
+            if not args.local and not (args.ssh_alias or args.host):
+                raise SkillConnectError("pass --ssh-alias, --host, or --local")
             target = (
                 {}
                 if args.local
                 else {
-                    ("alias" if args.alias else "hostname"): args.alias or args.hostname,
+                    ("ssh_alias" if args.ssh_alias else "host"): args.ssh_alias or args.host,
                     "user": args.user,
                 }
             )
@@ -744,23 +741,31 @@ def _cmd_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_target_arguments(
+    parser: argparse.ArgumentParser,
+    *,
+    bypass_config: bool,
+) -> None:
+    suffix = " (bypasses config file)" if bypass_config else ""
+    target_group = parser.add_mutually_exclusive_group()
+    target_group.add_argument(
+        "--ssh-alias",
+        default=None,
+        help=f"SSH host alias from ~/.ssh/config{suffix}",
+    )
+    target_group.add_argument(
+        "--host",
+        default=None,
+        help=f"literal host name or address{suffix}",
+    )
+
+
 def _add_client_target_arguments(
     parser: argparse.ArgumentParser,
     *,
     with_instance: bool,
 ) -> None:
-    target_group = parser.add_mutually_exclusive_group()
-    target_group.add_argument(
-        "--ssh-alias",
-        default=None,
-        help="SSH host alias from ~/.ssh/config (bypasses config file)",
-    )
-    target_group.add_argument(
-        "--host",
-        dest="host",
-        default=None,
-        help="literal host name or address (bypasses config file)",
-    )
+    _add_target_arguments(parser, bypass_config=True)
     parser.add_argument("--user", default=None, help="SSH user for --ssh-alias/--host")
     if with_instance:
         instance_group = parser.add_mutually_exclusive_group()
@@ -805,9 +810,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=".",
         help="directory in which to create skill-connect.toml (default: current directory)",
     )
-    init_target = init_parser.add_mutually_exclusive_group()
-    init_target.add_argument("--alias", default=None, help="Host alias from ~/.ssh/config")
-    init_target.add_argument("--hostname", default=None, help="literal host name or address")
+    _add_target_arguments(init_parser, bypass_config=False)
     init_parser.add_argument("--user", default="", help="SSH user for the remote server")
     init_parser.add_argument("--key", default=None, help="SSH private key path")
     init_parser.add_argument(
@@ -935,9 +938,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Add or replace a profile.",
     )
     add_parser.add_argument("name", help="profile name")
-    add_target = add_parser.add_mutually_exclusive_group()
-    add_target.add_argument("--alias", default=None, help="Host alias from ~/.ssh/config")
-    add_target.add_argument("--hostname", default=None, help="literal host name or address")
+    _add_target_arguments(add_parser, bypass_config=False)
     add_parser.add_argument("--user", default="", help="SSH user for this server")
     add_parser.add_argument("--key", default=None, help="SSH private key path")
     add_parser.add_argument(

@@ -125,7 +125,7 @@ class ParamikoTransport:
         self,
         destination: str,
         *,
-        alias: bool = False,
+        ssh_alias: bool = False,
         user: str | None = None,
         password: str | None = None,
         key: str | None = None,
@@ -156,10 +156,10 @@ class ParamikoTransport:
                 "use public-key authentication with the system ssh client"
             )
         interval, _ = _validate_server_alive(server_alive_interval, None)
-        target = _resolve_alias(destination) if alias else _AliasTarget(destination)
+        target = _resolve_alias(destination) if ssh_alias else _AliasTarget(destination)
         if target.proxy:
             raise TransportError(
-                f"alias {destination!r} uses {target.proxy}; "
+                f"ssh_alias {destination!r} uses {target.proxy}; "
                 "Paramiko cannot use ProxyCommand or ProxyJump, "
                 "use public-key authentication with the system ssh client"
             )
@@ -210,7 +210,11 @@ class ParamikoTransport:
         except Exception as exc:  # noqa: BLE001 - optional backend boundary
             self.client.close()
             # 别名写错时通常只剩 DNS 报错，补一句配置位置提示。
-            hint = f"; check that {destination!r} is a Host alias in ~/.ssh/config" if alias else ""
+            hint = (
+                f"; check that {destination!r} is a Host alias in ~/.ssh/config"
+                if ssh_alias
+                else ""
+            )
             hint += _authentication_hint(paramiko, exc)
             raise TransportError(f"paramiko connection failed: {exc}{hint}") from exc
 
