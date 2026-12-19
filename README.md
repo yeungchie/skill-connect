@@ -184,7 +184,19 @@ skill-connect busy
 skill-connect status --live
 ```
 
-`skill-connect exec` 用于原始 SKILL 调试，日常操作建议写 Python 脚本。
+`skill-connect.toml` 只是提供默认值的可选配置；不创建配置文件时，也可以通过
+`--ssh-alias` / `--host`（与 `--user`）以及 `--code` / `--label` 直接指定目标：
+
+```bash
+skill-connect sessions --ssh-alias eda-01 --user virtuoso-user
+skill-connect exec --ssh-alias eda-01 --user virtuoso-user --code 7K4M-2XQ9 '1 + 2'
+skill-connect exec --host 192.0.2.10 --user virtuoso-user --label 'main#123' --verbose '1 + 2'
+skill-connect busy --ssh-alias eda-01 --user virtuoso-user --code 7K4M-2XQ9
+```
+
+`exec` 默认只输出结果本身；`--verbose` 分多行输出执行详情，`--json` 输出结构化详情
+JSON。`--ssh-alias` 与 `--host` 互斥，`--code` 与 `--label` 互斥；显式目标参数会绕过
+配置文件。`server` / `instance` 管理命令仍使用配置文件。
 
 ## 文档
 

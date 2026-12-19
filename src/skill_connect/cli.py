@@ -1,7 +1,8 @@
 """Command line interface.
 
 The CLI is deliberately stateless: every command is a fresh process, reads the
-nearest ``skill-connect.toml`` and opens one SSH connection when needed.
+nearest ``skill-connect.toml`` when no explicit target is given, and opens one
+SSH connection when needed.
 """
 
 import argparse
@@ -13,6 +14,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+from ._runtime import normalize_code
 from .convert import to_wire
 from .errors import SkillConnectError
 from .values import SkillList, SkillTable
@@ -21,7 +23,7 @@ if TYPE_CHECKING:
     import tomlkit
 
     from .client import Client
-    from .result import Result
+    from .result import ErrorInfo, Result
 
 CONFIG_NAME = "skill-connect.toml"
 
@@ -153,13 +155,60 @@ def _make_client(config: dict[str, Any], profile_name: str | None) -> "Client":
     raise SkillConnectError(f"profile {name!r} needs 'alias' or 'hostname'")
 
 
-def _current_instance(config: dict[str, Any], explicit: str | None) -> str:
-    instance = explicit or (config.get("current") or {}).get("instance")
-    if not instance:
+def _client_from_target(
+    ssh_alias: str | None,
+    host: str | None,
+    user: str | None,
+) -> "Client":
+    from .client import Client
+
+    if ssh_alias is not None and host is not None:
+        raise SkillConnectError("pass either --ssh-alias or --host, not both")
+    if ssh_alias is not None:
+        return Client.by_alias(ssh_alias, user=user)
+    if host is not None:
+        return Client.by_hostname(host, user=user)
+    raise SkillConnectError("pass --ssh-alias or --host")
+
+
+def _resolve_client(
+    args: argparse.Namespace,
+) -> tuple["Client", dict[str, Any] | None, Path | None]:
+    ssh_alias = getattr(args, "ssh_alias", None)
+    host = getattr(args, "host", None)
+    user = getattr(args, "user", None)
+    if ssh_alias is not None or host is not None:
+        return _client_from_target(ssh_alias, host, user), None, None
+    if user is not None:
+        raise SkillConnectError("--user requires --ssh-alias or --host")
+    path = _config_path(args.config)
+    if path is None:
         raise SkillConnectError(
-            "no instance selected; run skill-connect instance use <code> or pass --instance"
+            f"{CONFIG_NAME} not found; pass --ssh-alias or --host (with --code/--label), "
+            "or run skill-connect init ."
         )
-    return str(instance)
+    config = _read_config(path)
+    return _make_client(config, args.profile), config, path
+
+
+def _select_instance(
+    args: argparse.Namespace,
+    config: dict[str, Any] | None,
+) -> tuple[str | None, str | None]:
+    code = getattr(args, "code", None)
+    label = getattr(args, "label", None)
+    if code is not None and label is not None:
+        raise SkillConnectError("pass either --code or --label, not both")
+    if code is not None:
+        return str(code), None
+    if label is not None:
+        return None, str(label)
+    if config is not None:
+        selected = (config.get("current") or {}).get("instance")
+        if selected:
+            return str(selected), None
+    suffix = " or run skill-connect instance use <code>" if config is not None else ""
+    raise SkillConnectError(f"no instance selected; pass --code or --label{suffix}")
 
 
 def _short_repr(value: Any, limit: int = 120) -> str:
@@ -227,11 +276,7 @@ def _materialize_wire(value: Any, *, seen: set[object] | None = None, depth: int
 
 
 def _print_value(value: Any, *, full: bool, output: str | None) -> None:
-    text = (
-        value
-        if isinstance(value, str)
-        else json.dumps(_materialize_wire(value), ensure_ascii=False)
-    )
+    text = _result_value_text(value)
     if output:
         path = Path(output).expanduser()
         path.write_text(text, encoding="utf-8", newline="\n")
@@ -241,6 +286,21 @@ def _print_value(value: Any, *, full: bool, output: str | None) -> None:
         print(text)
         return
     print(_preview(value))
+
+
+def _result_value_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    return json.dumps(_materialize_wire(value), ensure_ascii=False)
+
+
+def _emit_text(text: str, *, output: str | None, stream: Any = None) -> None:
+    if output:
+        path = Path(output).expanduser()
+        path.write_text(text, encoding="utf-8", newline="\n")
+        print(f"wrote {path}", file=sys.stderr)
+        return
+    print(text, file=sys.stdout if stream is None else stream)
 
 
 def _trace_frame(frame: dict[str, Any]) -> None:
@@ -281,6 +341,114 @@ def _print_result_value(result: "Result", *, full: bool, output: str | None) -> 
     _print_value(result.value, full=full, output=output)
 
 
+def _error_payload(error: "ErrorInfo") -> dict[str, Any]:
+    return {
+        "code": error.code,
+        "message": error.message,
+        "repr": error.repr,
+        "details": error.details,
+        "request_id": error.request_id,
+        "retryable": error.retryable,
+    }
+
+
+def _result_payload(result: "Result") -> dict[str, Any]:
+    return {
+        "ok": result.ok,
+        "status": result.status,
+        "value": _materialize_wire(result.value) if result.error is None else None,
+        "error": _error_payload(result.error) if result.error is not None else None,
+        "instance": result.instance,
+        "request_id": result.request_id,
+        "queue_ms": result.queue_ms,
+        "exec_ms": result.exec_ms,
+        "transfer_ms": result.transfer_ms,
+        "duration_ms": result.duration_ms,
+        "executed": result.executed,
+        "chunked": result.chunked,
+        "retryable": result.retryable,
+    }
+
+
+def _exception_payload(exc: SkillConnectError, instance: str | None) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "status": "error",
+        "value": None,
+        "error": {
+            "code": exc.code,
+            "message": exc.message,
+            "repr": "",
+            "details": exc.details,
+            "request_id": exc.request_id,
+            "retryable": exc.retryable,
+        },
+        "instance": instance,
+        "request_id": exc.request_id,
+        "queue_ms": 0,
+        "exec_ms": 0,
+        "transfer_ms": 0,
+        "duration_ms": 0,
+        "executed": False,
+        "chunked": False,
+        "retryable": exc.retryable,
+    }
+
+
+def _verbose_result_text(result: "Result") -> str:
+    lines = [
+        f"ok: {str(result.ok).lower()}",
+        f"status: {result.status}",
+        f"instance: {result.instance or ''}",
+        f"request_id: {result.request_id or ''}",
+        f"queue_ms: {result.queue_ms}",
+        f"exec_ms: {result.exec_ms}",
+        f"transfer_ms: {result.transfer_ms}",
+        f"duration_ms: {result.duration_ms}",
+        f"executed: {str(result.executed).lower()}",
+        f"chunked: {str(result.chunked).lower()}",
+        f"retryable: {str(result.retryable).lower()}",
+    ]
+    if result.error is not None:
+        lines.extend(
+            [
+                f"error.code: {result.error.code}",
+                f"error.message: {result.error.message}",
+                f"error.repr: {result.error.repr}",
+                f"error.details: {json.dumps(result.error.details, ensure_ascii=False)}",
+                f"error.request_id: {result.error.request_id or ''}",
+                f"error.retryable: {str(result.error.retryable).lower()}",
+            ]
+        )
+    else:
+        lines.extend(["value:", _result_value_text(result.value)])
+    return "\n".join(lines)
+
+
+def _verbose_exception_text(exc: SkillConnectError, instance: str | None) -> str:
+    return "\n".join(
+        [
+            "ok: false",
+            "status: error",
+            f"instance: {instance or ''}",
+            f"request_id: {exc.request_id or ''}",
+            "queue_ms: 0",
+            "exec_ms: 0",
+            "transfer_ms: 0",
+            "duration_ms: 0",
+            "executed: false",
+            "chunked: false",
+            f"retryable: {str(exc.retryable).lower()}",
+            f"error.code: {exc.code}",
+            f"error.message: {exc.message}",
+            "error.repr: ",
+            f"error.details: {json.dumps(exc.details, ensure_ascii=False)}",
+            f"error.request_id: {exc.request_id or ''}",
+            f"error.retryable: {str(exc.retryable).lower()}",
+        ]
+    )
+
+
 def _cmd_init(args: argparse.Namespace) -> int:
     # 目标类型必须显式指定，避免生成无法判断 alias/hostname 的配置。
     if args.local and (args.alias or args.hostname):
@@ -302,11 +470,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
 
 def _cmd_sessions(args: argparse.Namespace) -> int:
-    path = _config_path(args.config)
-    if path is None:
-        raise SkillConnectError(f"{CONFIG_NAME} not found; run skill-connect init .")
-    config = _read_config(path)
-    client = _make_client(config, args.profile)
+    client, _, _ = _resolve_client(args)
     try:
         sessions = client.sessions
     finally:
@@ -338,25 +502,45 @@ def _cmd_sessions(args: argparse.Namespace) -> int:
 
 
 def _cmd_exec(args: argparse.Namespace) -> int:
-    path = _config_path(args.config)
-    if path is None:
-        raise SkillConnectError(f"{CONFIG_NAME} not found; run skill-connect init .")
-    config = _read_config(path)
-    instance = _current_instance(config, args.instance)
-    client = _make_client(config, args.profile)
-    _install_trace(client, args.trace)
+    instance: str | None = None
     try:
-        result = client.instance(instance).exec(
-            args.code,
-            timeout=args.timeout,
-            queue=not args.no_queue,
-        )
-    finally:
-        client.close()
+        client, config, _ = _resolve_client(args)
+        _install_trace(client, args.trace)
+        try:
+            code, label = _select_instance(args, config)
+            instance = code or label
+            handle = client.instance(code) if code is not None else client.instance(label=label)
+            result = handle.exec(
+                args.skill_code,
+                timeout=args.timeout,
+                queue=not args.no_queue,
+            )
+        finally:
+            client.close()
+    except SkillConnectError as exc:
+        if args.json:
+            payload = json.dumps(_exception_payload(exc, instance), ensure_ascii=False)
+            _emit_text(payload, output=args.output)
+            return 2
+        if args.verbose:
+            _emit_text(
+                _verbose_exception_text(exc, instance),
+                output=args.output,
+                stream=sys.stderr,
+            )
+            return 2
+        raise
     if args.json:
-        _print_json_result(result)
+        payload = json.dumps(_result_payload(result), ensure_ascii=False)
+        _emit_text(payload, output=args.output)
+    elif args.verbose:
+        _emit_text(
+            _verbose_result_text(result),
+            output=args.output,
+            stream=sys.stdout if result.ok else sys.stderr,
+        )
     elif result.ok:
-        _print_value(result.value, full=args.full, output=args.output)
+        _emit_text(_result_value_text(result.value), output=args.output)
     else:
         message = result.error.message if result.error else result.status
         print(f"{result.status}: {message}", file=sys.stderr)
@@ -366,31 +550,72 @@ def _cmd_exec(args: argparse.Namespace) -> int:
 
 
 def _cmd_status(args: argparse.Namespace) -> int:
-    path = _config_path(args.config)
-    if path is None:
-        print(f"{CONFIG_NAME}: not found")
-        return 1
-    config = _read_config(path)
-    current = config.get("current") or {}
-    profile_name = current.get("profile", "")
-    instance = current.get("instance", "")
-    profiles = config.get("profiles") or {}
-    profile = profiles.get(profile_name) or {}
-    host = profile.get("alias") or profile.get("hostname") or ""
-    payload: dict[str, Any] = {
-        "config": str(path),
-        "profile": profile_name,
-        "host": host,
-        "user": profile.get("user", ""),
-        "instance": instance,
-    }
+    ssh_alias = getattr(args, "ssh_alias", None)
+    host = getattr(args, "host", None)
+    user = getattr(args, "user", None)
+    explicit_target = ssh_alias is not None or host is not None
+    config: dict[str, Any] | None = None
+    if explicit_target:
+        if ssh_alias is not None and host is not None:
+            raise SkillConnectError("pass either --ssh-alias or --host, not both")
+        payload = {
+            "config": "",
+            "profile": "",
+            "host": ssh_alias or host or "",
+            "user": user or "",
+            "instance": args.code or args.label or "",
+        }
+    else:
+        if user is not None:
+            raise SkillConnectError("--user requires --ssh-alias or --host")
+        path = _config_path(args.config)
+        if path is None:
+            print(f"{CONFIG_NAME}: not found")
+            return 1
+        config = _read_config(path)
+        current = config.get("current") or {}
+        profile_name = current.get("profile", "")
+        profiles = config.get("profiles") or {}
+        profile = profiles.get(profile_name) or {}
+        payload = {
+            "config": str(path),
+            "profile": profile_name,
+            "host": profile.get("alias") or profile.get("hostname") or "",
+            "user": profile.get("user", ""),
+            "instance": args.code or args.label or current.get("instance", ""),
+        }
     status = 0
     if args.live:
-        client = _make_client(config, args.profile)
         try:
-            sessions = client.sessions
-            selected = next((item for item in sessions if item.code == instance), None)
-            if instance:
+            if explicit_target:
+                client = _client_from_target(ssh_alias, host, user)
+            else:
+                assert config is not None
+                client = _make_client(config, args.profile)
+            try:
+                sessions = client.sessions
+            finally:
+                client.close()
+            if args.code is not None:
+                wanted = normalize_code(args.code)
+                selected = next((item for item in sessions if item.code == wanted), None)
+            elif args.label is not None:
+                selected = next((item for item in sessions if item.label == args.label), None)
+            else:
+                selected_instance = payload["instance"]
+                selected = (
+                    next(
+                        (
+                            item
+                            for item in sessions
+                            if item.code == normalize_code(selected_instance)
+                        ),
+                        None,
+                    )
+                    if selected_instance
+                    else None
+                )
+            if payload["instance"]:
                 payload["live"] = "alive" if selected else "missing"
                 payload["selected"] = bool(selected)
             else:
@@ -399,8 +624,6 @@ def _cmd_status(args: argparse.Namespace) -> int:
             payload["live"] = "unreachable"
             payload["error"] = str(exc)
             status = 1
-        finally:
-            client.close()
     if args.json:
         print(json.dumps(payload, ensure_ascii=False))
     else:
@@ -414,14 +637,11 @@ def _cmd_status(args: argparse.Namespace) -> int:
 
 
 def _cmd_busy(args: argparse.Namespace) -> int:
-    path = _config_path(args.config)
-    if path is None:
-        raise SkillConnectError(f"{CONFIG_NAME} not found; run skill-connect init .")
-    config = _read_config(path)
-    instance = _current_instance(config, args.instance)
-    client = _make_client(config, args.profile)
+    client, config, _ = _resolve_client(args)
     try:
-        status = client.instance(instance).busy(timeout=args.timeout)
+        code, label = _select_instance(args, config)
+        handle = client.instance(code) if code is not None else client.instance(label=label)
+        status = handle.busy(timeout=args.timeout)
     finally:
         client.close()
     if args.json:
@@ -432,15 +652,12 @@ def _cmd_busy(args: argparse.Namespace) -> int:
 
 
 def _cmd_query(args: argparse.Namespace) -> int:
-    path = _config_path(args.config)
-    if path is None:
-        raise SkillConnectError(f"{CONFIG_NAME} not found; run skill-connect init .")
-    config = _read_config(path)
-    instance = _current_instance(config, args.instance)
-    client = _make_client(config, args.profile)
+    client, config, _ = _resolve_client(args)
     _install_trace(client, args.trace)
     try:
-        result = client.instance(instance).query(args.request_id)
+        code, label = _select_instance(args, config)
+        handle = client.instance(code) if code is not None else client.instance(label=label)
+        result = handle.query(args.request_id)
     finally:
         client.close()
     if args.json:
@@ -526,6 +743,35 @@ def _cmd_instance(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_client_target_arguments(
+    parser: argparse.ArgumentParser,
+    *,
+    with_instance: bool,
+) -> None:
+    target_group = parser.add_mutually_exclusive_group()
+    target_group.add_argument(
+        "--ssh-alias",
+        default=None,
+        help="SSH Host alias from ~/.ssh/config (without config file)",
+    )
+    target_group.add_argument(
+        "--host",
+        dest="host",
+        default=None,
+        help="literal host name or address (without config file)",
+    )
+    parser.add_argument("--user", default=None, help="SSH user for --ssh-alias/--host")
+    if with_instance:
+        instance_group = parser.add_mutually_exclusive_group()
+        instance_group.add_argument(
+            "--code",
+            dest="code",
+            default=None,
+            help="target instance code",
+        )
+        instance_group.add_argument("--label", default=None, help="target instance label")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="skill-connect")
     parser.add_argument("--config", default=None)
@@ -543,30 +789,37 @@ def build_parser() -> argparse.ArgumentParser:
     init_parser.add_argument("--force", action="store_true")
 
     sessions_parser = sub.add_parser("sessions", help="list live instances")
+    _add_client_target_arguments(sessions_parser, with_instance=False)
     sessions_parser.add_argument("--json", action="store_true")
 
     exec_parser = sub.add_parser("exec", help="execute SKILL in the selected instance")
-    exec_parser.add_argument("code")
-    exec_parser.add_argument("--instance", default=None)
+    exec_parser.add_argument("skill_code", metavar="SKILL_CODE")
+    _add_client_target_arguments(exec_parser, with_instance=True)
     exec_parser.add_argument("--timeout", type=float, default=30.0)
     exec_parser.add_argument("--no-queue", action="store_true")
-    exec_parser.add_argument("--json", action="store_true")
-    exec_parser.add_argument("--full", action="store_true")
+    detail_group = exec_parser.add_mutually_exclusive_group()
+    detail_group.add_argument("--json", action="store_true", help="print detailed result as JSON")
+    detail_group.add_argument(
+        "--verbose",
+        action="store_true",
+        help="print detailed result information",
+    )
     exec_parser.add_argument("--output", default=None)
     exec_parser.add_argument("--trace", action="store_true")
 
     status_parser = sub.add_parser("status", help="show config and selection")
+    _add_client_target_arguments(status_parser, with_instance=True)
     status_parser.add_argument("--live", action="store_true", help="query instance liveness")
     status_parser.add_argument("--json", action="store_true")
 
     busy_parser = sub.add_parser("busy", help="query the selected instance")
-    busy_parser.add_argument("--instance", default=None)
+    _add_client_target_arguments(busy_parser, with_instance=True)
     busy_parser.add_argument("--timeout", type=float, default=1.0)
     busy_parser.add_argument("--json", action="store_true")
 
     query_parser = sub.add_parser("query", help="query a request receipt")
     query_parser.add_argument("request_id")
-    query_parser.add_argument("--instance", default=None)
+    _add_client_target_arguments(query_parser, with_instance=True)
     query_parser.add_argument("--json", action="store_true")
     query_parser.add_argument("--full", action="store_true")
     query_parser.add_argument("--output", default=None)
