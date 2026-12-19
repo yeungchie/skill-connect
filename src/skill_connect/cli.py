@@ -757,13 +757,13 @@ def _add_client_target_arguments(
     target_group.add_argument(
         "--ssh-alias",
         default=None,
-        help="SSH Host alias from ~/.ssh/config (without config file)",
+        help="SSH host alias from ~/.ssh/config (bypasses config file)",
     )
     target_group.add_argument(
         "--host",
         dest="host",
         default=None,
-        help="literal host name or address (without config file)",
+        help="literal host name or address (bypasses config file)",
     )
     parser.add_argument("--user", default=None, help="SSH user for --ssh-alias/--host")
     if with_instance:
@@ -772,36 +772,89 @@ def _add_client_target_arguments(
             "--code",
             dest="code",
             default=None,
-            help="target instance code",
+            help="target instance code (overrides config)",
         )
-        instance_group.add_argument("--label", default=None, help="target instance label")
+        instance_group.add_argument(
+            "--label",
+            default=None,
+            help="target instance label (overrides config)",
+        )
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="skill-connect")
-    parser.add_argument("--config", default=None)
-    parser.add_argument("--profile", default=None)
+    parser = argparse.ArgumentParser(
+        prog="skill-connect",
+        description="Connect to SKILL instances and run commands.",
+    )
+    parser.add_argument(
+        "--config",
+        default=None,
+        help="path to skill-connect.toml (default: search upward from current directory)",
+    )
+    parser.add_argument(
+        "--profile",
+        default=None,
+        help="profile name in the config file (default: current.profile)",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    init_parser = sub.add_parser("init", help="create skill-connect.toml")
-    init_parser.add_argument("directory", nargs="?", default=".")
+    init_parser = sub.add_parser(
+        "init",
+        help="create skill-connect.toml",
+        description="Create a skill-connect.toml config file.",
+    )
+    init_parser.add_argument(
+        "directory",
+        nargs="?",
+        default=".",
+        help="directory in which to create skill-connect.toml (default: current directory)",
+    )
     init_target = init_parser.add_mutually_exclusive_group()
     init_target.add_argument("--alias", default=None, help="Host alias from ~/.ssh/config")
     init_target.add_argument("--hostname", default=None, help="literal host name or address")
-    init_parser.add_argument("--user", default="")
-    init_parser.add_argument("--key", default=None)
-    init_parser.add_argument("--local", action="store_true")
-    init_parser.add_argument("--force", action="store_true")
+    init_parser.add_argument("--user", default="", help="SSH user for the remote server")
+    init_parser.add_argument("--key", default=None, help="SSH private key path")
+    init_parser.add_argument(
+        "--local",
+        action="store_true",
+        help="create a local-mode profile instead of SSH",
+    )
+    init_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="overwrite an existing skill-connect.toml",
+    )
 
-    sessions_parser = sub.add_parser("sessions", help="list live instances")
+    sessions_parser = sub.add_parser(
+        "sessions",
+        help="list live instances",
+        description="List live SKILL instances on the selected server.",
+    )
     _add_client_target_arguments(sessions_parser, with_instance=False)
-    sessions_parser.add_argument("--json", action="store_true")
+    sessions_parser.add_argument("--json", action="store_true", help="print instances as JSON")
 
-    exec_parser = sub.add_parser("exec", help="execute SKILL in the selected instance")
-    exec_parser.add_argument("skill_code", metavar="SKILL_CODE")
+    exec_parser = sub.add_parser(
+        "exec",
+        help="execute SKILL in the selected instance",
+        description="Execute SKILL code in the selected instance.",
+    )
+    exec_parser.add_argument(
+        "skill_code",
+        metavar="SKILL_CODE",
+        help="SKILL expression or code to execute",
+    )
     _add_client_target_arguments(exec_parser, with_instance=True)
-    exec_parser.add_argument("--timeout", type=float, default=30.0)
-    exec_parser.add_argument("--no-queue", action="store_true")
+    exec_parser.add_argument(
+        "--timeout",
+        type=float,
+        default=30.0,
+        help="execution timeout in seconds (default: 30)",
+    )
+    exec_parser.add_argument(
+        "--no-queue",
+        action="store_true",
+        help="reject immediately when the instance is busy instead of queuing",
+    )
     detail_group = exec_parser.add_mutually_exclusive_group()
     detail_group.add_argument("--json", action="store_true", help="print detailed result as JSON")
     detail_group.add_argument(
@@ -809,50 +862,133 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print detailed result information",
     )
-    exec_parser.add_argument("--output", default=None)
-    exec_parser.add_argument("--trace", action="store_true")
+    exec_parser.add_argument(
+        "--output",
+        default=None,
+        help="write the output to a file instead of stdout",
+    )
+    exec_parser.add_argument(
+        "--trace",
+        action="store_true",
+        help="print protocol trace frames to stderr",
+    )
 
-    status_parser = sub.add_parser("status", help="show config and selection")
+    status_parser = sub.add_parser(
+        "status",
+        help="show config and selection",
+        description="Show the effective configuration and selected instance.",
+    )
     _add_client_target_arguments(status_parser, with_instance=True)
     status_parser.add_argument("--live", action="store_true", help="query instance liveness")
-    status_parser.add_argument("--json", action="store_true")
+    status_parser.add_argument("--json", action="store_true", help="print status as JSON")
 
-    busy_parser = sub.add_parser("busy", help="query the selected instance")
+    busy_parser = sub.add_parser(
+        "busy",
+        help="query the selected instance",
+        description="Query whether the selected instance is busy.",
+    )
     _add_client_target_arguments(busy_parser, with_instance=True)
-    busy_parser.add_argument("--timeout", type=float, default=1.0)
-    busy_parser.add_argument("--json", action="store_true")
+    busy_parser.add_argument(
+        "--timeout",
+        type=float,
+        default=1.0,
+        help="liveness probe timeout in seconds (default: 1)",
+    )
+    busy_parser.add_argument("--json", action="store_true", help="print busy status as JSON")
 
-    query_parser = sub.add_parser("query", help="query a request receipt")
-    query_parser.add_argument("request_id")
+    query_parser = sub.add_parser(
+        "query",
+        help="query a request receipt",
+        description="Query a request receipt by request ID.",
+    )
+    query_parser.add_argument("request_id", help="request ID to look up")
     _add_client_target_arguments(query_parser, with_instance=True)
-    query_parser.add_argument("--json", action="store_true")
-    query_parser.add_argument("--full", action="store_true")
-    query_parser.add_argument("--output", default=None)
-    query_parser.add_argument("--trace", action="store_true")
+    query_parser.add_argument("--json", action="store_true", help="print the receipt as JSON")
+    query_parser.add_argument(
+        "--full",
+        action="store_true",
+        help="print the full result value instead of a preview",
+    )
+    query_parser.add_argument(
+        "--output",
+        default=None,
+        help="write the result value to a file instead of stdout",
+    )
+    query_parser.add_argument(
+        "--trace",
+        action="store_true",
+        help="print protocol trace frames to stderr",
+    )
 
-    server_parser = sub.add_parser("server", help="manage server profiles")
+    server_parser = sub.add_parser(
+        "server",
+        help="manage server profiles",
+        description="Manage server profiles in skill-connect.toml.",
+    )
     server_sub = server_parser.add_subparsers(dest="server_command", required=True)
-    add_parser = server_sub.add_parser("add")
-    add_parser.add_argument("name")
+    add_parser = server_sub.add_parser(
+        "add",
+        help="add or replace a server profile",
+        description="Add or replace a server profile.",
+    )
+    add_parser.add_argument("name", help="profile name")
     add_target = add_parser.add_mutually_exclusive_group()
     add_target.add_argument("--alias", default=None, help="Host alias from ~/.ssh/config")
     add_target.add_argument("--hostname", default=None, help="literal host name or address")
-    add_parser.add_argument("--user", default="")
-    add_parser.add_argument("--key", default=None)
-    add_parser.add_argument("--inline", type=int, default=None)
-    add_parser.add_argument("--chunk", type=int, default=None)
-    add_parser.add_argument("--local", action="store_true")
-    server_sub.add_parser("list")
-    remove_parser = server_sub.add_parser("remove")
-    remove_parser.add_argument("name")
-    use_parser = server_sub.add_parser("use")
-    use_parser.add_argument("name")
+    add_parser.add_argument("--user", default="", help="SSH user for this server")
+    add_parser.add_argument("--key", default=None, help="SSH private key path")
+    add_parser.add_argument(
+        "--inline",
+        type=int,
+        default=None,
+        help="inline result budget in bytes (default: 256 KiB)",
+    )
+    add_parser.add_argument(
+        "--chunk",
+        type=int,
+        default=None,
+        help="result chunk size in bytes (default: 64 KiB)",
+    )
+    add_parser.add_argument(
+        "--local",
+        action="store_true",
+        help="use local transport instead of SSH",
+    )
+    server_sub.add_parser(
+        "list",
+        help="list server profiles",
+        description="List server profiles.",
+    )
+    remove_parser = server_sub.add_parser(
+        "remove",
+        help="remove a server profile",
+        description="Remove a server profile.",
+    )
+    remove_parser.add_argument("name", help="profile name to remove")
+    use_parser = server_sub.add_parser(
+        "use",
+        help="select the active server profile",
+        description="Select the active server profile.",
+    )
+    use_parser.add_argument("name", help="profile name to activate")
 
-    instance_parser = sub.add_parser("instance", help="manage the selected instance")
+    instance_parser = sub.add_parser(
+        "instance",
+        help="manage the selected instance",
+        description="Manage the selected instance in skill-connect.toml.",
+    )
     instance_sub = instance_parser.add_subparsers(dest="instance_command", required=True)
-    use_parser = instance_sub.add_parser("use")
-    use_parser.add_argument("code")
-    instance_sub.add_parser("clear")
+    use_parser = instance_sub.add_parser(
+        "use",
+        help="select the instance code for the current profile",
+        description="Select the instance code for the current profile.",
+    )
+    use_parser.add_argument("code", help="instance code (hyphens are optional)")
+    instance_sub.add_parser(
+        "clear",
+        help="clear the selected instance for the current profile",
+        description="Clear the selected instance for the current profile.",
+    )
     return parser
 
 

@@ -576,19 +576,42 @@ def _as_int(value: Any) -> int | None:
         return None
 
 
-def main(argv: list[str] | None = None) -> int:
-    config = server_config.load()
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="skill-connect Bridge")
-    parser.add_argument("--runtime-dir", default=None)
-    parser.add_argument("--log-dir", default=None)
-    parser.add_argument("--log-level", default=None)
-    parser.add_argument("--log-max-bytes", type=int, default=None)
+    parser.add_argument(
+        "--runtime-dir",
+        default=None,
+        help="runtime directory (default: server.toml or per-user runtime)",
+    )
+    parser.add_argument(
+        "--log-dir",
+        default=None,
+        help="log root directory (default: ~/.skill-connect/logs)",
+    )
+    parser.add_argument(
+        "--log-level",
+        default=None,
+        help="log level: debug, info, warning, error, or off",
+    )
+    parser.add_argument(
+        "--log-max-bytes",
+        type=int,
+        default=None,
+        help="maximum size of each log file in bytes",
+    )
     parser.add_argument(
         "--no-group-read",
         dest="group_read",
         action="store_false",
         default=None,
+        help="make Bridge logs owner-only instead of group-readable",
     )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    config = server_config.load()
+    parser = build_parser()
     args = parser.parse_args(argv)
     runtime = server_config.pick(
         args.runtime_dir,

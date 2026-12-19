@@ -425,14 +425,22 @@ def status(prefix: Path) -> dict[str, Any]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="python -m skill_connect.server")
+    parser = argparse.ArgumentParser(
+        prog="python -m skill_connect.server",
+        description="Install or inspect the skill-connect server runtime.",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     install_parser = sub.add_parser(
         "install",
         help="write run-python.sh and link the server shims (no code is copied)",
+        description="Write run-python.sh, create server.toml, and link the server shims.",
     )
-    install_parser.add_argument("--prefix", default="~/.skill-connect")
+    install_parser.add_argument(
+        "--prefix",
+        default="~/.skill-connect",
+        help="installation root (default: ~/.skill-connect)",
+    )
     install_parser.add_argument(
         "--python",
         default="auto",
@@ -462,10 +470,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="allow Python to write __pycache__ next to server sources (disabled by default)",
     )
 
-    status_parser = sub.add_parser("status", help="show the configured entrypoint and links")
-    status_parser.add_argument("--prefix", default="~/.skill-connect")
+    status_parser = sub.add_parser(
+        "status",
+        help="show the configured entrypoint and links",
+        description="Show the configured entrypoint, links, and server config.",
+    )
+    status_parser.add_argument(
+        "--prefix",
+        default="~/.skill-connect",
+        help="installation root (default: ~/.skill-connect)",
+    )
 
-    sub.add_parser("path", help="print the load() line for this checkout")
+    sub.add_parser(
+        "path",
+        help="print the load() line for this checkout",
+        description="Print the SKILL load() line for this checkout.",
+    )
     return parser
 
 
