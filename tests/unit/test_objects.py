@@ -461,6 +461,7 @@ def test_namespace_proxy_function_variable_and_plist() -> None:
     assert hasattr(namespace.function, "_names") is False
     assert hasattr(namespace.variable, "_names") is False
     assert hasattr(namespaces, "missing") is False
+    assert hasattr(namespaces, "_refresh") is False
     assert hasattr(namespace, "ycGeom") is False
     with pytest.raises(NamespaceNotFound):
         namespaces["missing"]

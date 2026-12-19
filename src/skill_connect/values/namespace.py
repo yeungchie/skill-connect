@@ -1,6 +1,6 @@
 """SKILL namespace and function/variable accessors."""
 
-from typing import TYPE_CHECKING, Any, Self, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from .._interfaces import InstanceLike
 from ..errors import NamespaceNotFound, UnboundVariable
@@ -298,11 +298,6 @@ class NamespaceCollection:
             return True
         with _instance_guard(self._instance):
             return bool(self._instance._op("namespace_get", name=key))
-
-    def _refresh(self) -> Self:
-        with _instance_guard(self._instance):
-            object.__getattribute__(self, "_cache").clear()
-        return self
 
     def __getattr__(self, name: str) -> SkillNamespace:
         if name.startswith("_"):
