@@ -1,6 +1,6 @@
 """SKILL namespace and function/variable accessors."""
 
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self, cast
 
 from .._interfaces import InstanceLike
 from ..errors import NamespaceNotFound, UnboundVariable
@@ -13,6 +13,9 @@ from ._common import (
 from .dpl import DPLAccessor
 from .list import ListLocation, SkillList
 from .plist import PlistNamespace
+
+if TYPE_CHECKING:
+    from ..instance import Instance
 
 
 class FunctionNamespace:
@@ -214,9 +217,10 @@ class SkillNamespace:
         return self._name
 
     @property
-    def instance(self) -> InstanceLike:
+    def instance(self) -> "Instance":
         """返回该命名空间所属的实例。"""
-        return self._instance
+        # InstanceLike 只约束内部视图依赖；对外暴露真实 Instance 以支持补全。
+        return cast("Instance", self._instance)
 
     @property
     def function(self) -> FunctionNamespace:
