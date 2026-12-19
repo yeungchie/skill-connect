@@ -55,7 +55,7 @@ class RemoteClient(Client):
     def _detach_instance(self, instance: Any) -> None:
         """通知 Bridge 丢弃该实例的 AgentLink，不关闭整条 SSH。"""
 
-        transport = self._injected if self._injected is not None else self._ssh
+        transport = self._existing_connection()
         if transport is None or self._closed:
             return
         frame = {

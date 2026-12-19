@@ -9,11 +9,13 @@ from fakes.routed import RoutedReplies
 from skill_connect import protocol
 from skill_connect.client import Client
 from skill_connect.errors import (
+    ClientClosed,
     ConnectionClosed,
     InstanceAlreadyActive,
     InstanceGone,
     InstanceNotFound,
     SessionGone,
+    TransportError,
 )
 from skill_connect.instance import Instance
 
@@ -131,6 +133,205 @@ def test_remote_client_reuses_one_transport() -> None:
         protocol.DETACH,
         protocol.LIST,
     ]
+
+
+def test_check_connection_connects_and_reuses_transport() -> None:
+    transport = GateTransport()
+    client = Client._for_transport(transport)
+    try:
+        assert client.check_connection() is None
+        assert [item["type"] for item in transport.sent] == [protocol.HELLO, protocol.LIST]
+        assert client._session_id == "s_fake"
+
+        assert client.check_connection() is None
+        assert [item["type"] for item in transport.sent] == [
+            protocol.HELLO,
+            protocol.LIST,
+            protocol.LIST,
+        ]
+
+        instance = client.instance("AAAA0001")
+        assert instance._transport() is transport
+    finally:
+        client.close()
+
+
+class SilentListTransport(GateTransport):
+    """握手正常但 LIST 永不返回，用于验证 check_connection 超时。"""
+
+    def send(self, message: dict[str, Any]) -> None:
+        if message.get("type") == protocol.LIST:
+            self.sent.append(message)
+            return
+        super().send(message)
+
+
+def test_check_connection_timeout_keeps_existing_connection() -> None:
+    transport = SilentListTransport()
+    client = Client._for_transport(transport)
+    try:
+        with pytest.raises(TransportError, match="timed out"):
+            client.check_connection(timeout=0.05)
+        assert client._closed is False
+        assert client._existing_connection() is transport
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("value", [0, -1, float("nan"), float("inf")])
+def test_check_connection_rejects_invalid_timeout(value: float) -> None:
+    client = Client._for_transport(GateTransport())
+    try:
+        with pytest.raises(ValueError):
+            client.check_connection(value)
+    finally:
+        client.close()
+
+
+def test_check_connection_rejects_non_numeric_timeout() -> None:
+    client = Client._for_transport(GateTransport())
+    try:
+        with pytest.raises(TypeError):
+            client.check_connection(True)  # type: ignore[arg-type]
+    finally:
+        client.close()
+
+
+def test_check_connection_local_runtime(tmp_path) -> None:
+    missing = tmp_path / "missing"
+    client = Client.local(runtime=missing)
+    with pytest.raises(TransportError, match="runtime directory"):
+        client.check_connection()
+    client.close()
+
+    client = Client.local(runtime=tmp_path)
+    try:
+        assert client.check_connection() is None
+    finally:
+        client.close()
+
+
+def test_check_connection_closed_client_is_rejected() -> None:
+    client = Client._for_transport(GateTransport())
+    client.close()
+    with pytest.raises(ClientClosed):
+        client.check_connection()
+
+
+class HandshakeFailTransport:
+    def __init__(self) -> None:
+        self.closed = threading.Event()
+        self.close_calls = 0
+
+    def send(self, message: dict[str, Any]) -> None:
+        if message.get("type") == protocol.HELLO:
+            raise ConnectionClosed("handshake failed")
+
+    def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
+        return None
+
+    def expect(self, key: str) -> queue.Queue[Any]:
+        raise AssertionError("expect should not be called")
+
+    def release(self, key: str) -> None:
+        pass
+
+    def close(self) -> None:
+        self.close_calls += 1
+        self.closed.set()
+
+
+def test_check_connection_unconnected_failure_closes_transport() -> None:
+    transport = HandshakeFailTransport()
+    client = Client._for_transport(transport)
+    try:
+        with pytest.raises(ConnectionClosed, match="handshake failed"):
+            client.check_connection()
+        assert client._closed is False
+        assert client._existing_connection() is None
+        assert transport.closed.is_set()
+        assert transport.close_calls == 1
+    finally:
+        client.close()
+    assert transport.close_calls == 1
+
+
+def test_close_without_connecting_does_not_send_hello() -> None:
+    transport = GateTransport()
+    client = Client._for_transport(transport)
+    client.close()
+    assert transport.sent == []
+    assert transport.closed.is_set()
+
+
+class BlockingHandshakeTransport:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+        self.started = threading.Event()
+        self.release_handshake = threading.Event()
+        self.closed = threading.Event()
+        self.close_calls = 0
+
+    def send(self, message: dict[str, Any]) -> None:
+        self.sent.append(message)
+        if message.get("type") == protocol.HELLO:
+            self.started.set()
+
+    def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
+        self.release_handshake.wait(timeout)
+        if self.closed.is_set():
+            return None
+        return {
+            "type": protocol.HELLO_ACK,
+            "protocol": protocol.PROTOCOL_VERSION,
+            "session_id": "s_race",
+        }
+
+    def expect(self, key: str) -> queue.Queue[Any]:
+        return queue.Queue()
+
+    def release(self, key: str) -> None:
+        pass
+
+    def close(self) -> None:
+        self.close_calls += 1
+        self.closed.set()
+        self.release_handshake.set()
+
+
+def test_close_during_first_connect_does_not_leak_transport() -> None:
+    transport = BlockingHandshakeTransport()
+    client = Client._for_transport(transport)
+    errors: list[BaseException] = []
+
+    def connect() -> None:
+        try:
+            client.check_connection(timeout=5.0)
+        except BaseException as exc:  # noqa: BLE001 - 线程需要带回真实异常
+            errors.append(exc)
+
+    worker = threading.Thread(target=connect)
+    worker.start()
+    assert transport.started.wait(1.0)
+    closer = threading.Thread(target=client.close)
+    closer.start()
+    deadline = time.monotonic() + 1.0
+    while not client._closed and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert client._closed is True
+
+    transport.release_handshake.set()
+    worker.join(2.0)
+    closer.join(2.0)
+
+    assert not worker.is_alive()
+    assert not closer.is_alive()
+    assert len(errors) == 1
+    assert isinstance(errors[0], ClientClosed)
+    assert transport.closed.is_set()
+    assert transport.close_calls == 1
+    assert client._injected is None
+    assert client._ssh is None
 
 
 def test_same_instance_requests_are_serialized() -> None:

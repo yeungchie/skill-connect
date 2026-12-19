@@ -34,8 +34,16 @@
 - 非 local 的 `Client` 只有一条 SSH/Bridge/session，同时最多一个活跃 `Instance`；
   `Instance.close()` 发送 `DETACH` 丢弃对应 AgentLink，不关闭 SSH，Client 仍可绑定
   下一个实例。`Client.close()` 关闭整条 SSH，并使在途请求以 `SessionGone` 失败。
+- 远程 `Client` 创建时不建连；首次 `sessions`、`instance` 或其他远程操作通过统一
+  入口建立并握手，并发首次访问只建立一条 SSH。`Client.check_connection(timeout)`
+  可主动校验：未连接时建连、握手并发送一次 `LIST`，已连接时只复用现有 SSH 做一次
+  `LIST` 往返；`timeout` 为本次校验的总 deadline，成功后连接保留。首次建连失败会
+  关闭临时 transport 并保持可重试；
+  已有连接因传输断开而校验失败会使 `Client` 失效（后续操作抛 `ClientClosed`），
+  `LIST` 超时只抛本次 `TransportError`、不关闭已有连接；不自动重连。
 - local 的 `Client` 为每个 code 建立独立 transport，可同时绑定多个实例；关闭一个
-  Instance 只关闭它自己的本地 socket。
+  Instance 只关闭它自己的本地 socket；`check_connection()` 校验本机 runtime 目录
+  存在且可访问。
 - 实例被确认失联时（服务端返回 `INSTANCE_GONE`，或本地 Agent socket 断开），客户端
   只把该 `Instance` 标记关闭并从 `active_instances` 摘除；`Client` 保持可用，本地
   模式下其它实例不受影响，远程模式仍保留 SSH。远程 Client 的整条传输失败才会封闭

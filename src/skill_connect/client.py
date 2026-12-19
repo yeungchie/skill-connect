@@ -1,5 +1,6 @@
 """Python client: connection lifecycle, sessions and instance binding."""
 
+import math
 import os
 import queue
 import threading
@@ -40,7 +41,8 @@ class Client:
 
     对外只提供 ``Client.local()`` / ``Client.by_alias()`` /
     ``Client.by_hostname()`` 三个构造入口，避免用户直接组合
-    alias/hostname/local 这些互斥参数。
+    alias/hostname/local 这些互斥参数。远程 Client 创建时不建连，
+    首次远程操作或 ``check_connection()`` 时建立唯一连接。
     """
 
     allow_multiple_instances = False
@@ -115,7 +117,7 @@ class Client:
         self._instances: weakref.WeakSet[Instance] = weakref.WeakSet()
         self._instances_lock = threading.Lock()
         self._bind_lock = threading.RLock()
-        # 首次建立连接的互斥：并发 _remote() 只能创建一条 SSH。
+        # 首次建立连接的互斥：并发 _ensure_connected() 只能创建一条 SSH。
         self._remote_lock = threading.Lock()
         # 资源清理只做一次；失败路径可能先置 _closed，close() 仍需完成清理。
         self._cleanup_lock = threading.Lock()
@@ -162,7 +164,7 @@ class Client:
         inline: int | None = None,
         chunk: int | None = None,
     ) -> "RemoteClient":
-        """按 ``~/.ssh/config`` 中的 Host 别名连接。"""
+        """按 ``~/.ssh/config`` 中的 Host 别名配置远程目标；构造时不建连。"""
         from .remote_client import RemoteClient
 
         return RemoteClient(
@@ -199,7 +201,7 @@ class Client:
         inline: int | None = None,
         chunk: int | None = None,
     ) -> "RemoteClient":
-        """按字面主机名或 IP 连接，不把它当 ssh 别名解析。"""
+        """按字面主机名或 IP 配置远程目标，不把它当 ssh 别名解析；构造时不建连。"""
         from .remote_client import RemoteClient
 
         return RemoteClient(
@@ -237,7 +239,7 @@ class Client:
 
     # ---------- connection ----------
 
-    def _make_remote_transport(self) -> Transport:
+    def _make_remote_transport(self, connect_timeout: float = 10.0) -> Transport:
         """按当前配置建立一个远程 transport；每个连接对应一个 Bridge。"""
 
         destination = self.alias if self.alias is not None else self.hostname
@@ -258,6 +260,7 @@ class Client:
                 host_key_policy=self._host_key_policy,
                 server_alive_interval=self._server_alive_interval,
                 server_alive_count_max=self._server_alive_count_max,
+                connect_timeout=connect_timeout,
             )
         return SSHTransport(
             destination,
@@ -268,26 +271,50 @@ class Client:
             remote_command=self._remote_command,
             server_alive_interval=self._server_alive_interval,
             server_alive_count_max=self._server_alive_count_max,
+            connect_timeout=connect_timeout,
         )
 
-    def _remote(self) -> Transport:
+    def _ensure_connected(self, timeout: float = 10.0) -> Transport:
+        """首次远程访问的唯一建连入口；并发调用只建立一条连接。"""
+
+        deadline = time.monotonic() + timeout
         if self._closed:
             raise ClientClosed("client is closed")
         # 并发首次调用只允许建立一条连接；握手期间也持锁，避免两条 SSH 互相覆盖。
+        # close() 的资源清理也会等待这把锁，避免清理完成后又写回一条新连接。
         with self._remote_lock:
             if self._closed:
                 raise ClientClosed("client is closed")
             if self._injected is not None:
                 if not self._injected_ready:
-                    self._handshake(self._injected)
+                    transport = self._injected
+                    try:
+                        self._handshake(
+                            transport,
+                            timeout=_remaining(deadline, "handshake"),
+                        )
+                        if self._closed:
+                            raise ClientClosed("client is closed")
+                    except BaseException:
+                        transport.close()
+                        self._injected = None
+                        self._injected_ready = False
+                        raise
                     self._injected_ready = True
                 return self._injected
             if self._ssh is not None:
                 return self._ssh
-            transport = self._make_remote_transport()
+            # 给底层 transport 的 TCP 建连留出当前 deadline 剩余的时间。
+            connect_timeout = max(1.0, _remaining(deadline, "connect"))
+            transport = self._make_remote_transport(connect_timeout=connect_timeout)
             try:
-                self._handshake(transport)
-            except Exception:
+                self._handshake(
+                    transport,
+                    timeout=_remaining(deadline, "handshake"),
+                )
+                if self._closed:
+                    raise ClientClosed("client is closed")
+            except BaseException:
                 transport.close()
                 raise
             self._ssh = transport
@@ -296,9 +323,9 @@ class Client:
     def _control_transport(self) -> Transport:
         """sessions() 使用的连接；远程 Client 只有一条 SSH。"""
 
-        return self._remote()
+        return self._ensure_connected()
 
-    def _handshake(self, transport: Transport) -> dict[str, Any]:
+    def _handshake(self, transport: Transport, timeout: float = 10.0) -> dict[str, Any]:
         client_version = _version()
         hello = {
             "type": protocol.HELLO,
@@ -310,7 +337,7 @@ class Client:
         }
         self._trace(hello)
         transport.send(hello)
-        reply = transport.recv(timeout=10.0)
+        reply = transport.recv(timeout=timeout)
         if reply is None:
             raise SessionGone("server closed during handshake")
         self._trace(reply)
@@ -337,6 +364,15 @@ class Client:
             )
         return reply
 
+    def _existing_connection(self) -> Transport | None:
+        """只返回已经建立的连接，绝不触发首次建连。"""
+
+        if self._ssh is not None:
+            return self._ssh
+        if self._injected is not None and self._injected_ready:
+            return self._injected
+        return None
+
     def _trace(self, frame: dict[str, Any]) -> None:
         if self.trace is not None:
             self.trace(frame)
@@ -345,7 +381,7 @@ class Client:
         """返回指定实例使用的 transport。"""
 
         if not self.is_local:
-            return self._remote()
+            return self._ensure_connected()
         key = normalize_code(code)
         with self._local_lock:
             transport = self._local.get(key)
@@ -404,6 +440,21 @@ class Client:
         with self._bind_lock:
             return tuple(instance for instance in self._active.values() if not instance._closed)
 
+    def check_connection(self, timeout: float = 10.0) -> None:
+        """主动校验连接可用性；必要时建立首次连接，成功后连接保留。"""
+
+        value = _validate_timeout(timeout)
+        if self._closed:
+            raise ClientClosed("client is closed")
+        if self.is_local:
+            # 本机模式没有 Client 级单一连接，只检查 runtime 目录是否可访问。
+            runtime = self._runtime
+            if not runtime.is_dir() or not os.access(runtime, os.R_OK | os.X_OK):
+                raise TransportError(f"local runtime directory is not accessible: {runtime}")
+            return
+        deadline = time.monotonic() + value
+        self._request_list(deadline=deadline)
+
     # ---------- reference release ----------
 
     def _queue_release(self, code: str, ref_id: str, *, flush: bool = False) -> None:
@@ -438,15 +489,7 @@ class Client:
                 if _alive(entry)
             ]
         else:
-            transport = self._control_transport()
-            request_id = protocol.new_request_id()
-            reply = self._roundtrip(
-                transport,
-                {"type": protocol.LIST, "request_id": request_id},
-                {protocol.LIST_RESULT},
-                timeout=10.0,
-            )
-            sessions = [_session_from_registry(item) for item in reply.get("instances", [])]
+            sessions = [_session_from_registry(item) for item in self._request_list()]
         for session in sessions:
             session._client = self
         return tuple(sessions)
@@ -503,6 +546,29 @@ class Client:
         return Instance(self, session.code, label=session.label)
 
     # ---------- protocol helpers ----------
+
+    def _request_list(
+        self,
+        *,
+        timeout: float = 10.0,
+        deadline: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """通过远程连接发送 LIST；sessions/check_connection 共用。"""
+
+        if deadline is None:
+            transport = self._ensure_connected()
+            wait = timeout
+        else:
+            transport = self._ensure_connected(timeout=_remaining(deadline, "connection"))
+            wait = _remaining(deadline, "connection check")
+        request_id = protocol.new_request_id()
+        reply = self._roundtrip(
+            transport,
+            {"type": protocol.LIST, "request_id": request_id},
+            {protocol.LIST_RESULT},
+            timeout=wait,
+        )
+        return list(reply.get("instances", []))
 
     def _roundtrip(
         self,
@@ -619,8 +685,11 @@ class Client:
             with self._local_lock:
                 local_transports = list(self._local.values())
                 self._local.clear()
-            injected, self._injected = self._injected, None
-            ssh, self._ssh = self._ssh, None
+            # 与首次建连同锁，避免握手结束后把连接写回已清理的 Client。
+            with self._remote_lock:
+                injected, self._injected = self._injected, None
+                self._injected_ready = False
+                ssh, self._ssh = self._ssh, None
         for transport in local_transports:
             transport.close()
         if injected is not None:
@@ -662,6 +731,22 @@ def _version() -> str:
     from . import __version__
 
     return __version__
+
+
+def _validate_timeout(timeout: float) -> float:
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        raise TypeError("timeout must be a positive finite number")
+    value = float(timeout)
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError("timeout must be a positive finite number")
+    return value
+
+
+def _remaining(deadline: float, operation: str) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TransportError(f"timed out during {operation}")
+    return remaining
 
 
 __all__ = ["Client"]
