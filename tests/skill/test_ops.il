@@ -233,6 +233,16 @@ let((g_send g_target_ref)
                     && ycSkillConnect::_Field(g_value "$t") == "false"
                 error("ops: plist_del missing key")
             )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"plist_del\",\"name\":\"_PlistDelMissingProbe\",\"namespace\":\"IL\",\"args\":[\"x\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(
+                !funcall(g_reply_code g_response)
+                    && ycSkillConnect::_Field(g_value "$t") == "false"
+                error("ops: plist_del missing symbol")
+            )
         )
 
         let((g_response g_value)

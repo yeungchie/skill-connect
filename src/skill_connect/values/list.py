@@ -227,6 +227,9 @@ class SkillList(Sequence[Any]):
         except ListIndexError as exc:
             self._raise_index(exc)
         if isinstance(value, SkillList):
+            # 负下标要归一成当时的具体位置；位置描述里保存 -1 会随父列表长度变化。
+            if position < 0:
+                position += len(self)
             value._set_location(ListLocation.at_index(self, position))
             value._set_parent(self)
         return value

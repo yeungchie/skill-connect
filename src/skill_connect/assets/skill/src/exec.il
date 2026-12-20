@@ -37,6 +37,7 @@ procedure(_SendErr(t_request t_code t_message t_status "tttt")  ; -> t
         ycJson::Encode(t_message)
         ycJson::Encode(t_message)
     ))
+    _ycSkillConnectErrRequest = t_request
 )
 
 

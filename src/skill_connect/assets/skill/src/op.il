@@ -427,6 +427,7 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
     prog(nil
         return(
             let((g_req t_session t_op t_name t_namespace t_symbol t_ref t_loc t_prop g_ref g_value g_error g_ok t_code t_expr t_lookup t_execution l_kw g_kwargs b_direct b_done b_wire b_list_op b_force_value b_inline_depth l_call)
+                _ycSkillConnectErrRequest = nil
                 g_req = errset(_JsonDecode(t_json) nil)
                 unless(g_req && car(g_req) && _JsonMapP(car(g_req))
                     _SendErr(t_request "PROTOCOL_ERROR" "cannot decode OP payload" "rejected")
@@ -776,25 +777,26 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                             findSymbol(t_name ?namespace t_namespace)
                             stringToSymbol(t_name)
                         )
-                        unless(t_symbol
-                            _SendErr(t_request "INVALID_NAME" "symbol is not defined" "error")
-                            return(t)
-                        )
-                        t_prop = _DplKey(nth(0 _ycSkillConnectArgs))
-                        when(stringp(t_prop) t_prop = stringToSymbol(t_prop))
-                        let((l_props b_found n_i)
-                            l_props = plist(t_symbol)
-                            when(l_props
-                                for(n_i 0 length(l_props) - 1
-                                    when(
-                                        remainder(n_i 2) == 0
-                                        && nth(n_i l_props) == t_prop
-                                        b_found = t
+                        if(t_symbol
+                        then
+                            t_prop = _DplKey(nth(0 _ycSkillConnectArgs))
+                            when(stringp(t_prop) t_prop = stringToSymbol(t_prop))
+                            let((l_props b_found n_i)
+                                l_props = plist(t_symbol)
+                                when(l_props
+                                    for(n_i 0 length(l_props) - 1
+                                        when(
+                                            remainder(n_i 2) == 0
+                                            && nth(n_i l_props) == t_prop
+                                            b_found = t
+                                        )
                                     )
                                 )
+                                when(b_found remprop(t_symbol t_prop))
+                                g_value = if(b_found t _ycSkillConnectFalse)
                             )
-                            when(b_found remprop(t_symbol t_prop))
-                            g_value = if(b_found t _ycSkillConnectFalse)
+                        else
+                            g_value = _ycSkillConnectFalse
                         )
                         b_done = t
                     )
@@ -1438,12 +1440,10 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                 then
                     let((t_message)
                         t_message = g_error->message()
-                        ; ycTry 以 lambda 包裹本体：分支中 _SendErr 后的 return(t) 会以该
-                        ; 原生错误回到这里，此时错误响应已发出，不能再补发一条。
-                        unless(pcreMatchp(
-                            "cannot return to prog in a different eval activation"
-                            t_message
-                        )
+                        ; ycTry 以 lambda 包裹本体：分支中 _SendErr 后的 return(t) 会以
+                        ; 原生错误回到这里。只有本请求已发送过错误响应时才跳过补发，
+                        ; 避免误吞用户代码抛出的同类错误。
+                        unless(_ycSkillConnectErrRequest == t_request
                             cond(
                                 (pcreExecute(#.pcreCompile("^INDEX_ERROR:") t_message)
                                     _SendErr(t_request "INDEX_ERROR" t_message "error")

@@ -185,6 +185,15 @@ def test_read_operations() -> None:
     assert isinstance(values.copy(), list)
 
 
+def test_negative_index_nested_list_location_is_normalized() -> None:
+    fake = FakeInstance()
+    nested = fake.make((1, 2))
+    outer = fake.make((0, nested))
+
+    assert outer[-1] is nested
+    assert nested._location == ListLocation.at_index(outer, 1)
+
+
 def test_write_operations_mutate_remote() -> None:
     fake = FakeInstance()
     values = fake.make((1, 2, 3))

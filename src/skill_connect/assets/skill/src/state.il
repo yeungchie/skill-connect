@@ -15,6 +15,7 @@ _ycSkillConnectFalse = 'ycSkillConnectFalse
 ; unbound 符号不能赋给变量（赋值即解绑），用独立哨兵承载“无默认值的缺键”。
 _ycSkillConnectUnbound = makeTable("ycSkillConnectUnbound")
 _ycSkillConnectListStore = nil
+_ycSkillConnectErrRequest = nil
 
 _DbRefs = makeTable("ycSkillConnectDbRefs" nil)
 _PortRefs = makeTable("ycSkillConnectPortRefs" nil)
@@ -1916,6 +1917,7 @@ procedure(_ReleaseAll()  ; -> t
     _ycSkillConnectXfers = 0
     _ycSkillConnectUsedArgs = nil
     _ycSkillConnectListStore = nil
+    _ycSkillConnectErrRequest = nil
     ; 调用与状态查询的暂存变量也可能指向最后一次操作的对象，一并断开。
     _ycSkillConnectObj = nil
     _ycSkillConnectArgs = nil

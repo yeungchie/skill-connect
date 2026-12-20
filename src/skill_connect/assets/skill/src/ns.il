@@ -76,6 +76,7 @@ addToNamespace("ycSkillConnect"
         _ycSkillConnectFalse
         _ycSkillConnectUnbound
         _ycSkillConnectListStore
+        _ycSkillConnectErrRequest
         _DbRefs
         _PortRefs
         _WinRefs
