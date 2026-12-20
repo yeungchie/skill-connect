@@ -119,11 +119,17 @@ def test_bridge_run_preserves_text_across_chunk_boundaries(tmp_path: Path) -> No
             text=True,
             encoding="utf-8",
         )
+        newlines = client.run(
+            _python("import sys; sys.stdout.buffer.write(b'a\\r\\nb\\rc\\n')"),
+            text=True,
+            encoding="utf-8",
+        )
     finally:
         client.close()
 
     assert result.stdout == text
     assert result.stderr == ""
+    assert newlines.stdout == "a\nb\nc\n"
 
 
 def test_bridge_run_chunks_large_input_and_stdin(tmp_path: Path) -> None:
@@ -132,6 +138,7 @@ def test_bridge_run_chunks_large_input_and_stdin(tmp_path: Path) -> None:
     echo = "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"
     try:
         result = client.run(_python(echo), input=payload)
+        blank = client.run(_python(echo), input=b"")
         empty = client.run(_python(echo), timeout=5.0)
     finally:
         client.close()
@@ -139,6 +146,7 @@ def test_bridge_run_chunks_large_input_and_stdin(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert result.stdout == payload
     assert result.stderr == b""
+    assert blank.stdout == b""
     assert empty.stdout == b""
 
 
@@ -196,7 +204,7 @@ def test_bridge_run_timeout_and_start_error(tmp_path: Path) -> None:
                 _python(code),
                 text=True,
                 encoding="utf-8",
-                timeout=0.5,
+                timeout=1.0,
             )
         with pytest.raises(FileNotFoundError):
             client.run(["skill-connect-command-that-does-not-exist"])

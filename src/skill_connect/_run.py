@@ -64,7 +64,8 @@ def decode_output(
 ) -> bytes | str:
     if not text_mode:
         return data
-    return data.decode(encoding, errors)
+    # 与 subprocess 的文本模式一致：TextIOWrapper 使用通用换行转换。
+    return data.decode(encoding, errors).replace("\r\n", "\n").replace("\r", "\n")
 
 
 def wire_value(value: Any) -> Any:

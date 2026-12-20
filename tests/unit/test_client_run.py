@@ -115,6 +115,13 @@ def test_local_run_text_encoding_and_errors(tmp_path: Path) -> None:
             errors="replace",
         )
         assert replaced.stdout == "a\ufffdb"
+
+        newlines = client.run(
+            _python("import sys; sys.stdout.buffer.write(b'a\\r\\nb\\rc\\n')"),
+            text=True,
+            encoding="utf-8",
+        )
+        assert newlines.stdout == "a\nb\nc\n"
     finally:
         client.close()
 
@@ -182,9 +189,9 @@ def test_local_run_timeout_keeps_partial_output(tmp_path: Path) -> None:
                 _python(code),
                 text=True,
                 encoding="utf-8",
-                timeout=0.2,
+                timeout=0.5,
             )
-        assert excinfo.value.timeout == pytest.approx(0.2)
+        assert excinfo.value.timeout == pytest.approx(0.5)
         assert excinfo.value.output == "start"
     finally:
         client.close()

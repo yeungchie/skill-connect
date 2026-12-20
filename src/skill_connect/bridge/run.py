@@ -324,7 +324,7 @@ class RunService:
                     with contextlib.suppress(OSError):
                         input_file.close()
                 return
-            if request_id in self._jobs:
+            if request_id in self._pending or request_id in self._jobs:
                 if input_file is not None:
                     with contextlib.suppress(OSError):
                         input_file.close()
@@ -341,7 +341,20 @@ class RunService:
             name=f"run-{request_id}",
             daemon=True,
         )
-        thread.start()
+        try:
+            thread.start()
+        except RuntimeError as exc:
+            with self._lock:
+                self._jobs.pop(request_id, None)
+            if input_file is not None:
+                with contextlib.suppress(OSError):
+                    input_file.close()
+            self._error(
+                request_id,
+                "RUN_START_FAILED",
+                str(exc),
+                details={"kind": type(exc).__name__, "message": str(exc)},
+            )
 
     def _execute(self, job: _RunJob) -> None:
         out_file: BinaryIO | None = None

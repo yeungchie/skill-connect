@@ -662,7 +662,7 @@ class Client:
         request_id: str,
         timeout: float | None,
     ) -> tuple[bytes, bytes, int, bool, str | None]:
-        deadline = None if timeout is None else time.monotonic() + max(0.0, timeout) + 10.0
+        deadline = None if timeout is None else time.monotonic() + max(0.0, timeout) + 60.0
         metadata: dict[str, Any] | None = None
         out_chunks: list[bytes] = []
         err_chunks: list[bytes] = []
