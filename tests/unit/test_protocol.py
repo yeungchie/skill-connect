@@ -46,6 +46,13 @@ def test_frame_roundtrip() -> None:
     assert reader.read() is None
 
 
+def test_frame_roundtrip_lone_surrogate() -> None:
+    message = {"type": "RUN", "args": ["python", "-c", "pass", "bad\udcffname"]}
+    data = encode_frame(message)
+    assert b"bad\\udcffname" in data
+    assert FrameReader(io.BytesIO(data)).read() == message
+
+
 def test_display_code_groups_eight_chars_only() -> None:
     assert display_code("7K4M2XQ9") == "7K4M-2XQ9"
     assert display_code("ABCD") == "ABCD"

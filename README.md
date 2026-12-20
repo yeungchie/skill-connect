@@ -159,8 +159,9 @@ with Client.by_ssh_alias("eda-01", user="virtuoso-user") as client:
 - 返回标准库 `subprocess.CompletedProcess`；`text=True`/`encoding`/`errors` 返回 `str`，
   否则返回原始 `bytes`。输出完整传输，不截断，不受帧大小上限影响；客户端最终持有
   完整结果，因此会占用与输出等大的内存。
-- 文本模式在启动前校验 `encoding`/`errors`，严格解码失败抛 `UnicodeDecodeError`；
-  未指定编码时本地使用本机默认编码、远程使用服务端默认编码。
+- 文本模式在启动前校验 `encoding`/`errors`，正常完成时严格解码失败抛
+  `UnicodeDecodeError`；未指定编码时本地使用本机默认编码、远程使用服务端默认
+  编码。命令超时优先返回 `TimeoutExpired`，无法严格解码的部分输出字段为 `None`。
 - `check=True` 且退出码非零时抛 `subprocess.CalledProcessError`；`timeout` 到期时
   服务端终止整个进程组并抛 `subprocess.TimeoutExpired`，保留已经产生的部分输出；
   `timeout` 从子进程启动后计时，不包含远程 stdin 上传耗时。

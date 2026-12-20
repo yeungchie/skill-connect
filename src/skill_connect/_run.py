@@ -26,6 +26,12 @@ def is_text_mode(text: bool | None, encoding: str | None, errors: str | None) ->
     return bool(text or encoding or errors)
 
 
+def validate_shell_args(args: Any, shell: bool) -> None:
+    # 与 subprocess.Popen 一致：顶层 PathLike 不能直接作为 shell 命令。
+    if shell and isinstance(args, os.PathLike) and not isinstance(args, (str, bytes)):
+        raise TypeError("path-like args is not allowed when shell is true")
+
+
 def normalize_timeout(timeout: float | None) -> float | None:
     if timeout is None:
         return None
@@ -119,6 +125,22 @@ def decode_output(
         return data
     # 与 subprocess 的文本模式一致：TextIOWrapper 使用通用换行转换。
     return data.decode(encoding, errors).replace("\r\n", "\n").replace("\r", "\n")
+
+
+def decode_timeout_output(
+    data: bytes,
+    *,
+    text_mode: bool,
+    encoding: str,
+    errors: str,
+) -> bytes | str | None:
+    if not text_mode:
+        return data
+    try:
+        return decode_output(data, text_mode=True, encoding=encoding, errors=errors)
+    except (UnicodeError, LookupError):
+        # 超时语义优先；无法严格解码的部分输出按标准库语义返回 None。
+        return None
 
 
 def wire_value(value: Any) -> Any:

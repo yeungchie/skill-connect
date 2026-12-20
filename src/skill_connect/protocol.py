@@ -122,7 +122,10 @@ def display_code(code: str) -> str:
 
 
 def dumps(message: dict[str, Any]) -> bytes:
-    return json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    text = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+    # 任意字节路径经 fsdecode 后可能含 lone surrogate，直接 UTF-8 编码会失败；
+    # backslashreplace 会生成合法的 \uXXXX JSON 转义，接收端可还原原字符串。
+    return text.encode("utf-8", "backslashreplace")
 
 
 def loads(payload: bytes) -> dict[str, Any]:

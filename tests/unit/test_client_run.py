@@ -219,6 +219,21 @@ def test_run_rejects_unsupported_byteslike_args_cwd_and_env(tmp_path: Path) -> N
     assert transport.sent == []
 
 
+def test_run_rejects_pathlike_args_when_shell_is_true(tmp_path: Path) -> None:
+    transport = _RunTransport()
+    local = Client.local(runtime=tmp_path)
+    remote = Client._for_transport(transport)
+    try:
+        for client in (local, remote):
+            with pytest.raises(TypeError, match="path-like args"):
+                client.run(Path("echo"), shell=True)
+    finally:
+        local.close()
+        remote.close()
+
+    assert transport.sent == []
+
+
 def test_remote_run_wait_ready_timeout_keeps_client_usable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -419,6 +434,30 @@ def test_local_run_timeout_keeps_partial_output(tmp_path: Path) -> None:
             )
         assert excinfo.value.timeout == pytest.approx(0.5)
         assert excinfo.value.output == "start"
+    finally:
+        client.close()
+
+
+def test_local_run_timeout_keeps_timeout_when_partial_text_undecodable(
+    tmp_path: Path,
+) -> None:
+    client = Client.local(runtime=tmp_path)
+    code = (
+        "import sys, time; "
+        "sys.stdout.buffer.write(b'start\\xff'); "
+        "sys.stdout.flush(); "
+        "time.sleep(5)"
+    )
+    try:
+        with pytest.raises(subprocess.TimeoutExpired) as excinfo:
+            client.run(
+                _python(code),
+                text=True,
+                encoding="utf-8",
+                timeout=0.5,
+            )
+        assert excinfo.value.output is None
+        assert excinfo.value.stderr == ""
     finally:
         client.close()
 

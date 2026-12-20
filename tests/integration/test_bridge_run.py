@@ -267,6 +267,41 @@ def test_bridge_run_timeout_and_start_error(tmp_path: Path) -> None:
     assert timeout_error.value.output == "partial"
 
 
+def test_bridge_run_timeout_keeps_timeout_when_partial_text_undecodable(
+    tmp_path: Path,
+) -> None:
+    client, _ = _bridge_client(tmp_path)
+    code = (
+        "import sys, time; "
+        "sys.stdout.buffer.write(b'start\\xff'); "
+        "sys.stdout.flush(); "
+        "time.sleep(5)"
+    )
+    try:
+        with pytest.raises(subprocess.TimeoutExpired) as excinfo:
+            client.run(
+                _python(code),
+                text=True,
+                encoding="utf-8",
+                timeout=1.0,
+            )
+    finally:
+        client.close()
+
+    assert excinfo.value.output is None
+    assert excinfo.value.stderr == ""
+
+
+def test_bridge_run_preserves_surrogate_argument(tmp_path: Path) -> None:
+    client, _ = _bridge_client(tmp_path)
+    try:
+        result = client.run(_python("pass") + ["bad\udcffname"])
+    finally:
+        client.close()
+
+    assert result.returncode == 0
+
+
 def test_bridge_run_concurrent_requests_are_independent(tmp_path: Path) -> None:
     client, _ = _bridge_client(tmp_path)
     results: dict[int, str] = {}

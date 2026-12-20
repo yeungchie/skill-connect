@@ -484,6 +484,7 @@ class Client:
 
         if self._closed:
             raise ClientClosed("client is closed")
+        _run.validate_shell_args(args, shell)
         text_mode = _run.is_text_mode(text, encoding, errors)
         _run.validate_input(input, text_mode=text_mode)
         _run.validate_text_options(encoding, errors, text_mode=text_mode)
@@ -561,13 +562,13 @@ class Client:
         except subprocess.TimeoutExpired as exc:
             stdout_raw = exc.output if isinstance(exc.output, bytes) else b""
             stderr_raw = exc.stderr if isinstance(exc.stderr, bytes) else b""
-            stdout_value = _run.decode_output(
+            stdout_value = _run.decode_timeout_output(
                 stdout_raw,
                 text_mode=text_mode,
                 encoding=effective_encoding,
                 errors=errors,
             )
-            stderr_value = _run.decode_output(
+            stderr_value = _run.decode_timeout_output(
                 stderr_raw,
                 text_mode=text_mode,
                 encoding=effective_encoding,
@@ -672,6 +673,26 @@ class Client:
         output_encoding = _run.resolve_encoding(encoding, response_encoding or server_encoding)
         if text_mode:
             _run.validate_encoding(output_encoding)
+        if timed_out:
+            stdout_value = _run.decode_timeout_output(
+                stdout_raw,
+                text_mode=text_mode,
+                encoding=output_encoding,
+                errors=errors,
+            )
+            stderr_value = _run.decode_timeout_output(
+                stderr_raw,
+                text_mode=text_mode,
+                encoding=output_encoding,
+                errors=errors,
+            )
+            effective_timeout = timeout if timeout is not None else 0.0
+            raise subprocess.TimeoutExpired(
+                args,
+                effective_timeout,
+                output=stdout_value,
+                stderr=stderr_value,
+            )
         stdout_value = _run.decode_output(
             stdout_raw,
             text_mode=text_mode,
@@ -684,14 +705,6 @@ class Client:
             encoding=output_encoding,
             errors=errors,
         )
-        if timed_out:
-            effective_timeout = timeout if timeout is not None else 0.0
-            raise subprocess.TimeoutExpired(
-                args,
-                effective_timeout,
-                output=stdout_value,
-                stderr=stderr_value,
-            )
         if check and returncode != 0:
             raise subprocess.CalledProcessError(
                 returncode,
