@@ -219,6 +219,8 @@ ARG_ACK   {"arg_id":"a_...","seq":-1}
   按 `seq` 顺序发送 `RUN_INPUT` 帧，`data` 为原始字节的 base64，总长度必须等于
   `input_size`；`input_size=0` 直接按空 stdin 启动。请求被拒绝或清理后到达的残留
   `RUN_INPUT` 会被忽略。
+- stdin 必须完整上传后 Bridge 才启动进程；`timeout` 从子进程启动后开始计时，不包含
+  输入上传耗时。
 - 小结果用单个 `RUN_RESULT` 返回，包含 `returncode`、`timed_out`、`encoding` 以及
   base64 编码的 `stdout` / `stderr`。
 - 大结果（stdout 与 stderr 总字节数超过内联预算或单帧安全上限）改用：
@@ -233,6 +235,8 @@ RUN_END   {"chunks":2}
 
 - stdout 与 stderr 各自按 `seq` 从 0 递增；客户端在全部块收齐并校验字节数后才解码/返回。
   分块大小沿用协商的 `chunk`，客户端 `text=False` 时返回无损 `bytes`。
+- 输出在子进程退出时按当时文件大小固定快照；后台孙进程随后继续写入不会改变本次
+  结果，Bridge 也不会等待这些孙进程结束。
 - `timed_out=true` 表示服务端已终止进程组；客户端按 `subprocess.TimeoutExpired` 抛出，
   部分输出仍随 `RUN_BEGIN` / `RUN_CHUNK` 传回。
 - 启动失败（如可执行文件或 cwd 不存在）返回 `ERROR` 且 `code="RUN_START_FAILED"`，

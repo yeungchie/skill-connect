@@ -1,6 +1,5 @@
 """Python client: connection lifecycle, sessions and instance binding."""
 
-import locale
 import math
 import os
 import queue
@@ -485,48 +484,126 @@ class Client:
 
         if self._closed:
             raise ClientClosed("client is closed")
-        _run.validate_input(input, text_mode=_run.is_text_mode(text, encoding, errors))
+        text_mode = _run.is_text_mode(text, encoding, errors)
+        _run.validate_input(input, text_mode=text_mode)
+        _run.validate_text_options(encoding, errors, text_mode=text_mode)
+        timeout_value = _run.normalize_timeout(timeout)
+        resolved_errors = _run.resolve_errors(errors)
         if self.is_local:
-            run_env = dict(env) if env is not None else None
-            # 远程模式不支持交互式 stdin；本地模式保持一致，无 input 时接 DEVNULL。
-            if input is None:
-                return subprocess.run(
-                    args,
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    timeout=timeout,
-                    check=check,
-                    text=text,
-                    encoding=encoding,
-                    errors=errors,
-                    cwd=cwd,
-                    env=run_env,
-                    shell=shell,
-                )
-            return subprocess.run(
+            return self._run_local(
                 args,
                 input=input,
-                capture_output=True,
-                timeout=timeout,
+                timeout=timeout_value,
                 check=check,
-                text=text,
+                text_mode=text_mode,
                 encoding=encoding,
-                errors=errors,
+                errors=resolved_errors,
                 cwd=cwd,
-                env=run_env,
+                env=env,
                 shell=shell,
             )
         return self._run_remote(
             args,
             input=input,
-            timeout=timeout,
+            timeout=timeout_value,
             check=check,
-            text=text,
+            text_mode=text_mode,
             encoding=encoding,
-            errors=errors,
+            errors=resolved_errors,
             cwd=cwd,
             env=env,
             shell=shell,
+        )
+
+    def _run_local(
+        self,
+        args: str
+        | bytes
+        | os.PathLike[str]
+        | os.PathLike[bytes]
+        | Sequence[str | bytes | os.PathLike[str] | os.PathLike[bytes]],
+        *,
+        input: str | bytes | bytearray | memoryview | None,
+        timeout: float | None,
+        check: bool,
+        text_mode: bool,
+        encoding: str | None,
+        errors: str,
+        cwd: str | bytes | os.PathLike[str] | os.PathLike[bytes] | None,
+        env: Mapping[str, str] | None,
+        shell: bool,
+    ) -> subprocess.CompletedProcess:
+        effective_encoding = _run.resolve_encoding(encoding, None)
+        if text_mode:
+            _run.validate_encoding(effective_encoding)
+        input_bytes = _run.encode_input(
+            input,
+            text_mode=text_mode,
+            encoding=effective_encoding,
+            errors=errors,
+            translate_newlines=True,
+        )
+        run_env = dict(env) if env is not None else None
+        kwargs: dict[str, Any] = {
+            "capture_output": True,
+            "timeout": timeout,
+            "check": False,
+            "cwd": cwd,
+            "env": run_env,
+            "shell": shell,
+        }
+        try:
+            # 文本编解码统一放在共享逻辑中，避免 subprocess 读线程静默吞掉解码错误。
+            if input_bytes is None:
+                completed = subprocess.run(args, stdin=subprocess.DEVNULL, **kwargs)
+            else:
+                completed = subprocess.run(args, input=input_bytes, **kwargs)
+        except subprocess.TimeoutExpired as exc:
+            stdout_raw = exc.output if isinstance(exc.output, bytes) else b""
+            stderr_raw = exc.stderr if isinstance(exc.stderr, bytes) else b""
+            stdout_value = _run.decode_output(
+                stdout_raw,
+                text_mode=text_mode,
+                encoding=effective_encoding,
+                errors=errors,
+            )
+            stderr_value = _run.decode_output(
+                stderr_raw,
+                text_mode=text_mode,
+                encoding=effective_encoding,
+                errors=errors,
+            )
+            raise subprocess.TimeoutExpired(
+                exc.cmd,
+                exc.timeout,
+                output=stdout_value,
+                stderr=stderr_value,
+            ) from exc
+        assert isinstance(completed.stdout, bytes) and isinstance(completed.stderr, bytes)
+        stdout_value = _run.decode_output(
+            completed.stdout,
+            text_mode=text_mode,
+            encoding=effective_encoding,
+            errors=errors,
+        )
+        stderr_value = _run.decode_output(
+            completed.stderr,
+            text_mode=text_mode,
+            encoding=effective_encoding,
+            errors=errors,
+        )
+        if check and completed.returncode != 0:
+            raise subprocess.CalledProcessError(
+                completed.returncode,
+                completed.args,
+                output=stdout_value,
+                stderr=stderr_value,
+            )
+        return subprocess.CompletedProcess(
+            completed.args,
+            completed.returncode,
+            stdout_value,
+            stderr_value,
         )
 
     def _run_remote(
@@ -540,89 +617,76 @@ class Client:
         input: str | bytes | bytearray | memoryview | None,
         timeout: float | None,
         check: bool,
-        text: bool | None,
+        text_mode: bool,
         encoding: str | None,
-        errors: str | None,
+        errors: str,
         cwd: str | bytes | os.PathLike[str] | os.PathLike[bytes] | None,
         env: Mapping[str, str] | None,
         shell: bool,
     ) -> subprocess.CompletedProcess:
-        timeout_value: float | None
-        if timeout is None:
-            timeout_value = None
-        else:
-            if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
-                raise TypeError("timeout must be a number or None")
-            timeout_value = float(timeout)
-            if not math.isfinite(timeout_value):
-                raise ValueError("timeout must be finite")
-
-        text_mode = _run.is_text_mode(text, encoding, errors)
-        resolved_errors = _run.resolve_errors(errors)
         wire_args = _run.wire_args(args)
         wire_cwd = _run.wire_cwd(cwd)
         wire_env = _run.wire_env(env)
         request_id = protocol.new_request_id()
         transport = self._ensure_connected()
-        server_encoding = self._server_encoding or locale.getpreferredencoding(False)
+        server_encoding = self._server_encoding or _run.default_encoding()
         input_encoding = _run.resolve_encoding(encoding, server_encoding)
+        if text_mode:
+            _run.validate_encoding(input_encoding)
         input_bytes = _run.encode_input(
             input,
             text_mode=text_mode,
             encoding=input_encoding,
-            errors=resolved_errors,
+            errors=errors,
         )
         message = {
             "type": protocol.RUN,
             "request_id": request_id,
             "args": wire_args,
             "shell": bool(shell),
-            "timeout": timeout_value,
+            "timeout": timeout,
             "cwd": wire_cwd,
             "env": wire_env,
             "input_size": None if input_bytes is None else len(input_bytes),
         }
         replies = transport.expect(request_id)
         try:
-            try:
-                self._trace(message)
-                transport.send(message)
-                if input_bytes is not None:
-                    if input_bytes:
-                        self._wait_run_ready(
-                            replies,
-                            request_id=request_id,
-                            timeout=timeout_value,
-                        )
-                    self._send_run_input(transport, request_id, input_bytes)
-            except (TransportError, WireError):
-                self._on_transport_failure()
-                raise
+            self._send_run_frame(transport, message)
+            if input_bytes is not None:
+                if input_bytes:
+                    self._wait_run_ready(
+                        replies,
+                        request_id=request_id,
+                        timeout=timeout,
+                    )
+                self._send_run_input(transport, request_id, input_bytes)
             stdout_raw, stderr_raw, returncode, timed_out, response_encoding = (
                 self._collect_run_reply(
                     replies,
                     request_id=request_id,
-                    timeout=timeout_value,
+                    timeout=timeout,
                 )
             )
         finally:
             transport.release(request_id)
 
-        output_encoding = encoding or response_encoding or server_encoding
+        output_encoding = _run.resolve_encoding(encoding, response_encoding or server_encoding)
+        if text_mode:
+            _run.validate_encoding(output_encoding)
         stdout_value = _run.decode_output(
             stdout_raw,
             text_mode=text_mode,
             encoding=output_encoding,
-            errors=resolved_errors,
+            errors=errors,
         )
         stderr_value = _run.decode_output(
             stderr_raw,
             text_mode=text_mode,
             encoding=output_encoding,
-            errors=resolved_errors,
+            errors=errors,
         )
         if timed_out:
-            effective_timeout = timeout_value if timeout_value is not None else 0.0
+            effective_timeout = timeout if timeout is not None else 0.0
             raise subprocess.TimeoutExpired(
                 args,
                 effective_timeout,
@@ -658,8 +722,15 @@ class Client:
                 "seq": seq,
                 "data": _run.encode_bytes(piece),
             }
-            self._trace(frame)
-            transport.send(frame)
+            self._send_run_frame(transport, frame)
+
+    def _send_run_frame(self, transport: Transport, message: dict[str, Any]) -> None:
+        self._trace(message)
+        try:
+            transport.send(message)
+        except (TransportError, WireError):
+            self._on_transport_failure()
+            raise
 
     def _wait_run_ready(
         self,

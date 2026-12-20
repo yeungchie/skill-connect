@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from skill_connect import Client, protocol
-from skill_connect.errors import ClientClosed
+from skill_connect.errors import ClientClosed, TransportError
 
 
 def _python(code: str) -> list[str]:
@@ -115,6 +115,72 @@ def test_remote_run_does_not_upload_input_after_run_is_rejected() -> None:
     assert not any(message.get("type") == protocol.RUN_INPUT for message in transport.sent)
 
 
+def test_remote_run_validates_text_options_before_connecting() -> None:
+    transport = _RunTransport()
+    client = Client._for_transport(transport)
+    try:
+        with pytest.raises(LookupError):
+            client.run(["echo"], text=True, encoding="")
+        with pytest.raises(LookupError):
+            client.run(["echo"], text=True, encoding="skill-connect-no-such-codec")
+        with pytest.raises(TypeError):
+            client.run(["echo"], text=True, errors=123)  # type: ignore[arg-type]
+    finally:
+        client.close()
+
+    assert transport.sent == []
+
+
+def test_remote_run_wait_ready_timeout_keeps_client_usable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = _RunTransport()
+    client = Client._for_transport(transport)
+
+    def fail_wait(
+        replies: Any,
+        *,
+        request_id: str,
+        timeout: float | None,
+    ) -> None:
+        raise TransportError(f"timed out waiting for RUN_READY {request_id}")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(client, "_wait_run_ready", fail_wait)
+            with pytest.raises(TransportError, match="RUN_READY"):
+                client.run(["echo"], input="x", text=True)
+        assert client._closed is False
+        assert client.run(["echo"], text=True).stdout == "ok"
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize(
+    ("value", "error_type"),
+    [
+        (True, TypeError),
+        (float("nan"), ValueError),
+        (float("inf"), ValueError),
+    ],
+)
+def test_run_rejects_invalid_timeout_consistently(
+    tmp_path: Path,
+    value: float,
+    error_type: type[Exception],
+) -> None:
+    local = Client.local(runtime=tmp_path)
+    remote = Client._for_transport(_RunTransport())
+    try:
+        with pytest.raises(error_type):
+            local.run(_python("pass"), timeout=value)
+        with pytest.raises(error_type):
+            remote.run(["echo"], timeout=value)
+    finally:
+        local.close()
+        remote.close()
+
+
 def test_local_run_returns_completed_process_and_preserves_binary_output(
     tmp_path: Path,
 ) -> None:
@@ -160,6 +226,19 @@ def test_local_run_text_encoding_and_errors(tmp_path: Path) -> None:
             encoding="utf-8",
         )
         assert newlines.stdout == "a\nb\nc\n"
+    finally:
+        client.close()
+
+
+def test_local_run_strict_text_decode_error(tmp_path: Path) -> None:
+    client = Client.local(runtime=tmp_path)
+    try:
+        with pytest.raises(UnicodeDecodeError):
+            client.run(
+                _python("import sys; sys.stdout.buffer.write(b'a\\xffb')"),
+                text=True,
+                encoding="utf-8",
+            )
     finally:
         client.close()
 

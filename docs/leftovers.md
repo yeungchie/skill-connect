@@ -58,3 +58,7 @@
 - `Client.run()` 返回完整的 `subprocess.CompletedProcess`，客户端必须持有完整
   `stdout`/`stderr`；超大文件或输出需要另行提供流式/文件传输接口。它不提供交互式
   TTY，也不支持把客户端本地文件对象传给远程的 `stdout=`/`stderr=`。
+- 远程 `Client.run()` 会先完整上传 `input` 再启动进程，`timeout` 只覆盖子进程启动后的
+  执行时间；需要严格总时限的场景应限制输入大小或在调用侧另设超时。
+- 本地 `Client.run()` 阻塞在本机 `subprocess.run`，`Client.close()` 不会中断已经开始
+  的本地命令；远程模式由 Bridge 断开时终止子进程。

@@ -54,10 +54,13 @@
 - `Client.run()` 是 Client 级能力，不依赖活跃 Instance；远程模式复用现有 SSH/Bridge，
   Bridge 在服务端直接启动子进程，不经过 Agent/CIW，不占用 Virtuoso 请求队列。
 - 每次调用使用独立子进程与独立进程组；不传 `input` 时 stdin 接 `/dev/null`，没有 PTY。
+- 远程 `input` 经分块完整上传后才会启动子进程；`timeout` 只计子进程启动后的执行时间。
 - 输出先写入服务端临时文件，再按需内联或分块发送；服务端内存不随输出增长，客户端
-  最终持有完整的 `CompletedProcess.stdout` / `stderr`。
+  最终持有完整的 `CompletedProcess.stdout` / `stderr`。输出大小在子进程退出时固定，
+  后台孙进程继续写 stdout/stderr 不会改动本次结果。
 - 超时、Bridge 收到 `BYE`、SSH 断开或 `Client.close()` 时，服务端终止对应进程组；
-  尚未传完的输入临时文件与输出临时文件随 worker 结束清理，不留下孤儿进程。
+  Bridge 关闭会等待在途 worker 收尾，尚未传完的输入临时文件与输出临时文件随 worker
+  结束清理；正常退出后由命令主动留在后台的孙进程不属于本次结果，Bridge 不会等待。
 - 同一个 Client 上多个线程可以并发调用 `run()`，请求按 `request_id` 独立路由；
   shell 命令之间没有共享状态。
 

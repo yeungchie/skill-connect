@@ -1,7 +1,6 @@
 """Bridge-side command execution for ``Client.run``."""
 
 import contextlib
-import locale
 import math
 import os
 import signal
@@ -63,6 +62,31 @@ def _terminate_process(proc: subprocess.Popen[Any]) -> None:
         proc.kill()
 
 
+def _file_size(stream: BinaryIO) -> int:
+    return os.fstat(stream.fileno()).st_size
+
+
+def _read_at(stream: BinaryIO, offset: int, size: int) -> bytes:
+    if size <= 0:
+        return b""
+    pread = getattr(os, "pread", None)
+    if pread is not None:
+        # 使用 pread 固定快照，避免与继承 stdout/stderr 的后台孙进程共享文件偏移。
+        chunks: list[bytes] = []
+        position = offset
+        remaining = size
+        while remaining > 0:
+            chunk = pread(stream.fileno(), remaining, position)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            position += len(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+    stream.seek(offset)
+    return stream.read(size)
+
+
 @dataclass
 class _RunSpec:
     args: str | bytes | list[str | bytes]
@@ -87,6 +111,7 @@ class _RunJob:
     spec: _RunSpec
     input_file: BinaryIO | None
     proc: subprocess.Popen[Any] | None = None
+    thread: threading.Thread | None = None
 
 
 class RunService:
@@ -102,7 +127,7 @@ class RunService:
         self.emit = emit
         self.log = logger
         self.log_code = _log_code_enabled(log_code)
-        self.encoding = locale.getpreferredencoding(False)
+        self.encoding = _run.default_encoding()
         self.inline = protocol.DEFAULT_INLINE_BUDGET
         self.chunk = protocol.DEFAULT_CHUNK_SIZE
         self._lock = threading.Lock()
@@ -137,6 +162,17 @@ class RunService:
             proc = job.proc
             if proc is not None and proc.poll() is None:
                 _terminate_process(proc)
+        # worker 可能刚完成 Popen 但尚未登记 proc；等待它看到 _closed 后补杀。
+        deadline = time.monotonic() + 5.0
+        current = threading.current_thread()
+        for job in jobs:
+            thread = job.thread
+            if thread is None or thread is current:
+                continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            thread.join(remaining)
 
     def _emit(self, frame: dict[str, Any]) -> bool:
         if self._closed:
@@ -328,42 +364,49 @@ class RunService:
         input_file: BinaryIO | None,
     ) -> None:
         job = _RunJob(request_id=request_id, spec=spec, input_file=input_file)
+        closed = False
+        duplicate = False
+        start_error: RuntimeError | None = None
         with self._lock:
             if self._closed:
-                if input_file is not None:
-                    with contextlib.suppress(OSError):
-                        input_file.close()
-                return
-            if request_id in self._pending or request_id in self._jobs:
-                if input_file is not None:
-                    with contextlib.suppress(OSError):
-                        input_file.close()
+                closed = True
+            elif request_id in self._pending or request_id in self._jobs:
                 duplicate = True
             else:
-                duplicate = False
+                thread = threading.Thread(
+                    target=self._execute,
+                    args=(job,),
+                    name=f"run-{request_id}",
+                    daemon=True,
+                )
+                job.thread = thread
                 self._jobs[request_id] = job
+                try:
+                    # 在锁内启动，确保 close() 看到的 job 一定带有已启动的 worker 引用。
+                    thread.start()
+                except RuntimeError as exc:
+                    self._jobs.pop(request_id, None)
+                    start_error = exc
+        if closed:
+            if input_file is not None:
+                with contextlib.suppress(OSError):
+                    input_file.close()
+            return
         if duplicate:
+            if input_file is not None:
+                with contextlib.suppress(OSError):
+                    input_file.close()
             self._error(request_id, "PROTOCOL_ERROR", "duplicate RUN request_id")
             return
-        thread = threading.Thread(
-            target=self._execute,
-            args=(job,),
-            name=f"run-{request_id}",
-            daemon=True,
-        )
-        try:
-            thread.start()
-        except RuntimeError as exc:
-            with self._lock:
-                self._jobs.pop(request_id, None)
+        if start_error is not None:
             if input_file is not None:
                 with contextlib.suppress(OSError):
                     input_file.close()
             self._error(
                 request_id,
                 "RUN_START_FAILED",
-                str(exc),
-                details={"kind": type(exc).__name__, "message": str(exc)},
+                str(start_error),
+                details={"kind": type(start_error).__name__, "message": str(start_error)},
             )
 
     def _execute(self, job: _RunJob) -> None:
@@ -395,6 +438,8 @@ class RunService:
                     details=_os_error_details(exc),
                 )
                 return
+            if self._closed:
+                return
             kwargs: dict[str, Any] = {
                 "shell": job.spec.shell,
                 "stdin": job.input_file if job.input_file is not None else subprocess.DEVNULL,
@@ -425,8 +470,10 @@ class RunService:
                 return
             assert proc is not None
             assert out_file is not None and err_file is not None
-            job.proc = proc
-            if self._closed:
+            with self._lock:
+                job.proc = proc
+                closing = self._closed
+            if closing:
                 _terminate_process(proc)
                 with contextlib.suppress(OSError, subprocess.TimeoutExpired):
                     proc.wait(timeout=1.0)
@@ -459,12 +506,9 @@ class RunService:
                     returncode = proc.returncode if proc.returncode is not None else -1
             if self._closed:
                 return
-            out_file.seek(0, os.SEEK_END)
-            out_size = out_file.tell()
-            out_file.seek(0)
-            err_file.seek(0, os.SEEK_END)
-            err_size = err_file.tell()
-            err_file.seek(0)
+            # 采样当前文件大小作为固定快照，后续读取不从共享偏移上 seek。
+            out_size = _file_size(out_file)
+            err_size = _file_size(err_file)
             duration_ms = int((time.monotonic() - started) * 1000)
             self._event(
                 "event_bridge_run_finish",
@@ -497,7 +541,8 @@ class RunService:
             )
         finally:
             with self._lock:
-                self._jobs.pop(job.request_id, None)
+                if self._jobs.get(job.request_id) is job:
+                    self._jobs.pop(job.request_id, None)
             for stream in (out_file, err_file, job.input_file):
                 if stream is not None:
                     with contextlib.suppress(OSError):
@@ -524,8 +569,8 @@ class RunService:
             (protocol.DEFAULT_MAX_FRAME - 16 * 1024) * 3 // 4,
         )
         if out_size + err_size <= inline_limit:
-            out_data = out_file.read(out_size)
-            err_data = err_file.read(err_size)
+            out_data = _read_at(out_file, 0, out_size)
+            err_data = _read_at(err_file, 0, err_size)
             self._emit(
                 {
                     "type": protocol.RUN_RESULT,
@@ -557,11 +602,13 @@ class RunService:
             if size == 0:
                 continue
             seq = 0
+            offset = 0
             remaining = size
             while remaining > 0:
-                piece = stream.read(min(chunk_size, remaining))
+                piece = _read_at(stream, offset, min(chunk_size, remaining))
                 if not piece:
                     break
+                offset += len(piece)
                 remaining -= len(piece)
                 frame = {
                     "type": protocol.RUN_CHUNK,

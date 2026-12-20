@@ -133,6 +133,56 @@ def test_bridge_run_preserves_text_across_chunk_boundaries(tmp_path: Path) -> No
     assert newlines.stdout == "a\nb\nc\n"
 
 
+def test_bridge_run_strict_text_decode_error_and_recovery(tmp_path: Path) -> None:
+    client, _ = _bridge_client(tmp_path)
+    try:
+        with pytest.raises(UnicodeDecodeError):
+            client.run(
+                _python("import sys; sys.stdout.buffer.write(b'a\\xffb')"),
+                text=True,
+                encoding="utf-8",
+            )
+        recovered = client.run(
+            _python("import sys; sys.stdout.write('ok')"),
+            text=True,
+            encoding="utf-8",
+        )
+    finally:
+        client.close()
+
+    assert recovered.stdout == "ok"
+
+
+@pytest.mark.skipif(not hasattr(os, "pread"), reason="POSIX pread snapshot")
+def test_bridge_run_snapshot_isolated_from_background_writer(tmp_path: Path) -> None:
+    client, _ = _bridge_client(tmp_path, inline=4096, chunk=4096)
+    marker = tmp_path / "background-go"
+    grandchild = (
+        "import os, sys, time\n"
+        f"marker = {str(marker)!r}\n"
+        "while not os.path.exists(marker):\n"
+        "    time.sleep(0.001)\n"
+        "time.sleep(0.02)\n"
+        "sys.stdout.buffer.write(b'X' * 262144)\n"
+        "sys.stdout.buffer.flush()\n"
+    )
+    code = (
+        "import os, pathlib, subprocess, sys\n"
+        f"subprocess.Popen([sys.executable, '-c', {grandchild!r}])\n"
+        "sys.stdout.buffer.write(b'M' * 8_400_000)\n"
+        "sys.stdout.buffer.flush()\n"
+        f"pathlib.Path({str(marker)!r}).write_text('go')\n"
+        "os._exit(0)\n"
+    )
+    try:
+        result = client.run(_python(code), timeout=20)
+    finally:
+        client.close()
+
+    assert result.returncode == 0
+    assert result.stdout == b"M" * 8_400_000
+
+
 def test_bridge_run_chunks_large_input_and_stdin(tmp_path: Path) -> None:
     client, _ = _bridge_client(tmp_path, inline=4096, chunk=4096)
     payload = bytes(range(256)) * 100
