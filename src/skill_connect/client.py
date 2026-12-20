@@ -708,6 +708,9 @@ class Client:
                     raise TransportError(f"timed out waiting for RUN result {request_id}")
             message = self._next_reply(replies, wait)
             self._trace(message)
+            if deadline is not None:
+                # 命令一旦完成，后续分块可能很长；按帧续期，避免大输出传输被总时限截断。
+                deadline = time.monotonic() + 60.0
             kind = message.get("type")
             if kind == protocol.ERROR:
                 self._raise_run_error(message, request_id=request_id)

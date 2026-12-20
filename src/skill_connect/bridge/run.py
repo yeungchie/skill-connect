@@ -524,8 +524,8 @@ class RunService:
             (protocol.DEFAULT_MAX_FRAME - 16 * 1024) * 3 // 4,
         )
         if out_size + err_size <= inline_limit:
-            out_data = out_file.read()
-            err_data = err_file.read()
+            out_data = out_file.read(out_size)
+            err_data = err_file.read(err_size)
             self._emit(
                 {
                     "type": protocol.RUN_RESULT,
@@ -557,10 +557,12 @@ class RunService:
             if size == 0:
                 continue
             seq = 0
-            while True:
-                piece = stream.read(chunk_size)
+            remaining = size
+            while remaining > 0:
+                piece = stream.read(min(chunk_size, remaining))
                 if not piece:
                     break
+                remaining -= len(piece)
                 frame = {
                     "type": protocol.RUN_CHUNK,
                     "request_id": request_id,

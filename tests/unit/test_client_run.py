@@ -17,9 +17,10 @@ def _python(code: str) -> list[str]:
 
 
 class _RunTransport:
-    def __init__(self) -> None:
+    def __init__(self, *, reject_run: bool = False) -> None:
         self.sent: list[dict[str, Any]] = []
         self.routes: dict[str, queue.Queue[Any]] = {}
+        self.reject_run = reject_run
         self.hello = queue.Queue()
         self.hello.put(
             {
@@ -34,6 +35,25 @@ class _RunTransport:
         self.sent.append(message)
         if message.get("type") == protocol.RUN:
             request_id = str(message["request_id"])
+            if self.reject_run:
+                self.routes[request_id].put(
+                    {
+                        "type": protocol.ERROR,
+                        "request_id": request_id,
+                        "status": protocol.STATUS_ERROR,
+                        "error": {
+                            "code": "RUN_START_FAILED",
+                            "message": "missing",
+                            "details": {
+                                "kind": "FileNotFoundError",
+                                "errno": 2,
+                                "filename": "missing",
+                                "message": "missing",
+                            },
+                        },
+                    }
+                )
+                return
             input_size = message.get("input_size")
             if isinstance(input_size, int) and input_size > 0:
                 self.routes[request_id].put(
@@ -83,6 +103,16 @@ def test_remote_run_encodes_text_input_with_handshake_server_encoding() -> None:
     assert encoded == "中文".encode("utf-16-le")
     run_frame = next(message for message in transport.sent if message.get("type") == protocol.RUN)
     assert run_frame["input_size"] == len(encoded)
+
+
+def test_remote_run_does_not_upload_input_after_run_is_rejected() -> None:
+    transport = _RunTransport(reject_run=True)
+    client = Client._for_transport(transport)
+    with pytest.raises(FileNotFoundError):
+        client.run(["echo"], input="x", text=True)
+    client.close()
+
+    assert not any(message.get("type") == protocol.RUN_INPUT for message in transport.sent)
 
 
 def test_local_run_returns_completed_process_and_preserves_binary_output(
