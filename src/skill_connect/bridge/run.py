@@ -16,6 +16,11 @@ from .. import _run, protocol, server_log
 from ..errors import FrameTooLarge, WireError
 
 
+def _wire_text(value: str) -> str:
+    # 任意字节路径可能被 os.fsdecode 成 lone surrogate，不能直接写入 UTF-8 JSON 帧。
+    return value.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def _log_code_enabled(value: Any) -> bool:
     if value is not None:
         return bool(value)
@@ -24,7 +29,7 @@ def _log_code_enabled(value: Any) -> bool:
 
 
 def _text_fields(name: str, value: str) -> dict[str, Any]:
-    clipped = server_log.clip_text(value)
+    clipped = server_log.clip_text(_wire_text(value))
     fields: dict[str, Any] = {
         name: clipped["text"],
         f"{name}_len": clipped["len"],
@@ -38,19 +43,21 @@ def _text_fields(name: str, value: str) -> dict[str, Any]:
 
 def _command_text(args: Any) -> str:
     if isinstance(args, str):
-        return args
-    return repr(args)
+        return _wire_text(args)
+    return _wire_text(repr(args))
 
 
 def _os_error_details(exc: BaseException) -> dict[str, Any]:
     errno = getattr(exc, "errno", None)
     filename = getattr(exc, "filename", None)
+    decoded_filename = os.fsdecode(filename) if isinstance(filename, (str, bytes)) else None
+    raw_strerror = getattr(exc, "strerror", None)
     return {
         "kind": type(exc).__name__,
         "errno": errno,
-        "filename": os.fsdecode(filename) if isinstance(filename, (str, bytes)) else None,
-        "strerror": getattr(exc, "strerror", None),
-        "message": str(exc),
+        "filename": _wire_text(decoded_filename) if decoded_filename is not None else None,
+        "strerror": _wire_text(str(raw_strerror)) if raw_strerror is not None else None,
+        "message": _wire_text(str(exc)),
     }
 
 
@@ -191,6 +198,7 @@ class RunService:
         *,
         details: dict[str, Any] | None = None,
     ) -> None:
+        message = _wire_text(message)
         error: dict[str, Any] = {
             "code": code,
             "message": message,

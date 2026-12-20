@@ -81,6 +81,9 @@ def encode_input(
     validate_input(data, text_mode=text_mode)
     if text_mode:
         assert isinstance(data, str)
+        if data == "":
+            # 标准库在空文本输入时不会调用 write，因此 utf-16 等带 BOM 的编码也不产生前导字节。
+            return b""
         if translate_newlines:
             # 本地模式与 subprocess 的 TextIOWrapper 一致：Windows 写入时把 \n 转成 os.linesep。
             data = data.replace("\n", os.linesep)
@@ -123,13 +126,15 @@ def wire_value(value: Any) -> Any:
         value = os.fspath(value)
     if isinstance(value, str):
         return value
-    if isinstance(value, (bytes, bytearray, memoryview)):
+    if isinstance(value, bytes):
         return {_BYTES_KEY: base64.b64encode(bytes(value)).decode("ascii")}
     raise TypeError("argument must be str, bytes, or os.PathLike")
 
 
 def wire_args(args: Any) -> Any:
-    if isinstance(args, (str, bytes, bytearray, memoryview, os.PathLike)):
+    if isinstance(args, (bytearray, memoryview)):
+        raise TypeError("args must be a str, bytes, os.PathLike, or a sequence of those")
+    if isinstance(args, (str, bytes, os.PathLike)):
         return wire_value(args)
     try:
         items = list(args)

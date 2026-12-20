@@ -103,3 +103,12 @@ def test_run_service_read_at_uses_pread_loop(
             assert stream.tell() == 0
 
     assert calls == [(5, 2), (2, 5)]
+
+
+def test_run_service_error_details_escape_surrogate_filename() -> None:
+    exc = FileNotFoundError(2, "missing", "bad\udcffname")
+    details = run_module._os_error_details(exc)
+
+    assert details["errno"] == 2
+    assert details["filename"] == "bad\\udcffname"
+    assert protocol.dumps({"details": details})

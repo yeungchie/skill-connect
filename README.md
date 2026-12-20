@@ -165,7 +165,8 @@ with Client.by_ssh_alias("eda-01", user="virtuoso-user") as client:
   服务端终止整个进程组并抛 `subprocess.TimeoutExpired`，保留已经产生的部分输出；
   `timeout` 从子进程启动后计时，不包含远程 stdin 上传耗时。
 - 默认 `shell=False`，`args` 按可执行文件与参数列表解释；`shell=True` 时按服务端
-  shell 命令字符串解释。`cwd`、`env` 都作用于服务端，`env` 为整体替换。
+  shell 命令字符串解释。`cwd`、`env` 都作用于服务端，`env` 接受 `str` 到 `str`
+  的映射且为整体替换。
 - 始终采集并返回 `stdout` / `stderr`，不提供 `capture_output`、`stdout=`、`stderr=`
   本地文件对象重定向；需要重定向时直接写在服务端命令里。
 - `input` 支持 `str` 或二进制 bytes；不传时 stdin 接 `/dev/null`，不提供交互式终端。

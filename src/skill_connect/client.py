@@ -489,6 +489,7 @@ class Client:
         _run.validate_text_options(encoding, errors, text_mode=text_mode)
         timeout_value = _run.normalize_timeout(timeout)
         resolved_errors = _run.resolve_errors(errors)
+        wire_env = _run.wire_env(env)
         if self.is_local:
             return self._run_local(
                 args,
@@ -499,7 +500,7 @@ class Client:
                 encoding=encoding,
                 errors=resolved_errors,
                 cwd=cwd,
-                env=env,
+                env=wire_env,
                 shell=shell,
             )
         return self._run_remote(
@@ -511,7 +512,7 @@ class Client:
             encoding=encoding,
             errors=resolved_errors,
             cwd=cwd,
-            env=env,
+            env=wire_env,
             shell=shell,
         )
 
@@ -530,7 +531,7 @@ class Client:
         encoding: str | None,
         errors: str,
         cwd: str | bytes | os.PathLike[str] | os.PathLike[bytes] | None,
-        env: Mapping[str, str] | None,
+        env: dict[str, str] | None,
         shell: bool,
     ) -> subprocess.CompletedProcess:
         effective_encoding = _run.resolve_encoding(encoding, None)
@@ -543,13 +544,12 @@ class Client:
             errors=errors,
             translate_newlines=True,
         )
-        run_env = dict(env) if env is not None else None
         kwargs: dict[str, Any] = {
             "capture_output": True,
             "timeout": timeout,
             "check": False,
             "cwd": cwd,
-            "env": run_env,
+            "env": env,
             "shell": shell,
         }
         try:
@@ -621,12 +621,11 @@ class Client:
         encoding: str | None,
         errors: str,
         cwd: str | bytes | os.PathLike[str] | os.PathLike[bytes] | None,
-        env: Mapping[str, str] | None,
+        env: dict[str, str] | None,
         shell: bool,
     ) -> subprocess.CompletedProcess:
         wire_args = _run.wire_args(args)
         wire_cwd = _run.wire_cwd(cwd)
-        wire_env = _run.wire_env(env)
         request_id = protocol.new_request_id()
         transport = self._ensure_connected()
         server_encoding = self._server_encoding or _run.default_encoding()
@@ -646,7 +645,7 @@ class Client:
             "shell": bool(shell),
             "timeout": timeout,
             "cwd": wire_cwd,
-            "env": wire_env,
+            "env": env,
             "input_size": None if input_bytes is None else len(input_bytes),
         }
         replies = transport.expect(request_id)

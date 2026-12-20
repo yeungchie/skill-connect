@@ -17,17 +17,23 @@ def _python(code: str) -> list[str]:
 
 
 class _RunTransport:
-    def __init__(self, *, reject_run: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        reject_run: bool = False,
+        encoding: str = "utf-16-le",
+    ) -> None:
         self.sent: list[dict[str, Any]] = []
         self.routes: dict[str, queue.Queue[Any]] = {}
         self.reject_run = reject_run
+        self.encoding = encoding
         self.hello = queue.Queue()
         self.hello.put(
             {
                 "type": protocol.HELLO_ACK,
                 "protocol": protocol.PROTOCOL_VERSION,
                 "session_id": "s_test",
-                "encoding": "utf-16-le",
+                "encoding": encoding,
             }
         )
 
@@ -68,8 +74,8 @@ class _RunTransport:
                     "request_id": request_id,
                     "returncode": 0,
                     "timed_out": False,
-                    "encoding": "utf-16-le",
-                    "stdout": base64.b64encode("ok".encode("utf-16-le")).decode("ascii"),
+                    "encoding": self.encoding,
+                    "stdout": base64.b64encode("ok".encode(self.encoding)).decode("ascii"),
                     "stderr": "",
                 }
             )
@@ -105,6 +111,20 @@ def test_remote_run_encodes_text_input_with_handshake_server_encoding() -> None:
     assert run_frame["input_size"] == len(encoded)
 
 
+def test_remote_run_empty_text_input_skips_bom() -> None:
+    transport = _RunTransport(encoding="utf-16")
+    client = Client._for_transport(transport)
+    try:
+        result = client.run(["echo"], input="", text=True, encoding="utf-16")
+    finally:
+        client.close()
+
+    run_frame = next(message for message in transport.sent if message.get("type") == protocol.RUN)
+    assert run_frame["input_size"] == 0
+    assert not any(message.get("type") == protocol.RUN_INPUT for message in transport.sent)
+    assert result.stdout == "ok"
+
+
 def test_remote_run_does_not_upload_input_after_run_is_rejected() -> None:
     transport = _RunTransport(reject_run=True)
     client = Client._for_transport(transport)
@@ -127,6 +147,37 @@ def test_remote_run_validates_text_options_before_connecting() -> None:
             client.run(["echo"], text=True, errors=123)  # type: ignore[arg-type]
     finally:
         client.close()
+
+    assert transport.sent == []
+
+
+def test_run_rejects_unsupported_byteslike_args_cwd_and_env(tmp_path: Path) -> None:
+    transport = _RunTransport()
+    local = Client.local(runtime=tmp_path)
+    remote = Client._for_transport(transport)
+    bad_args = [
+        bytearray(b"echo"),
+        memoryview(b"echo"),
+        ["echo", bytearray(b"x")],
+        ["echo", memoryview(b"x")],
+    ]
+    try:
+        for args in bad_args:
+            with pytest.raises(TypeError):
+                local.run(args)
+            with pytest.raises(TypeError):
+                remote.run(args)
+        with pytest.raises(TypeError):
+            local.run(["echo"], cwd=bytearray(b"."))
+        with pytest.raises(TypeError):
+            remote.run(["echo"], cwd=bytearray(b"."))
+        with pytest.raises(TypeError):
+            local.run(_python("pass"), env=[("A", "B")])
+        with pytest.raises(TypeError):
+            remote.run(["echo"], env=[("A", "B")])
+    finally:
+        local.close()
+        remote.close()
 
     assert transport.sent == []
 
@@ -267,6 +318,27 @@ def test_local_run_input_matches_text_and_bytes_modes(tmp_path: Path) -> None:
             client.run(_python(echo), input="x", text=False)
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-8-sig"])
+def test_local_run_empty_text_input_skips_bom(tmp_path: Path, encoding: str) -> None:
+    client = Client.local(runtime=tmp_path)
+    code = (
+        "import sys; "
+        "data = sys.stdin.buffer.read(); "
+        f"sys.stdout.buffer.write(str(len(data)).encode({encoding!r}))"
+    )
+    try:
+        result = client.run(
+            _python(code),
+            input="",
+            text=True,
+            encoding=encoding,
+        )
+    finally:
+        client.close()
+
+    assert result.stdout == "0"
 
 
 def test_local_run_check_and_nonzero_exit(tmp_path: Path) -> None:
