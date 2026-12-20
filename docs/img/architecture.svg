@@ -74,7 +74,7 @@
   <text class="box-title" x="600" y="180">Bridge 进程</text>
   <text class="body" x="600" y="207">每个 SSH 连接一个</text>
   <text class="body" x="600" y="229">session_id = s_xxx</text>
-  <text class="body" x="600" y="251">LIST + 按 instance 路由</text>
+  <text class="body" x="600" y="251">LIST / RUN + 按 instance 路由</text>
   <text class="body" x="600" y="273">当前 Instance 一条 AgentLink</text>
 
   <rect class="box agent" x="870" y="150" width="230" height="160" rx="12"/>
@@ -126,7 +126,7 @@
   <text class="label" x="910" y="352">unix socket（直连）</text>
 
   <text class="legend" x="60" y="535">实线：本机直连与服务端内部链路　虚线：SSH 链路　双箭头：双向协议</text>
-  <text class="legend" x="60" y="558">Bridge 只做会话与路由；SKILL 代码、引用和结果处理都在 Agent/CIW 一侧</text>
+  <text class="legend" x="60" y="558">Bridge 负责会话、路由与 Client.run；SKILL 代码、引用和结果处理在 Agent/CIW 一侧</text>
 
   <!-- ② session / instance 对应关系 -->
   <rect class="panel" x="30" y="610" width="1440" height="330" rx="18"/>

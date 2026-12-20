@@ -19,6 +19,8 @@ Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
 | `HELLO` / `HELLO_ACK` | 双向 | 协议版本与会话协商 |
 | `LIST` / `LIST_RESULT` | Client ↔ Bridge | 列出当前用户的存活实例 |
 | `DETACH` | Client → Bridge | 丢弃指定实例的 AgentLink，不关闭 SSH |
+| `RUN` / `RUN_INPUT` | Client → Bridge | 执行服务端命令与分块上传 stdin |
+| `RUN_RESULT` / `RUN_BEGIN` / `RUN_CHUNK` / `RUN_END` | Bridge → Client | 服务端命令结果 |
 | `EXEC` | Client → Agent | 提交 SKILL 代码 |
 | `OP` | Client → Agent | 结构化对象操作（函数、变量、属性、方法、`~>`） |
 | `ARG_BEGIN` / `ARG_CHUNK` / `ARG_END` | Client → Agent | 大参数上传 |
@@ -192,6 +194,49 @@ ARG_ACK   {"arg_id":"a_...","seq":-1}
 - `$arg` 在单次 OP 内可重复引用，但 OP 结束后即失效；
 - 嵌套的超大 list/string/table 元素会先单独上传，父参数只放 `$arg` 占位符；
 - 超过上传上限返回 `ARG_TOO_LARGE`，不截断。
+
+## 服务端命令执行
+
+`Client.run()` 由 Bridge 直接执行，不经过 AgentLink，也不占用实例队列：
+
+```json
+{
+  "type": "RUN",
+  "request_id": "r_...",
+  "args": ["uname", "-a"],
+  "shell": false,
+  "timeout": 5.0,
+  "cwd": null,
+  "env": null,
+  "input_size": null
+}
+```
+
+- `args` 可以是字符串、二进制参数或序列；二进制参数用 `{"$bytes":"<base64>"}` 表示。
+  `shell=True` 时字符串按 shell 命令执行，`shell=False` 时序列按 argv 执行。
+- `input_size` 为 null 表示没有 stdin；否则要求客户端随后按 `seq` 顺序发送
+  `RUN_INPUT` 帧，`data` 为原始字节的 base64，总长度必须等于 `input_size`。
+- 小结果用单个 `RUN_RESULT` 返回，包含 `returncode`、`timed_out`、`encoding` 以及
+  base64 编码的 `stdout` / `stderr`。
+- 大结果（stdout 与 stderr 总字节数超过内联预算）改用：
+
+```text
+RUN_BEGIN {"returncode":0,"timed_out":false,"encoding":"UTF-8",
+           "stdout_size":100000,"stderr_size":0}
+RUN_CHUNK {"stream":"stdout","seq":0,"data":"<base64>"}
+...
+RUN_END   {"chunks":2}
+```
+
+- stdout 与 stderr 各自按 `seq` 从 0 递增；客户端在全部块收齐并校验字节数后才解码/返回。
+  分块大小沿用协商的 `chunk`，客户端 `text=False` 时返回无损 `bytes`。
+- `timed_out=true` 表示服务端已终止进程组；客户端按 `subprocess.TimeoutExpired` 抛出，
+  部分输出仍随 `RUN_BEGIN` / `RUN_CHUNK` 传回。
+- 启动失败（如可执行文件或 cwd 不存在）返回 `ERROR` 且 `code="RUN_START_FAILED"`，
+  `details` 带 `errno` / `filename` / `strerror` 等信息；客户端还原为对应 `OSError`
+  子类。执行阶段内部错误返回 `RUN_FAILED`。
+- 命令输出的原始字节始终以 base64 在协议中传输；文本解码在客户端按 `text` /
+  `encoding` / `errors` 进行，未指定编码时使用服务端 `HELLO_ACK.encoding`。
 
 ## 引用
 
@@ -370,6 +415,7 @@ Agent 的 HELLO 额外带 `runtime`、`transport`、`state`、`started_at`、`lo
 `log_dir`、`log_file`、`log_level`；Bridge 发给 Agent 的 HELLO 带
 `bridge_id`/`bridge_pid`/`bridge_log`/`bridge_log_dir`。HELLO_ACK 返回
 `agent_log`/`agent_log_dir`/`agent_pid`/`log_code`。
+Bridge 的 `HELLO_ACK` 还带 `encoding`，表示服务端默认文本编码，供 `Client.run()` 使用。
 
 `INLINE` 由 Agent 在 `HELLO` 后按会话下发，设置该会话的结果内联预算（4 KiB–(4 MiB - 64 KiB)）；
 未下发时用默认 256 KiB。预算只决定结果走 `RES_DATA` 还是 `RES_BEGIN` 分块，不影响正确性。
@@ -404,6 +450,7 @@ Agent 的 `HELLO`，`chunk` 走同一条路径；因此客户端 `HELLO` 不会�
 
 已实现：内联与分块结果、`$ref` / `$xfer` / `$arg`、`ARG_*` 上传、`OP`、`RELEASE_BATCH`、
 `SkillObject`、`SkillList` 活列表、`inst.namespace`、`inst.namespace().function` / `inst.namespace().variable`、`SkillPlist`、`DPL`、队列/busy/uncertain 回执、实例失联快速失败。
+`Client.run()` 的本地/远程命令执行、二进制输出、stdin 上传、超时终止与进程组清理也已实现。
 单远程实例模型（一条 SSH / `DETACH`）已在真实 GUI CIW 完成验收；其余遗留项见
 `docs/leftovers.md`。
 

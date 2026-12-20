@@ -55,3 +55,6 @@
 - 不可序列化对象的属性缺失可能返回 nil 也可能报错；判断存在性请用 `obj.__skill__.has(name)`，不要依赖 `hasattr`。
 - 不提供 `function` / `variable` 成员枚举 API，默认命名空间 `IL` 和 namespace 作用域都一样。
 - 用户级 API 始终返回完整值；分块只用于传输与背压，不提供 `stream=True`。
+- `Client.run()` 返回完整的 `subprocess.CompletedProcess`，客户端必须持有完整
+  `stdout`/`stderr`；超大文件或输出需要另行提供流式/文件传输接口。它不提供交互式
+  TTY，也不支持把客户端本地文件对象传给远程的 `stdout=`/`stderr=`。

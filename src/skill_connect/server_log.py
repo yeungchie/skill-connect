@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -136,6 +137,7 @@ class Logger:
         self.protocol = protocol
         self.pid = os.getpid()
         self.hostname = socket_hostname()
+        self._lock = threading.RLock()
         self.level = resolve_level(
             level if level is not None else os.environ.get("SKILL_CONNECT_LOG_LEVEL")
         )
@@ -209,33 +211,35 @@ class Logger:
         return str(self._file) if self.enabled and self._file is not None else ""
 
     def event(self, event: str, level: str = "info", **fields: Any) -> None:
-        if not self.enabled:
-            return
-        if LEVELS.get(level, LEVELS[DEFAULT_LEVEL]) < LEVELS[self.level]:
-            return
-        record: dict[str, Any] = {
-            "ts": _iso_now(),
-            "level": level,
-            "component": self.component,
-            "event": event,
-            "version": self.version,
-            "protocol": self.protocol,
-            "pid": self.pid,
-            "uid": _uid(),
-            "user": _user(),
-            "hostname": self.hostname,
-        }
-        for key, value in fields.items():
-            if value is not None:
-                record[key] = value
-        line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
-        self._write(line)
+        with self._lock:
+            if not self.enabled:
+                return
+            if LEVELS.get(level, LEVELS[DEFAULT_LEVEL]) < LEVELS[self.level]:
+                return
+            record: dict[str, Any] = {
+                "ts": _iso_now(),
+                "level": level,
+                "component": self.component,
+                "event": event,
+                "version": self.version,
+                "protocol": self.protocol,
+                "pid": self.pid,
+                "uid": _uid(),
+                "user": _user(),
+                "hostname": self.hostname,
+            }
+            for key, value in fields.items():
+                if value is not None:
+                    record[key] = value
+            line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+            self._write(line)
 
     def close(self) -> None:
-        if self._handle is not None:
-            with contextlib.suppress(OSError):
-                self._handle.close()
-        self._handle = None
+        with self._lock:
+            if self._handle is not None:
+                with contextlib.suppress(OSError):
+                    self._handle.close()
+            self._handle = None
 
     def _open_segment(self) -> None:
         assert self._dir is not None

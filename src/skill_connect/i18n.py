@@ -139,6 +139,7 @@ TEXTS: dict[str, dict[str, str]] = {
         # bridge
         "bridge_description": "skill-connect Bridge",
         "bridge_no_group_read": "make Bridge logs owner-only instead of group-readable",
+        "bridge_log_code": "record Client.run commands in the server log (default: on)",
     },
     "zh": {
         "usage": "用法: ",
@@ -254,6 +255,7 @@ TEXTS: dict[str, dict[str, str]] = {
         # bridge
         "bridge_description": "skill-connect Bridge",
         "bridge_no_group_read": "Bridge 日志仅所有者可读，不启用同组可读",
+        "bridge_log_code": "在服务端日志中记录 Client.run 命令（默认开启）",
     },
 }
 

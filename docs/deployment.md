@@ -178,6 +178,10 @@ ycSkillConnect::Start(?logCode nil)  ; 不记录 SKILL 代码正文
 也可以使用环境变量 `SKILL_CONNECT_LOG_DIR`、`SKILL_CONNECT_LOG_LEVEL`、
 `SKILL_CONNECT_LOG_MAX_BYTES`、`SKILL_CONNECT_LOG_CODE`，或写入 `server.toml`。
 
+Bridge 的 `Client.run()` 执行会记录 `event_bridge_run_start` /
+`event_bridge_run_finish`：包含 `request_id`、进程 PID、退出码、超时标记、耗时与
+输入/输出字节数；`log_code` 开启时额外记录截断后的命令文本，不记录 stdout/stderr 正文。
+
 状态与日志位置：
 
 ```lisp

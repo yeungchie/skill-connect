@@ -21,6 +21,17 @@ def test_protocol_v2_exposes_detach() -> None:
     assert DETACH == "DETACH"
 
 
+def test_protocol_exposes_run_frames() -> None:
+    from skill_connect import protocol
+
+    assert protocol.RUN == "RUN"
+    assert protocol.RUN_INPUT == "RUN_INPUT"
+    assert protocol.RUN_RESULT == "RUN_RESULT"
+    assert protocol.RUN_BEGIN == "RUN_BEGIN"
+    assert protocol.RUN_CHUNK == "RUN_CHUNK"
+    assert protocol.RUN_END == "RUN_END"
+
+
 def test_session_registry_prefers_last_seen() -> None:
     session = _session_from_registry({"instance_id": "ABCD2345", "start_time": 10, "last_seen": 20})
     assert session.last_seen == 20

@@ -1,17 +1,19 @@
 """Python client: connection lifecycle, sessions and instance binding."""
 
+import locale
 import math
 import os
 import queue
+import subprocess
 import threading
 import time
 import warnings
 import weakref
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, NoReturn, Self
 
-from . import protocol
+from . import _run, protocol
 from ._runtime import normalize_code, process_alive
 from .errors import (
     AmbiguousInstance,
@@ -19,6 +21,7 @@ from .errors import (
     InstanceAlreadyActive,
     InstanceGone,
     InstanceNotFound,
+    ProtocolError,
     SessionGone,
     TransportError,
     WireError,
@@ -125,6 +128,7 @@ class Client:
         # 当前活跃的 Instance，按 code 索引；remote 模式最多一个，local 可多个。
         self._active: dict[str, Instance] = {}
         self._session_id: str | None = None
+        self._server_encoding: str | None = None
         self._closed = False
         self._version_warned = False
         self.trace: Callable[[dict[str, Any]], None] | None = None
@@ -350,6 +354,8 @@ class Client:
             )
         self._session_id = reply.get("session_id")
         self.server_version = reply.get("server_version") or reply.get("version")
+        encoding = reply.get("encoding")
+        self._server_encoding = encoding if isinstance(encoding, str) and encoding else None
         if (
             not self._version_warned
             and self.server_version
@@ -454,6 +460,322 @@ class Client:
             return
         deadline = time.monotonic() + value
         self._request_list(deadline=deadline)
+
+    # ---------- command execution ----------
+
+    def run(
+        self,
+        args: str
+        | bytes
+        | os.PathLike[str]
+        | os.PathLike[bytes]
+        | Sequence[str | bytes | os.PathLike[str] | os.PathLike[bytes]],
+        *,
+        input: str | bytes | bytearray | memoryview | None = None,
+        timeout: float | None = None,
+        check: bool = False,
+        text: bool | None = None,
+        encoding: str | None = None,
+        errors: str | None = None,
+        cwd: str | bytes | os.PathLike[str] | os.PathLike[bytes] | None = None,
+        env: Mapping[str, str] | None = None,
+        shell: bool = False,
+    ) -> subprocess.CompletedProcess:
+        """Run a command on the server, following ``subprocess.run`` semantics."""
+
+        if self._closed:
+            raise ClientClosed("client is closed")
+        _run.validate_input(input, text_mode=_run.is_text_mode(text, encoding, errors))
+        if self.is_local:
+            run_env = dict(env) if env is not None else None
+            # 远程模式不支持交互式 stdin；本地模式保持一致，无 input 时接 DEVNULL。
+            if input is None:
+                return subprocess.run(
+                    args,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=timeout,
+                    check=check,
+                    text=text,
+                    encoding=encoding,
+                    errors=errors,
+                    cwd=cwd,
+                    env=run_env,
+                    shell=shell,
+                )
+            return subprocess.run(
+                args,
+                input=input,
+                capture_output=True,
+                timeout=timeout,
+                check=check,
+                text=text,
+                encoding=encoding,
+                errors=errors,
+                cwd=cwd,
+                env=run_env,
+                shell=shell,
+            )
+        return self._run_remote(
+            args,
+            input=input,
+            timeout=timeout,
+            check=check,
+            text=text,
+            encoding=encoding,
+            errors=errors,
+            cwd=cwd,
+            env=env,
+            shell=shell,
+        )
+
+    def _run_remote(
+        self,
+        args: str
+        | bytes
+        | os.PathLike[str]
+        | os.PathLike[bytes]
+        | Sequence[str | bytes | os.PathLike[str] | os.PathLike[bytes]],
+        *,
+        input: str | bytes | bytearray | memoryview | None,
+        timeout: float | None,
+        check: bool,
+        text: bool | None,
+        encoding: str | None,
+        errors: str | None,
+        cwd: str | bytes | os.PathLike[str] | os.PathLike[bytes] | None,
+        env: Mapping[str, str] | None,
+        shell: bool,
+    ) -> subprocess.CompletedProcess:
+        timeout_value: float | None
+        if timeout is None:
+            timeout_value = None
+        else:
+            if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+                raise TypeError("timeout must be a number or None")
+            timeout_value = float(timeout)
+            if not math.isfinite(timeout_value):
+                raise ValueError("timeout must be finite")
+
+        text_mode = _run.is_text_mode(text, encoding, errors)
+        server_encoding = self._server_encoding or locale.getpreferredencoding(False)
+        input_encoding = _run.resolve_encoding(encoding, server_encoding)
+        resolved_errors = _run.resolve_errors(errors)
+        input_bytes = _run.encode_input(
+            input,
+            text_mode=text_mode,
+            encoding=input_encoding,
+            errors=resolved_errors,
+        )
+        wire_args = _run.wire_args(args)
+        wire_cwd = _run.wire_cwd(cwd)
+        wire_env = _run.wire_env(env)
+        request_id = protocol.new_request_id()
+        transport = self._ensure_connected()
+        message = {
+            "type": protocol.RUN,
+            "request_id": request_id,
+            "args": wire_args,
+            "shell": bool(shell),
+            "timeout": timeout_value,
+            "cwd": wire_cwd,
+            "env": wire_env,
+            "input_size": None if input_bytes is None else len(input_bytes),
+        }
+        replies = transport.expect(request_id)
+        try:
+            try:
+                self._trace(message)
+                transport.send(message)
+                if input_bytes is not None:
+                    self._send_run_input(transport, request_id, input_bytes)
+            except (TransportError, WireError):
+                self._on_transport_failure()
+                raise
+            stdout_raw, stderr_raw, returncode, timed_out, response_encoding = (
+                self._collect_run_reply(
+                    replies,
+                    request_id=request_id,
+                    timeout=timeout_value,
+                )
+            )
+        finally:
+            transport.release(request_id)
+
+        output_encoding = encoding or response_encoding or server_encoding
+        stdout_value = _run.decode_output(
+            stdout_raw,
+            text_mode=text_mode,
+            encoding=output_encoding,
+            errors=resolved_errors,
+        )
+        stderr_value = _run.decode_output(
+            stderr_raw,
+            text_mode=text_mode,
+            encoding=output_encoding,
+            errors=resolved_errors,
+        )
+        if timed_out:
+            effective_timeout = timeout_value if timeout_value is not None else 0.0
+            raise subprocess.TimeoutExpired(
+                args,
+                effective_timeout,
+                output=stdout_value,
+                stderr=stderr_value,
+            )
+        if check and returncode != 0:
+            raise subprocess.CalledProcessError(
+                returncode,
+                args,
+                output=stdout_value,
+                stderr=stderr_value,
+            )
+        return subprocess.CompletedProcess(
+            args,
+            returncode,
+            stdout_value,
+            stderr_value,
+        )
+
+    def _send_run_input(
+        self,
+        transport: Transport,
+        request_id: str,
+        data: bytes,
+    ) -> None:
+        chunk_size = max(protocol.MIN_CHUNK_SIZE, min(self.chunk, protocol.MAX_CHUNK_SIZE))
+        for seq, offset in enumerate(range(0, len(data), chunk_size)):
+            piece = data[offset : offset + chunk_size]
+            frame = {
+                "type": protocol.RUN_INPUT,
+                "request_id": request_id,
+                "seq": seq,
+                "data": _run.encode_bytes(piece),
+            }
+            self._trace(frame)
+            transport.send(frame)
+
+    def _collect_run_reply(
+        self,
+        replies: "queue.Queue[Any]",
+        *,
+        request_id: str,
+        timeout: float | None,
+    ) -> tuple[bytes, bytes, int, bool, str | None]:
+        deadline = None if timeout is None else time.monotonic() + max(0.0, timeout) + 10.0
+        metadata: dict[str, Any] | None = None
+        out_chunks: list[bytes] = []
+        err_chunks: list[bytes] = []
+        next_seq = {"stdout": 0, "stderr": 0}
+        while True:
+            wait: float | None
+            if deadline is None:
+                wait = None
+            else:
+                wait = deadline - time.monotonic()
+                if wait <= 0:
+                    raise TransportError(f"timed out waiting for RUN result {request_id}")
+            message = self._next_reply(replies, wait)
+            self._trace(message)
+            kind = message.get("type")
+            if kind == protocol.ERROR:
+                self._raise_run_error(message, request_id=request_id)
+            if kind == protocol.RUN_RESULT:
+                meta = self._parse_run_metadata(message, kind)
+                stdout = _run.decode_bytes(message.get("stdout"))
+                stderr = _run.decode_bytes(message.get("stderr"))
+                return (
+                    stdout,
+                    stderr,
+                    int(meta["returncode"]),
+                    bool(meta["timed_out"]),
+                    meta.get("encoding"),
+                )
+            if kind == protocol.RUN_BEGIN:
+                metadata = self._parse_run_metadata(message, kind)
+                out_chunks.clear()
+                err_chunks.clear()
+                next_seq = {"stdout": 0, "stderr": 0}
+                continue
+            if kind == protocol.RUN_CHUNK:
+                if metadata is None:
+                    raise ProtocolError("RUN_CHUNK received before RUN_BEGIN")
+                stream = message.get("stream")
+                if stream not in ("stdout", "stderr"):
+                    raise ProtocolError(f"invalid RUN_CHUNK stream: {stream!r}")
+                seq = message.get("seq")
+                if isinstance(seq, bool) or not isinstance(seq, int) or seq != next_seq[stream]:
+                    raise ProtocolError(f"RUN_CHUNK sequence mismatch for {stream}")
+                piece = _run.decode_bytes(message.get("data"))
+                if stream == "stdout":
+                    out_chunks.append(piece)
+                else:
+                    err_chunks.append(piece)
+                next_seq[stream] += 1
+                continue
+            if kind == protocol.RUN_END:
+                if metadata is None:
+                    raise ProtocolError("RUN_END received before RUN_BEGIN")
+                stdout = b"".join(out_chunks)
+                stderr = b"".join(err_chunks)
+                if len(stdout) != int(metadata["stdout_size"]):
+                    raise ProtocolError("RUN stdout size mismatch")
+                if len(stderr) != int(metadata["stderr_size"]):
+                    raise ProtocolError("RUN stderr size mismatch")
+                return (
+                    stdout,
+                    stderr,
+                    int(metadata["returncode"]),
+                    bool(metadata["timed_out"]),
+                    metadata.get("encoding"),
+                )
+            raise ProtocolError(f"unexpected RUN reply: {kind}")
+
+    @staticmethod
+    def _parse_run_metadata(message: dict[str, Any], kind: str) -> dict[str, Any]:
+        returncode = message.get("returncode")
+        timed_out = message.get("timed_out")
+        if isinstance(returncode, bool) or not isinstance(returncode, int):
+            raise ProtocolError(f"{kind} has invalid returncode")
+        if not isinstance(timed_out, bool):
+            raise ProtocolError(f"{kind} has invalid timed_out")
+        raw_encoding = message.get("encoding")
+        if raw_encoding is not None and not isinstance(raw_encoding, str):
+            raise ProtocolError(f"{kind} has invalid encoding")
+        metadata: dict[str, Any] = {
+            "returncode": returncode,
+            "timed_out": timed_out,
+            "encoding": raw_encoding,
+        }
+        if kind == protocol.RUN_BEGIN:
+            for key in ("stdout_size", "stderr_size"):
+                value = message.get(key)
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise ProtocolError(f"RUN_BEGIN has invalid {key}")
+                metadata[key] = value
+        return metadata
+
+    def _raise_run_error(
+        self,
+        message: dict[str, Any],
+        *,
+        request_id: str,
+    ) -> NoReturn:
+        raw = message.get("error")
+        error = raw if isinstance(raw, dict) else {}
+        code = str(error.get("code", "PROTOCOL_ERROR"))
+        text = str(error.get("message", "run request failed"))
+        raw_details = error.get("details")
+        details = dict(raw_details) if isinstance(raw_details, dict) else {}
+        if code in {"RUN_START_FAILED", "RUN_FAILED"}:
+            raise _run_start_exception(text, details)
+        raise exception_for(
+            code,
+            text,
+            details=details,
+            request_id=request_id,
+            retryable=bool(error.get("retryable", False)),
+        )
 
     # ---------- reference release ----------
 
@@ -633,7 +955,7 @@ class Client:
     def _next_reply(
         self,
         replies: "queue.Queue[Any]",
-        timeout: float,
+        timeout: float | None,
         *,
         instance: "Instance | None" = None,
     ) -> dict[str, Any]:
@@ -721,6 +1043,27 @@ def _alive(entry: dict[str, Any]) -> bool:
     agent = process_alive(pid, _int_or_none(entry.get("agent_start_ticks")))
     ciw = process_alive(ciw_pid, _int_or_none(entry.get("ciw_start_ticks")))
     return agent is not False and ciw is not False
+
+
+def _run_start_exception(message: str, details: dict[str, Any]) -> BaseException:
+    raw_errno = details.get("errno")
+    errno = raw_errno if isinstance(raw_errno, int) and not isinstance(raw_errno, bool) else None
+    raw_filename = details.get("filename")
+    filename = raw_filename if isinstance(raw_filename, str) else None
+    raw_strerror = details.get("strerror")
+    strerror = str(raw_strerror) if raw_strerror is not None else message
+    if errno is not None:
+        if filename is not None:
+            return OSError(errno, strerror, filename)
+        return OSError(errno, strerror)
+    kind = details.get("kind")
+    if kind == "ValueError":
+        return ValueError(message)
+    if kind == "TypeError":
+        return TypeError(message)
+    if kind == "IndexError":
+        return IndexError(message)
+    return OSError(message)
 
 
 def local_path(value: str | os.PathLike[str]) -> Path:

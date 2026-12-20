@@ -1,7 +1,8 @@
 # skill-connect
 
-从 Python 驱动 Cadence Virtuoso 中的 SKILL。客户端通过 SSH 或本机直连访问服务端
-用户，Bridge 把请求转发到该用户某个 CIW 里的 Agent，由 SKILL 执行并返回活引用。
+从 Python 驱动 Cadence Virtuoso 中的 SKILL，也可在服务端账号下执行普通命令。
+客户端通过 SSH 或本机直连访问服务端用户，Bridge 把 SKILL 请求转发到该用户某个
+CIW 里的 Agent，由 SKILL 执行并返回活引用。
 
 服务端运行期只依赖 Python 3.12+ 标准库；客户端第三方依赖在 `full` extra 中。
 服务端要求 Virtuoso 侧已加载 `skill-oo`；`load.il` 会检查它提供的依赖模块，缺少时直接报错。
@@ -135,6 +136,39 @@ with Client.by_ssh_alias("eda-01", user="virtuoso-user") as client:
 非 local 的 Client 只有一条 SSH，同时最多绑定一个活跃 Instance；切换实例前先
 `inst.close()`，需要同时操作多个远程实例时创建多个 Client。local 模式下每个实例
 一条本地 socket，可以同时绑定多个。
+
+## 执行服务端命令
+
+`client.run()` 对齐 `subprocess.run` 的常用参数、返回值和异常语义：
+
+```python
+with Client.by_ssh_alias("eda-01", user="virtuoso-user") as client:
+    result = client.run(["uname", "-a"], text=True)
+    print(result.returncode, result.stdout)
+
+    binary = client.run(["cat", "/path/to/file.bin"]).stdout  # 完整 bytes
+
+    piped = client.run(
+        "ls -l | grep foo",
+        shell=True,
+        text=True,
+        timeout=5.0,
+    )
+```
+
+- 返回标准库 `subprocess.CompletedProcess`；`text=True`/`encoding` 返回 `str`，
+  否则返回原始 `bytes`。输出完整传输，不截断，不受帧大小上限影响；客户端最终持有
+  完整结果，因此会占用与输出等大的内存。
+- `check=True` 且退出码非零时抛 `subprocess.CalledProcessError`；`timeout` 到期时
+  服务端终止整个进程组并抛 `subprocess.TimeoutExpired`，保留已经产生的部分输出。
+- 默认 `shell=False`，`args` 按可执行文件与参数列表解释；`shell=True` 时按服务端
+  shell 命令字符串解释。`cwd`、`env` 都作用于服务端，`env` 为整体替换。
+- 始终采集并返回 `stdout` / `stderr`，不提供 `capture_output`、`stdout=`、`stderr=`
+  本地文件对象重定向；需要重定向时直接写在服务端命令里。
+- `input` 支持 `str` 或二进制 bytes；不传时 stdin 接 `/dev/null`，不提供交互式终端。
+- 远程模式复用 Client 现有的 SSH/Bridge，不需要先绑定 Instance；本地模式直接在本机执行；
+  两者都不经过 Agent 或 CIW，不会占用 Virtuoso 的请求队列。
+- 每次调用都是独立进程，`cd`、环境变量等状态不会跨调用保留。
 
 ## 访问 SKILL
 

@@ -25,6 +25,7 @@ from ..i18n import (
     resolve_language,
     strings_for,
 )
+from .run import RunService
 
 VERSION = "0.1.0"
 WATCHDOG_INTERVAL = 1.0
@@ -268,6 +269,7 @@ class Bridge:
         log_level: str | None = None,
         log_max_bytes: int | None = None,
         group_read: bool | None = None,
+        log_code: bool | None = None,
     ) -> None:
         self.stdin = stdin
         self.stdout = stdout
@@ -298,6 +300,11 @@ class Bridge:
             version=VERSION,
             protocol=protocol.PROTOCOL_VERSION,
         )
+        self.runs = RunService(
+            self.out.write,
+            logger=self.log,
+            log_code=log_code,
+        )
 
     def run(self) -> None:
         self.log.event(
@@ -322,6 +329,7 @@ class Bridge:
         finally:
             self._watchdog_stop.set()
             self._watchdog.join(timeout=2.0)
+            self.runs.close()
             self._close_links()
             self.log.event(
                 "event_bridge_stop",
@@ -343,6 +351,7 @@ class Bridge:
                 return False
             self.inline = protocol.clamp_inline_budget(message.get("inline"))
             self.chunk = protocol.clamp_chunk_size(message.get("chunk"))
+            self.runs.configure(inline=self.inline, chunk=self.chunk)
             self.out.write(
                 {
                     "type": protocol.HELLO_ACK,
@@ -355,6 +364,7 @@ class Bridge:
                     "bridge_id": self.bridge_id,
                     "bridge_log": self.log.log_file,
                     "bridge_log_dir": self.log.log_dir,
+                    "encoding": self.runs.encoding,
                 }
             )
             return True
@@ -379,6 +389,9 @@ class Bridge:
             code = normalize_code(str(message.get("instance") or ""))
             if code:
                 self._drop(code, reason="client detached", notify=False)
+            return True
+        if kind in {protocol.RUN, protocol.RUN_INPUT}:
+            self.runs.handle(message)
             return True
         code = normalize_code(str(message.get("instance") or ""))
         link = self._link(code, request_id=message.get("request_id"))
@@ -617,6 +630,12 @@ def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
         default=None,
         help=strings["bridge_no_group_read"],
     )
+    parser.add_argument(
+        "--log-code",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=strings["bridge_log_code"],
+    )
     add_language_options(parser, strings)
     finalize_parser(parser, strings)
     return parser
@@ -653,5 +672,10 @@ def main(argv: list[str] | None = None) -> int:
             config.get("log_max_bytes"),
         ),
         group_read=args.group_read,
+        log_code=server_config.pick(
+            args.log_code,
+            "SKILL_CONNECT_LOG_CODE",
+            config.get("log_code"),
+        ),
     ).run()
     return 0
