@@ -156,7 +156,7 @@ with Client.by_ssh_alias("eda-01", user="virtuoso-user") as client:
     )
 ```
 
-- 返回标准库 `subprocess.CompletedProcess`；`text=True`/`encoding` 返回 `str`，
+- 返回标准库 `subprocess.CompletedProcess`；`text=True`/`encoding`/`errors` 返回 `str`，
   否则返回原始 `bytes`。输出完整传输，不截断，不受帧大小上限影响；客户端最终持有
   完整结果，因此会占用与输出等大的内存。
 - `check=True` 且退出码非零时抛 `subprocess.CalledProcessError`；`timeout` 到期时

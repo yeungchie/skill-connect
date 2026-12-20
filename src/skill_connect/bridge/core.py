@@ -8,6 +8,7 @@ import argparse
 import contextlib
 import os
 import secrets
+import signal
 import socket
 import sys
 import threading
@@ -652,7 +653,7 @@ def main(argv: list[str] | None = None) -> int:
         "SKILL_CONNECT_RUNTIME_DIR",
         config.get("runtime_dir"),
     )
-    Bridge(
+    bridge = Bridge(
         sys.stdin.buffer,
         sys.stdout.buffer,
         runtime=Path(runtime) if runtime else None,
@@ -677,5 +678,26 @@ def main(argv: list[str] | None = None) -> int:
             "SKILL_CONNECT_LOG_CODE",
             config.get("log_code"),
         ),
-    ).run()
+    )
+
+    interrupted = False
+
+    def _graceful(signum: int, frame: object) -> None:
+        nonlocal interrupted
+        if interrupted:
+            return
+        interrupted = True
+        # 抛异常走 Bridge.run 的 finally，先终止 Client.run 子进程再收尾；
+        # 不在信号处理器里直接拿锁，避免打断持锁的主线程造成死锁。
+        raise KeyboardInterrupt
+
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        signum = getattr(signal, name, None)
+        if signum is not None:
+            with contextlib.suppress(ValueError, OSError):
+                signal.signal(signum, _graceful)
+    try:
+        bridge.run()
+    except KeyboardInterrupt:
+        return 0
     return 0

@@ -1,5 +1,6 @@
 import contextlib
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -274,6 +275,44 @@ def test_bridge_run_close_kills_active_child_process(tmp_path: Path) -> None:
         thread.start()
         _wait_for_file(started)
         client.close()
+        thread.join(5.0)
+        assert not thread.is_alive()
+        time.sleep(1.2)
+    finally:
+        with contextlib.suppress(Exception):
+            client.close()
+        with contextlib.suppress(Exception):
+            transport.close()
+
+    assert errors
+    assert not survived.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX signal cleanup")
+def test_bridge_sigterm_kills_active_child_process(tmp_path: Path) -> None:
+    client, transport = _bridge_client(tmp_path)
+    started = tmp_path / "sig-started.txt"
+    survived = tmp_path / "sig-survived.txt"
+    code = (
+        "import pathlib, time; "
+        f"pathlib.Path({str(started)!r}).write_text('started'); "
+        "time.sleep(1.0); "
+        f"pathlib.Path({str(survived)!r}).write_text('survived')"
+    )
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            client.run(_python(code))
+        except BaseException as exc:  # noqa: BLE001 - Bridge 退出时预期中断
+            errors.append(exc)
+
+    try:
+        thread = threading.Thread(target=worker)
+        thread.start()
+        _wait_for_file(started)
+        transport.proc.send_signal(signal.SIGTERM)
+        transport.proc.wait(timeout=5.0)
         thread.join(5.0)
         assert not thread.is_alive()
         time.sleep(1.2)

@@ -221,7 +221,7 @@ ARG_ACK   {"arg_id":"a_...","seq":-1}
   `RUN_INPUT` 会被忽略。
 - 小结果用单个 `RUN_RESULT` 返回，包含 `returncode`、`timed_out`、`encoding` 以及
   base64 编码的 `stdout` / `stderr`。
-- 大结果（stdout 与 stderr 总字节数超过内联预算）改用：
+- 大结果（stdout 与 stderr 总字节数超过内联预算或单帧安全上限）改用：
 
 ```text
 RUN_BEGIN {"returncode":0,"timed_out":false,"encoding":"UTF-8",
