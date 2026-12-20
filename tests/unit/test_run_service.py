@@ -40,6 +40,22 @@ def test_run_service_rejects_duplicate_request_id_against_pending_input() -> Non
     assert all(error["error"]["code"] == "PROTOCOL_ERROR" for error in errors)
 
 
+def test_run_service_rejects_unrepresentable_timeout() -> None:
+    frames: list[dict[str, Any]] = []
+    service = RunService(frames.append)
+    frame = _run_frame("r_huge_timeout", input_size=None)
+    frame["timeout"] = 10**400
+    try:
+        service.handle(frame)
+    finally:
+        service.close()
+
+    errors = [frame for frame in frames if frame.get("type") == protocol.ERROR]
+    assert len(errors) == 1
+    assert errors[0]["error"]["code"] == "PROTOCOL_ERROR"
+    assert "timeout must be finite" in errors[0]["error"]["message"]
+
+
 def test_run_service_close_waits_for_inflight_spawn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

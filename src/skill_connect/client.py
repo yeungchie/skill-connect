@@ -768,6 +768,7 @@ class Client:
         out_chunks: list[bytes] = []
         err_chunks: list[bytes] = []
         next_seq = {"stdout": 0, "stderr": 0}
+        chunk_count = 0
         while True:
             wait: float | None
             if deadline is None:
@@ -803,6 +804,7 @@ class Client:
                 out_chunks.clear()
                 err_chunks.clear()
                 next_seq = {"stdout": 0, "stderr": 0}
+                chunk_count = 0
                 continue
             if kind == protocol.RUN_CHUNK:
                 if metadata is None:
@@ -822,10 +824,20 @@ class Client:
                 else:
                     err_chunks.append(piece)
                 next_seq[stream] += 1
+                chunk_count += 1
                 continue
             if kind == protocol.RUN_END:
                 if metadata is None:
                     raise ProtocolError("RUN_END received before RUN_BEGIN")
+                raw_chunks = message.get("chunks")
+                if (
+                    isinstance(raw_chunks, bool)
+                    or not isinstance(raw_chunks, int)
+                    or raw_chunks != chunk_count
+                ):
+                    raise ProtocolError(
+                        f"RUN_END chunk count mismatch: expected {raw_chunks}, got {chunk_count}"
+                    )
                 stdout = b"".join(out_chunks)
                 stderr = b"".join(err_chunks)
                 if len(stdout) != int(metadata["stdout_size"]):

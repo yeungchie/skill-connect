@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from skill_connect import Client, protocol
-from skill_connect.errors import ClientClosed, TransportError
+from skill_connect.errors import ClientClosed, ProtocolError, TransportError
 
 
 def _python(code: str) -> list[str]:
@@ -123,6 +123,43 @@ def test_remote_run_empty_text_input_skips_bom() -> None:
     assert run_frame["input_size"] == 0
     assert not any(message.get("type") == protocol.RUN_INPUT for message in transport.sent)
     assert result.stdout == "ok"
+
+
+def test_remote_run_rejects_run_end_chunk_count_mismatch() -> None:
+    client = Client._for_transport(_RunTransport())
+    replies: queue.Queue[Any] = queue.Queue()
+    replies.put(
+        {
+            "type": protocol.RUN_BEGIN,
+            "request_id": "r_test",
+            "returncode": 0,
+            "timed_out": False,
+            "encoding": "utf-8",
+            "stdout_size": 1,
+            "stderr_size": 0,
+        }
+    )
+    replies.put(
+        {
+            "type": protocol.RUN_CHUNK,
+            "request_id": "r_test",
+            "stream": "stdout",
+            "seq": 0,
+            "data": base64.b64encode(b"x").decode("ascii"),
+        }
+    )
+    replies.put(
+        {
+            "type": protocol.RUN_END,
+            "request_id": "r_test",
+            "chunks": 2,
+        }
+    )
+    try:
+        with pytest.raises(ProtocolError, match="chunk count"):
+            client._collect_run_reply(replies, request_id="r_test", timeout=None)
+    finally:
+        client.close()
 
 
 def test_remote_run_does_not_upload_input_after_run_is_rejected() -> None:

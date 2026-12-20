@@ -247,7 +247,10 @@ class RunService:
         else:
             if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
                 raise TypeError("timeout must be a number or null")
-            timeout = float(raw_timeout)
+            try:
+                timeout = float(raw_timeout)
+            except OverflowError as exc:
+                raise ValueError("timeout must be finite") from exc
             if not math.isfinite(timeout):
                 raise ValueError("timeout must be finite")
         return _RunSpec(
