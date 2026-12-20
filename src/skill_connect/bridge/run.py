@@ -251,6 +251,7 @@ class RunService:
             input_file.seek(0)
             self._start_job(request_id, spec, input_file)
             return
+        created = False
         with self._lock:
             if self._closed:
                 with contextlib.suppress(OSError):
@@ -267,8 +268,17 @@ class RunService:
                     expected=input_size,
                     file=input_file,
                 )
+                created = True
         if duplicate:
             self._error(request_id, "PROTOCOL_ERROR", "duplicate RUN request_id")
+            return
+        if created:
+            self._emit(
+                {
+                    "type": protocol.RUN_READY,
+                    "request_id": request_id,
+                }
+            )
 
     def _accept_input(self, message: dict[str, Any]) -> None:
         raw_id = message.get("request_id")
@@ -279,7 +289,7 @@ class RunService:
         with self._lock:
             pending = self._pending.get(request_id)
         if pending is None:
-            self._error(request_id, "PROTOCOL_ERROR", "RUN_INPUT has no matching RUN")
+            # 请求已被拒绝、超时或清理时，忽略仍在途的输入块，避免逐块刷错误响应。
             return
         try:
             seq = message.get("seq")

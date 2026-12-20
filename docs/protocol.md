@@ -20,6 +20,7 @@ Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
 | `LIST` / `LIST_RESULT` | Client ↔ Bridge | 列出当前用户的存活实例 |
 | `DETACH` | Client → Bridge | 丢弃指定实例的 AgentLink，不关闭 SSH |
 | `RUN` / `RUN_INPUT` | Client → Bridge | 执行服务端命令与分块上传 stdin |
+| `RUN_READY` | Bridge → Client | 确认可以开始上传 stdin |
 | `RUN_RESULT` / `RUN_BEGIN` / `RUN_CHUNK` / `RUN_END` | Bridge → Client | 服务端命令结果 |
 | `EXEC` | Client → Agent | 提交 SKILL 代码 |
 | `OP` | Client → Agent | 结构化对象操作（函数、变量、属性、方法、`~>`） |
@@ -214,8 +215,10 @@ ARG_ACK   {"arg_id":"a_...","seq":-1}
 
 - `args` 可以是字符串、二进制参数或序列；二进制参数用 `{"$bytes":"<base64>"}` 表示。
   `shell=True` 时字符串按 shell 命令执行，`shell=False` 时序列按 argv 执行。
-- `input_size` 为 null 表示没有 stdin；否则要求客户端随后按 `seq` 顺序发送
-  `RUN_INPUT` 帧，`data` 为原始字节的 base64，总长度必须等于 `input_size`。
+- `input_size` 为 null 表示没有 stdin；大于 0 时 Bridge 先回 `RUN_READY`，客户端收到后
+  按 `seq` 顺序发送 `RUN_INPUT` 帧，`data` 为原始字节的 base64，总长度必须等于
+  `input_size`；`input_size=0` 直接按空 stdin 启动。请求被拒绝或清理后到达的残留
+  `RUN_INPUT` 会被忽略。
 - 小结果用单个 `RUN_RESULT` 返回，包含 `returncode`、`timed_out`、`encoding` 以及
   base64 编码的 `stdout` / `stderr`。
 - 大结果（stdout 与 stderr 总字节数超过内联预算）改用：

@@ -34,6 +34,14 @@ class _RunTransport:
         self.sent.append(message)
         if message.get("type") == protocol.RUN:
             request_id = str(message["request_id"])
+            input_size = message.get("input_size")
+            if isinstance(input_size, int) and input_size > 0:
+                self.routes[request_id].put(
+                    {
+                        "type": protocol.RUN_READY,
+                        "request_id": request_id,
+                    }
+                )
             self.routes[request_id].put(
                 {
                     "type": protocol.RUN_RESULT,

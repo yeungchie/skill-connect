@@ -588,6 +588,12 @@ class Client:
                 self._trace(message)
                 transport.send(message)
                 if input_bytes is not None:
+                    if input_bytes:
+                        self._wait_run_ready(
+                            replies,
+                            request_id=request_id,
+                            timeout=timeout_value,
+                        )
                     self._send_run_input(transport, request_id, input_bytes)
             except (TransportError, WireError):
                 self._on_transport_failure()
@@ -654,6 +660,31 @@ class Client:
             }
             self._trace(frame)
             transport.send(frame)
+
+    def _wait_run_ready(
+        self,
+        replies: "queue.Queue[Any]",
+        *,
+        request_id: str,
+        timeout: float | None,
+    ) -> None:
+        deadline = None if timeout is None else time.monotonic() + max(0.0, timeout) + 60.0
+        while True:
+            wait: float | None
+            if deadline is None:
+                wait = None
+            else:
+                wait = deadline - time.monotonic()
+                if wait <= 0:
+                    raise TransportError(f"timed out waiting for RUN_READY {request_id}")
+            message = self._next_reply(replies, wait)
+            self._trace(message)
+            kind = message.get("type")
+            if kind == protocol.RUN_READY:
+                return
+            if kind == protocol.ERROR:
+                self._raise_run_error(message, request_id=request_id)
+            raise ProtocolError(f"unexpected reply before RUN_INPUT: {kind}")
 
     def _collect_run_reply(
         self,
