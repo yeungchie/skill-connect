@@ -69,9 +69,8 @@ class DPL:
         self[Symbol(name)] = value
 
     def __delitem__(self, key: Any) -> None:
-        if key not in self:
+        if not self._live_op("dpl_del", (key,)):
             raise KeyError(key)
-        self._live_op("dpl_del", (key,))
 
     def __delattr__(self, name: str) -> None:
         if name.startswith("_"):

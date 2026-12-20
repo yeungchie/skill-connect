@@ -21,6 +21,7 @@ _PortRefs = makeTable("ycSkillConnectPortRefs" nil)
 _WinRefs = makeTable("ycSkillConnectWinRefs" nil)
 _TableRefs = makeTable("ycSkillConnectTableRefs" nil)
 _ListRefs = makeTable("ycSkillConnectListRefs" nil)
+_IterRefs = makeTable("ycSkillConnectIterRefs" nil)
 _OtherRefs = makeTable("ycSkillConnectOtherRefs" nil)
 _ListXfers = makeTable("ycSkillConnectListXfers" nil)
 _StringXfers = makeTable("ycSkillConnectStringXfers" nil)
@@ -28,7 +29,7 @@ _TableXfers = makeTable("ycSkillConnectTableXfers" nil)
 _ArgTemps = makeTable("ycSkillConnectArgTemps" nil)
 _ycSkillConnectInlineBySession = makeTable("ycSkillConnectInlineBySession" nil)
 _ycSkillConnectChunkBySession = makeTable("ycSkillConnectChunkBySession" nil)
-_RefTableList = list(_DbRefs _PortRefs _WinRefs _TableRefs _ListRefs _OtherRefs)
+_RefTableList = list(_DbRefs _PortRefs _WinRefs _TableRefs _ListRefs _IterRefs _OtherRefs)
 
 
 procedure(_Now()  ; -> int
@@ -155,6 +156,7 @@ procedure(_RefFind(t_id "t")  ; -> list | nil
         unless(g_entry g_entry = _WinRefs[t_id])
         unless(g_entry g_entry = _TableRefs[t_id])
         unless(g_entry g_entry = _ListRefs[t_id])
+        unless(g_entry g_entry = _IterRefs[t_id])
         unless(g_entry g_entry = _OtherRefs[t_id])
         g_entry
     )
@@ -175,6 +177,7 @@ procedure(_RefTable(t_kind "t")  ; -> table
         ("window" _WinRefs)
         ("table" _TableRefs)
         ("list" _ListRefs)
+        ("iter" _IterRefs)
         (t _OtherRefs)
     )
 )
@@ -220,12 +223,13 @@ procedure(_ReleaseRef(t_id \@optional g_session(nil) "tg")  ; -> t
     let((g_entry)
         g_entry = _RefFind(t_id)
         when(g_entry && (!g_session || car(g_entry) == g_session)
-            _DbRefs[t_id] = nil
-            _PortRefs[t_id] = nil
-            _WinRefs[t_id] = nil
-            _TableRefs[t_id] = nil
-            _ListRefs[t_id] = nil
-            _OtherRefs[t_id] = nil
+            remove(t_id _DbRefs)
+            remove(t_id _PortRefs)
+            remove(t_id _WinRefs)
+            remove(t_id _TableRefs)
+            remove(t_id _ListRefs)
+            remove(t_id _IterRefs)
+            remove(t_id _OtherRefs)
         )
     )
     t
@@ -464,6 +468,9 @@ procedure(_RefGet(t_id g_session g_touch "tgg")  ; -> list | nil
                 (_ListRefs[t_id]
                     _ListRefs[t_id] = list(car(g_entry) cadr(g_entry) _Now())
                 )
+                (_IterRefs[t_id]
+                    _IterRefs[t_id] = list(car(g_entry) cadr(g_entry) _Now())
+                )
                 (_OtherRefs[t_id]
                     _OtherRefs[t_id] = list(car(g_entry) cadr(g_entry) _Now())
                 )
@@ -636,6 +643,34 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
 )
 
 
+procedure(_ListCell(g_list n_i "gx")  ; -> list
+    ; 取 Python 风格下标对应的 cons 节点并检查范围。
+    ;
+    ; 非负下标直接用 nthcdr 定位，避免先调用 O(n) 的 length；负下标
+    ; 仍需要 length 从尾部换算。返回的是 cons 节点本身，元素的 car
+    ; 为 nil 时也不会和“越界/结束”混淆。
+    ;
+    ; **参数**
+    ;   g_list  (list) - 目标列表
+    ;   n_i     (int)  - 可能为负的索引
+    ;
+    ; **返回**
+    ;   (list) - 目标 cons 节点
+    let((g_cell)
+        n_i = fix(n_i)
+        when(n_i < 0 n_i = length(g_list) + n_i)
+        unless(n_i >= 0
+            error("INDEX_ERROR: index out of range")
+        )
+        g_cell = nthcdr(n_i g_list)
+        unless(g_cell
+            error("INDEX_ERROR: index out of range")
+        )
+        g_cell
+    )
+)
+
+
 procedure(_ListIndex(g_list n_i "gx")  ; -> int
     ; 把 Python 风格索引规范化为 0 起下标并检查范围。
     ;
@@ -647,10 +682,178 @@ procedure(_ListIndex(g_list n_i "gx")  ; -> int
     ;   (int) - 规范化后的索引
     n_i = fix(n_i)
     when(n_i < 0 n_i = length(g_list) + n_i)
-    unless(n_i >= 0 && n_i < length(g_list)
+    unless(n_i >= 0 && nthcdr(n_i g_list)
         error("INDEX_ERROR: index out of range")
     )
     n_i
+)
+
+
+procedure(_SliceNormalize(g_list g_start g_stop g_step "gggg")  ; -> list
+    ; 按 Python slice.indices(length) 语义归一化原始切片参数。
+    ;
+    ; **参数**
+    ;   g_list   (list)      - 目标列表
+    ;   g_start  (int|nil)   - 原始起点；nil 表示省略
+    ;   g_stop   (int|nil)   - 原始终点；nil 表示省略
+    ;   g_step   (int|nil)   - 原始步长；nil 表示 1
+    ;
+    ; **返回**
+    ;   (list) - (start stop step) 的规范整数三元组
+    let((n_len n_start n_stop n_step)
+        n_len = length(g_list)
+        when(null(g_step) g_step = 1)
+        n_step = fix(g_step)
+        when(n_step == 0
+            error("VALUE_ERROR: slice step cannot be zero")
+        )
+        if(n_step > 0
+        then
+            if(null(g_start)
+            then
+                n_start = 0
+            else
+                n_start = fix(g_start)
+                when(n_start < 0 n_start = n_len + n_start)
+                when(n_start < 0 n_start = 0)
+                when(n_start > n_len n_start = n_len)
+            )
+            if(null(g_stop)
+            then
+                n_stop = n_len
+            else
+                n_stop = fix(g_stop)
+                when(n_stop < 0 n_stop = n_len + n_stop)
+                when(n_stop < 0 n_stop = 0)
+                when(n_stop > n_len n_stop = n_len)
+            )
+        else
+            if(null(g_start)
+            then
+                n_start = n_len - 1
+            else
+                n_start = fix(g_start)
+                when(n_start < 0 n_start = n_len + n_start)
+                when(n_start < 0 n_start = -1)
+                when(n_start >= n_len n_start = n_len - 1)
+            )
+            if(null(g_stop)
+            then
+                n_stop = -1
+            else
+                n_stop = fix(g_stop)
+                when(n_stop < 0 n_stop = n_len + n_stop)
+                when(n_stop < 0 n_stop = -1)
+                when(n_stop >= n_len n_stop = n_len - 1)
+            )
+        )
+        list(n_start n_stop n_step)
+    )
+)
+
+
+procedure(_SliceRead(g_list g_start g_stop g_step "gggg")  ; -> list
+    ; 为读切片选择归一化方式：正向且边界非负时可延迟计算 length。
+    ;
+    ; **参数**
+    ;   g_list   (list)      - 目标列表
+    ;   g_start  (int|nil)   - 原始起点；nil 表示省略
+    ;   g_stop   (int|nil)   - 原始终点；nil 表示省略
+    ;   g_step   (int|nil)   - 原始步长；nil 表示 1
+    ;
+    ; **返回**
+    ;   (list) - (start stop step)，快速路径下 stop 可为 nil
+    let((n_step)
+        when(null(g_step) g_step = 1)
+        n_step = fix(g_step)
+        when(n_step == 0
+            error("VALUE_ERROR: slice step cannot be zero")
+        )
+        if(n_step > 0
+            && (null(g_start) || (numberp(g_start) && g_start >= 0))
+            && (null(g_stop) || (numberp(g_stop) && g_stop >= 0))
+        then
+            list(
+                if(null(g_start) 0 fix(g_start))
+                if(null(g_stop) nil fix(g_stop))
+                n_step
+            )
+        else
+            _SliceNormalize(g_list g_start g_stop g_step)
+        )
+    )
+)
+
+
+procedure(_ListSlice(g_list g_start g_stop g_step "gggg")  ; -> list
+    ; 按 Python 切片语义从 SKILL 列表生成结果。
+    ;
+    ; **参数**
+    ;   g_list   (list)      - 目标列表
+    ;   g_start  (int|nil)   - 原始起点；nil 表示省略
+    ;   g_stop   (int|nil)   - 原始终点；nil 表示省略
+    ;   g_step   (int|nil)   - 原始步长；nil 表示 1
+    ;
+    ; **返回**
+    ;   (list) - 切片结果；空结果为 nil
+    let((l_bounds n_start n_stop n_step n_pos n_abs g_rest n_step_i l_out)
+        l_bounds = _SliceRead(g_list g_start g_stop g_step)
+        n_start = car(l_bounds)
+        n_stop = cadr(l_bounds)
+        n_step = caddr(l_bounds)
+        if(n_step > 0
+        then
+            g_rest = nthcdr(n_start g_list)
+            n_pos = n_start
+            while(g_rest && (null(n_stop) || n_pos < n_stop)
+                l_out = tconc(l_out car(g_rest))
+                n_step_i = 0
+                while(g_rest && n_step_i < n_step
+                    g_rest = cdr(g_rest)
+                    n_step_i++
+                )
+                n_pos = n_pos + n_step
+            )
+            car(l_out)
+        else
+            n_abs = abs(n_step)
+            g_rest = g_list
+            n_pos = 0
+            while(g_rest && n_pos <= n_start
+                when(
+                    n_pos > n_stop
+                    && remainder(n_start - n_pos n_abs) == 0
+                    l_out = tconc(l_out car(g_rest))
+                )
+                g_rest = cdr(g_rest)
+                n_pos++
+            )
+            if(l_out reverse(car(l_out)) nil)
+        )
+    )
+)
+
+
+procedure(_ListTake(g_list n_limit "gx")  ; -> list
+    ; 从列表头取出至多 n_limit 个元素，返回 (剩余尾指针 元素页)。
+    ;
+    ; **参数**
+    ;   g_list   (list) - 当前迭代剩余链表
+    ;   n_limit  (int)  - 本页最多取出的元素数
+    ;
+    ; **返回**
+    ;   (list) - (剩余 cons 指针 / nil, 元素页列表 / nil)
+    let((g_rest l_page)
+        n_limit = fix(n_limit)
+        when(n_limit < 0 n_limit = 0)
+        g_rest = g_list
+        while(g_rest && n_limit > 0
+            l_page = tconc(l_page car(g_rest))
+            g_rest = cdr(g_rest)
+            n_limit--
+        )
+        list(g_rest car(l_page))
+    )
 )
 
 
@@ -851,7 +1054,7 @@ procedure(_ListCommit(g_current g_new g_loc g_ref t_session "ggggt")  ; -> t
     if(g_current
     then
         when(null(g_new)
-            error("ycSkillConnect::_ListCommit: operation would empty the list; assign a new list instead")
+            error("VALUE_ERROR: operation would empty the list; assign a new list instead")
         )
         _ListReplace(g_current g_new)
     else
@@ -1256,9 +1459,9 @@ procedure(_DropXfer(t_id "t")  ; -> t
     when(_ListXfers[t_id] || _StringXfers[t_id] || _TableXfers[t_id]
         _ycSkillConnectXfers--
     )
-    _ListXfers[t_id] = nil
-    _StringXfers[t_id] = nil
-    _TableXfers[t_id] = nil
+    remove(t_id _ListXfers)
+    remove(t_id _StringXfers)
+    remove(t_id _TableXfers)
     t
 )
 
@@ -1554,7 +1757,7 @@ procedure(_ReleaseArgs(t_session "t")  ; -> t
             )
         )
         foreach(t_id car(l_ids)
-            _ArgTemps[t_id] = nil
+            remove(t_id _ArgTemps)
         )
         t
     )
@@ -1575,7 +1778,7 @@ procedure(_CleanArgs()  ; -> t
             )
         )
         foreach(t_id car(l_ids)
-            _ArgTemps[t_id] = nil
+            remove(t_id _ArgTemps)
         )
         t
     )
@@ -1619,7 +1822,7 @@ procedure(_ArgDropOldest(t_session "t")  ; -> t
                 )
             )
         )
-        when(t_oldest _ArgTemps[t_oldest] = nil)
+        when(t_oldest remove(t_oldest _ArgTemps))
         t
     )
 )
@@ -1664,6 +1867,12 @@ procedure(_ReleaseSession(t_session "t")  ; -> t
                 l_ids = tconc(l_ids t_id)
             )
         )
+        foreach(t_id _IterRefs
+            g_entry = _IterRefs[t_id]
+            when(g_entry && car(g_entry) == t_session
+                l_ids = tconc(l_ids t_id)
+            )
+        )
         foreach(t_id _OtherRefs
             g_entry = _OtherRefs[t_id]
             when(g_entry && car(g_entry) == t_session
@@ -1675,8 +1884,8 @@ procedure(_ReleaseSession(t_session "t")  ; -> t
         )
         _ReleaseXfers(t_session)
         _ReleaseArgs(t_session)
-        _ycSkillConnectInlineBySession[t_session] = nil
-        _ycSkillConnectChunkBySession[t_session] = nil
+        remove(t_session _ycSkillConnectInlineBySession)
+        remove(t_session _ycSkillConnectChunkBySession)
         t
     )
 )
@@ -1695,8 +1904,9 @@ procedure(_ReleaseAll()  ; -> t
     _WinRefs = makeTable("ycSkillConnectWinRefs" nil)
     _TableRefs = makeTable("ycSkillConnectTableRefs" nil)
     _ListRefs = makeTable("ycSkillConnectListRefs" nil)
+    _IterRefs = makeTable("ycSkillConnectIterRefs" nil)
     _OtherRefs = makeTable("ycSkillConnectOtherRefs" nil)
-    _RefTableList = list(_DbRefs _PortRefs _WinRefs _TableRefs _ListRefs _OtherRefs)
+    _RefTableList = list(_DbRefs _PortRefs _WinRefs _TableRefs _ListRefs _IterRefs _OtherRefs)
     _ListXfers = makeTable("ycSkillConnectListXfers" nil)
     _StringXfers = makeTable("ycSkillConnectStringXfers" nil)
     _TableXfers = makeTable("ycSkillConnectTableXfers" nil)

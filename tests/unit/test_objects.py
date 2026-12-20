@@ -122,7 +122,9 @@ class FakeInstance:
                 if namespace and namespace != "IL"
                 else kwargs["name"]
             )
-            self.variables.pop(key, None)
+            if key not in self.variables:
+                raise UnboundVariable("unbound")
+            self.variables.pop(key)
             return True
         if op == "is_bound":
             key = (
@@ -209,7 +211,9 @@ class FakeInstance:
                 table[args[0]] = args[1]
                 return True
             if op == "table_del":
-                table.pop(args[0], None)
+                if args[0] not in table:
+                    return False
+                table.pop(args[0])
                 return True
             if op == "table_has":
                 return args[0] in table
@@ -867,3 +871,46 @@ def test_dpl_live_variable_handle() -> None:
         _ = accessor.bad
     with pytest.raises(UnboundVariable):
         _ = accessor.missing
+
+
+def test_delete_operations_use_one_remote_op() -> None:
+    instance = FakeInstance()
+    instance.variables["x"] = 3
+    variables = VariableNamespace(instance)
+    instance.calls.clear()
+    del variables["x"]
+    assert [op for op, _ in instance.calls] == ["unset_var"]
+    instance.calls.clear()
+    with pytest.raises(KeyError):
+        del variables["x"]
+    assert [op for op, _ in instance.calls] == ["unset_var"]
+
+    instance.tables["t1"] = {Symbol("a"): 1}
+    table = SkillTable(instance=instance, ref_id="t1")
+    instance.calls.clear()
+    del table[Symbol("a")]
+    assert [op for op, _ in instance.calls] == ["table_del"]
+    instance.calls.clear()
+    with pytest.raises(KeyError):
+        del table[Symbol("a")]
+    assert [op for op, _ in instance.calls] == ["table_del"]
+
+    instance.plist = [Symbol("y"), 20, Symbol("x"), 10]
+    plist = SkillPlist._open(instance, Symbol("a"))
+    instance.calls.clear()
+    del plist.x
+    assert [op for op, _ in instance.calls] == ["plist_del"]
+    instance.calls.clear()
+    with pytest.raises(KeyError):
+        del plist.x
+    assert [op for op, _ in instance.calls] == ["plist_del"]
+
+    instance.dpls["a"] = [None, Symbol("x"), 1, Symbol("y"), 2]
+    dpl = DPLAccessor(instance).a
+    instance.calls.clear()
+    del dpl.x
+    assert [op for op, _ in instance.calls] == ["dpl_del"]
+    instance.calls.clear()
+    with pytest.raises(KeyError):
+        del dpl.x
+    assert [op for op, _ in instance.calls] == ["dpl_del"]

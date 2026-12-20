@@ -126,8 +126,8 @@ null
 - list 用 JSON 数组；Python 本地 table 字面量用 entries 数组，不用 JSON object，避免 key 类型丢失；
 - SKILL 返回的 table 登记到 `_TableRefs`，返回 `kind="table"` 的 `$ref`，由客户端按需读取；
 - 不可序列化对象登记到分类引用表（`_DbRefs` / `_PortRefs` / `_WinRefs` / `_TableRefs` /
-  `_ListRefs` / `_OtherRefs`），返回 `$ref`；`_ListRefs` 用单元素 holder 持有列表，
-  结构修改时替换 holder 内容；
+  `_ListRefs` / `_IterRefs` / `_OtherRefs`），返回 `$ref`；`_ListRefs` 用单元素 holder
+  持有列表，结构修改时替换 holder 内容；`_IterRefs` 保存列表迭代器的剩余 cons 指针；
 - `$ref` 的 `repr_live` 可选；缺省视为 `true`。`false` 表示 `repr` 是创建时的稳定快照，客户端不应再逐次实时调用 `printself`；
 - 单个超大元素返回 `$xfer`，由客户端递归取回；
 - 大参数先上传到 `_ArgTemps`，参数位置只放 `$arg`。
@@ -255,7 +255,7 @@ namespace 是否存在；`IL` 是内置默认命名空间。namespace 不能嵌�
 `table_read` 直接返回 `table[key]` 的结果：缺键时是该 table 的默认值，无默认值时为
 `unbound`（线上编码为 `{"$t":"unbound"}`，客户端得到 `Symbol("unbound")`），
 不会折算成 `nil`。
-`table_del` 使用 SKILL 的 `remove(key table)` 破坏性删除 key。
+`table_del` 在 key 存在时用 SKILL 的 `remove(key table)` 破坏性删除 key，返回是否删除。
 
 列表操作以 `ref` 指向 `_ListRefs` 中的列表槽位；来自变量、表项或嵌套元素时同时带
 `loc` 描述宿主位置，写入会写回该位置，而不是只改临时 holder：
@@ -264,11 +264,18 @@ namespace 是否存在；`IL` 是内置默认命名空间。namespace 不能嵌�
 | --- | --- | --- |
 | `list_len` | — | `length` |
 | `list_get` / `list_set` / `list_del` | `[i]` / `[i, value]` / `[i]` | 单下标读写删 |
-| `list_slice` / `list_delslice` | `[start, stop, step]` | 按 `range` 位置语义取/删 |
-| `list_setslice` | `[start, stop, step, items]` | 步长为 1 时允许改变长度 |
+| `list_slice` / `list_delslice` | `[start, stop, step]` | 按 Python 切片语义取/删；`null` 表示省略边界 |
+| `list_setslice` | `[start, stop, step, items]` | 步长为 1 时允许改变长度；边界可为 `null` |
 | `list_append` / `list_extend` / `list_insert` | `[value]` / `[items]` / `[i, value]` | 追加/扩展/插入 |
 | `list_pop` / `list_clear` / `list_reverse` | `[i]` / — / — | 弹出/清空/反转 |
-| `list_contains` / `list_index` / `list_count` | `[value]` / `[start, stop, value]` / `[value]` | 用 SKILL `equal` |
+| `list_remove` | `[value]` | 删除首个相等元素并返回旧下标；未找到返回 -1 |
+| `list_contains` / `list_index` / `list_count` | `[value]` / `[start, stop, value]` / `[value]` | 用 SKILL `equal`；`index` 的边界可为 `null` |
+| `list_iter_begin` / `list_iter_next` | — / `[limit]` | 创建远端迭代游标 / 取回一页 |
+
+`list_iter_begin` 接收列表的 `ref` 或 `loc`，登记 `_IterRefs` 并返回游标 ID；该 ID 作为
+`list_iter_next` 的 `ref` 使用。游标只保存剩余链表的 cons 指针，不复制元素；每次
+`list_iter_next` 沿 `cdr` 取至多 `limit` 个元素并返回原生 list，同时推进剩余指针。
+客户端实现按 256 元素一页读取，并在迭代结束或提前关闭时释放游标引用。
 
 `list_del` / `list_delslice` / `list_setslice` / `list_insert` / `list_pop` /
 `list_reverse` 对非空列表原地改写原 cons 链，保留头身份；如果结果会变成空表，
@@ -288,12 +295,14 @@ namespace 是否存在；`IL` 是内置默认命名空间。namespace 不能嵌�
 ```
 
 列表值没有宿主时（例如 `EXEC` 直接返回的临时列表）只带 `ref`，写入回落到 holder。
-`list_slice` / `table_keys` / `table_items` / `attrs` / `items` / `dpl_*` 等枚举结果强制走
-值传输，客户端拿到原生 Python list；嵌套列表仍按 `$ref` 返回，必要时可继续写回宿主。
+`list_slice` / `list_iter_next` / `table_keys` / `table_items` / `attrs` / `items` /
+`dpl_*` 等枚举结果强制走值传输，客户端拿到原生 Python list；嵌套列表仍按 `$ref` 返回，
+必要时可继续写回宿主。
 
 `plist_set` 的 `args` 是 `[key, value]`，`plist_del` 的 `args` 是 `[key]`；分别调用
-`putprop` / `remprop`，`name`（可带 `namespace`）指定 symbol plist 的所有者。
-`unset_var` 用动态 `unbindVar` 解除变量绑定，删除后 `is_bound` 返回 false。
+`putprop` / `remprop`，`plist_del` 返回是否删除；`name`（可带 `namespace`）指定 symbol
+plist 的所有者。`unset_var` 在变量未绑定时返回 `UNBOUND_VARIABLE`，成功时用动态
+`unbindVar` 解除绑定，删除后 `is_bound` 返回 false。
 
 `dpl_*` 操作以 `name`（可带 `namespace`）指定 DPL 变量，DPL 是
 `(head key value ...)` 形式的 list：
@@ -303,7 +312,7 @@ namespace 是否存在；`IL` 是内置默认命名空间。namespace 不能嵌�
 - `dpl_get` 的 `args` 是 `[key]`，返回 `[t, value]` 或 `[]`；
 - `dpl_set` 的 `args` 是 `[key, value]`，调用 `putprop`；新增属性前插到 head 后，
   更新已有属性保持位置；
-- `dpl_del` 的 `args` 是 `[key]`，调用 `remprop`；
+- `dpl_del` 的 `args` 是 `[key]`，调用 `remprop` 并返回是否删除；
 - `dpl_has` / `dpl_len` / `dpl_keys` / `dpl_items` / `dpl_head` / `dpl_list`
   分别返回存在性、属性数、属性名列表、键值对、head 与原始 DPL list；
 - DPL 属性名按 SKILL 语义是 symbol；字符串 key 在查询、写入和删除时统一转成

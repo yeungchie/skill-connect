@@ -6,7 +6,7 @@ import pytest
 
 from skill_connect.client import Client
 from skill_connect.errors import SkillConnectError, SkillEvalError
-from skill_connect.values import SkillTable
+from skill_connect.values import SkillList, SkillTable
 
 
 def test_exec_roundtrip_over_local_transport(stack) -> None:
@@ -137,6 +137,49 @@ def test_list_assignment_keeps_remote_identity(stack) -> None:
         ns.var.d = [*b]
         # SKILL 的 nil 在客户端映射为 []，这里只断言 eq 的结果不为真。
         assert not inst.exec("eq(a d)").value
+    finally:
+        client.close()
+
+
+def test_live_list_cursor_iteration_over_agent(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        ns = inst.namespace()
+        ciw.live_lists = True
+
+        ns.var.big = list(range(600))
+        big = ns.var.big
+        assert isinstance(big, SkillList)
+        assert list(big) == list(range(600))
+        assert sum('"op":"list_iter_begin"' in line for line in ciw.lines) == 1
+        assert sum('"op":"list_iter_next"' in line for line in ciw.lines) >= 3
+
+        ciw.lines.clear()
+        ns.var.empty = []
+        empty = ns.var.empty
+        assert isinstance(empty, SkillList)
+        assert list(empty) == []
+        assert sum('"op":"list_iter_begin"' in line for line in ciw.lines) == 1
+        assert sum('"op":"list_iter_next"' in line for line in ciw.lines) == 1
+
+        ciw.lines.clear()
+        iterator = iter(big)
+        assert next(iterator) == 0
+        iterator.close()  # type: ignore[attr-defined]
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            releases = [
+                line
+                for line in ciw.lines
+                if line.startswith(("RELEASE ", "RELEASE_BATCH ")) and " i" in line
+            ]
+            if releases:
+                break
+            time.sleep(0.02)
+        else:
+            raise AssertionError("closing a list iterator did not release its cursor")
     finally:
         client.close()
 

@@ -79,7 +79,7 @@ procedure(_ArgCleanup()  ; -> t
     ; **返回**
     ;   (t) - 清理完成
     foreach(t_id car(_ycSkillConnectUsedArgs)
-        _ArgTemps[t_id] = nil
+        remove(t_id _ArgTemps)
     )
     _ycSkillConnectUsedArgs = nil
     t

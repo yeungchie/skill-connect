@@ -23,7 +23,12 @@ addToNamespace("ycSkillConnect"
         _RefFind
         _RefGet
         _ListLocationValue
+        _ListCell
         _ListIndex
+        _SliceNormalize
+        _SliceRead
+        _ListSlice
+        _ListTake
         _ListStore
         _ListReplace
         _ListCommit
@@ -76,6 +81,7 @@ addToNamespace("ycSkillConnect"
         _WinRefs
         _TableRefs
         _ListRefs
+        _IterRefs
         _OtherRefs
         _ListXfers
         _StringXfers

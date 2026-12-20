@@ -1,12 +1,39 @@
 """Live SKILL list view and list location descriptors."""
 
+import operator
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Self
 
 from .._interfaces import InstanceLike
-from ..errors import ListIndexError, ListValueError
+from ..errors import ListIndexError, ListValueError, ProtocolError
 from ._common import DEFAULT_NAMESPACE, _finalize_release
+
+_LIST_ITER_PAGE_SIZE = 256
+
+
+def _index_int(value: Any, message: str = "list indices must be integers") -> int:
+    try:
+        return int(operator.index(value))
+    except TypeError as exc:
+        raise TypeError(message) from exc
+
+
+def _slice_args(index: slice) -> tuple[int | None, int | None, int]:
+    start = (
+        None
+        if index.start is None
+        else _index_int(index.start, "slice indices must be integers or None")
+    )
+    stop = (
+        None
+        if index.stop is None
+        else _index_int(index.stop, "slice indices must be integers or None")
+    )
+    step = 1 if index.step is None else _index_int(index.step, "slice step must be an integer")
+    if step == 0:
+        raise ValueError("slice step cannot be zero")
+    return start, stop, step
 
 
 @dataclass(frozen=True)
@@ -188,24 +215,13 @@ class SkillList(Sequence[Any]):
     def __bool__(self) -> bool:
         return len(self) > 0
 
-    def _normalize_index(self, index: int, length: int) -> int:
-        if not isinstance(index, int):
-            raise TypeError("list indices must be integers")
-        if index < 0:
-            index += length
-        if index < 0 or index >= length:
-            raise IndexError("list index out of range")
-        return index
-
     def __getitem__(self, index: Any) -> Any:
         if isinstance(index, slice):
-            length = len(self)
-            start, stop, step = index.indices(length)
-            if start == stop:
+            start, stop, step = _slice_args(index)
+            if start is not None and stop is not None and start == stop:
                 return []
             return self._live_op("list_slice", (start, stop, step)) or []
-        length = len(self)
-        position = self._normalize_index(index, length)
+        position = _index_int(index)
         try:
             value = self._live_op("list_get", (position,))
         except ListIndexError as exc:
@@ -216,25 +232,35 @@ class SkillList(Sequence[Any]):
         return value
 
     def __iter__(self) -> Iterator[Any]:
-        length = len(self)
-        cursor = 0
-        window = 256
-        while cursor < length:
-            chunk = (
-                self._live_op(
-                    "list_slice",
-                    (cursor, min(cursor + window, length), 1),
-                )
-                or []
-            )
-            if not chunk:
-                return
-            for offset, value in enumerate(chunk):
-                if isinstance(value, SkillList):
-                    value._set_location(ListLocation.at_index(self, cursor + offset))
-                    value._set_parent(self)
-                yield value
-            cursor += len(chunk)
+        def generate() -> Iterator[Any]:
+            # 远端游标只保留下一次要读取的 cons 指针，客户端只缓存当前页。
+            ref_id = self._live_op("list_iter_begin")
+            if not isinstance(ref_id, str):
+                raise ProtocolError("server returned an invalid list iterator reference")
+            position = 0
+            try:
+                while True:
+                    page = self._instance._op(
+                        "list_iter_next",
+                        ref=ref_id,
+                        args=(_LIST_ITER_PAGE_SIZE,),
+                    )
+                    items = list(page or ())
+                    if not items:
+                        return
+                    base = position
+                    position += len(items)
+                    for offset, value in enumerate(items):
+                        if isinstance(value, SkillList):
+                            value._set_location(ListLocation.at_index(self, base + offset))
+                            value._set_parent(self)
+                        yield value
+                    if len(items) < _LIST_ITER_PAGE_SIZE:
+                        return
+            finally:
+                self._instance._release(ref_id, flush=True)
+
+        return generate()
 
     def __reversed__(self) -> Iterator[Any]:
         return iter(self.copy()[::-1])
@@ -243,14 +269,9 @@ class SkillList(Sequence[Any]):
         return bool(self._live_op("list_contains", (value,)))
 
     def index(self, value: Any, start: int = 0, stop: int | None = None) -> int:
-        length = len(self)
-        if start < 0:
-            start = max(0, length + start)
-        if stop is None:
-            stop = length
-        elif stop < 0:
-            stop = max(0, length + stop)
-        result = int(self._live_op("list_index", (start, stop, value)))
+        start_value = _index_int(start)
+        stop_value = None if stop is None else _index_int(stop)
+        result = int(self._live_op("list_index", (start_value, stop_value, value)))
         if result < 0:
             raise ValueError(f"{value!r} is not in list")
         return result
@@ -259,70 +280,52 @@ class SkillList(Sequence[Any]):
         return int(self._live_op("list_count", (value,)))
 
     def copy(self) -> list[Any]:
-        return list(self)
+        items = self._live_op("list_slice", (None, None, 1)) or []
+        for position, value in enumerate(items):
+            if isinstance(value, SkillList):
+                value._set_location(ListLocation.at_index(self, position))
+                value._set_parent(self)
+        return items
 
     # ---------- write ----------
 
     def __setitem__(self, index: Any, value: Any) -> None:
-        length = len(self)
         if isinstance(index, slice):
-            start, stop, step = index.indices(length)
-            items = list(value)
-            if step != 1 and len(items) != len(range(start, stop, step)):
-                raise ValueError(
-                    f"attempt to assign sequence of size {len(items)} "
-                    f"to extended slice of size {len(range(start, stop, step))}"
-                )
-            final_length = length - max(0, stop - start) + len(items) if step == 1 else length
-            if length > 0 and final_length == 0:
-                raise ValueError(
-                    "cannot empty a live SkillList in place; assign a new list instead"
-                )
+            start, stop, step = _slice_args(index)
+            items = value.copy() if isinstance(value, SkillList) else list(value)
             try:
                 self._live_op("list_setslice", (start, stop, step, items))
             except ListValueError as exc:
                 self._raise_value(exc)
             return
-        position = self._normalize_index(index, length)
+        position = _index_int(index)
         try:
             self._live_op("list_set", (position, value))
         except ListIndexError as exc:
             self._raise_index(exc)
 
     def __delitem__(self, index: Any) -> None:
-        length = len(self)
         if isinstance(index, slice):
-            start, stop, step = index.indices(length)
-            if start == stop:
+            start, stop, step = _slice_args(index)
+            if start is not None and stop is not None and start == stop:
                 return
-            removed = len(range(start, stop, step))
-            if length > 0 and length == removed:
-                raise ValueError(
-                    "cannot empty a live SkillList in place; assign a new list instead"
-                )
             try:
                 self._live_op("list_delslice", (start, stop, step))
-            except (ListIndexError, ListValueError) as exc:
+            except ListIndexError as exc:
                 self._raise_index(exc)
+            except ListValueError as exc:
+                self._raise_value(exc)
             return
-        position = self._normalize_index(index, length)
-        if length == 1:
-            raise ValueError(
-                "cannot remove the last element of a live SkillList in place; "
-                "assign a new list instead"
-            )
+        position = _index_int(index)
         try:
             self._live_op("list_del", (position,))
         except ListIndexError as exc:
             self._raise_index(exc)
+        except ListValueError as exc:
+            self._raise_value(exc)
 
     def insert(self, index: int, value: Any) -> None:
-        length = len(self)
-        if index < 0:
-            index = max(0, length + index)
-        elif index > length:
-            index = length
-        self._live_op("list_insert", (index, value))
+        self._live_op("list_insert", (_index_int(index), value))
 
     def append(self, value: Any) -> None:
         self._live_op("list_append", (value,))
@@ -334,35 +337,34 @@ class SkillList(Sequence[Any]):
         self._live_op("list_extend", (list(values),))
 
     def pop(self, index: int = -1) -> Any:
-        length = len(self)
-        if length == 0:
-            raise IndexError("pop from empty list")
-        position = self._normalize_index(index, length)
-        if length == 1:
-            raise ValueError(
-                "cannot remove the last element of a live SkillList in place; "
-                "assign a new list instead"
-            )
-        return self._live_op("list_pop", (position,))
+        position = _index_int(index)
+        try:
+            return self._live_op("list_pop", (position,))
+        except ListIndexError as exc:
+            self._raise_index(exc)
+        except ListValueError as exc:
+            self._raise_value(exc)
 
     def remove(self, value: Any) -> None:
-        length = len(self)
-        position = self.index(value)
-        if length == 1:
-            raise ValueError(
-                "cannot remove the last element of a live SkillList in place; "
-                "assign a new list instead"
-            )
-        self._live_op("list_del", (position,))
+        try:
+            position = int(self._live_op("list_remove", (value,)))
+        except ListValueError as exc:
+            self._raise_value(exc)
+        if position < 0:
+            raise ValueError(f"{value!r} is not in list")
 
     def reverse(self) -> None:
         self._live_op("list_reverse")
 
     def sort(self, *, key: Any = None, reverse: bool = False) -> None:
         items = self.copy()
+        if not items:
+            return
         items.sort(key=key, reverse=reverse)
-        length = len(self)
-        self._live_op("list_setslice", (0, length, 1, items))
+        try:
+            self._live_op("list_setslice", (None, None, 1, items))
+        except ListValueError as exc:
+            self._raise_value(exc)
 
     # ---------- derived values ----------
 
@@ -386,13 +388,15 @@ class SkillList(Sequence[Any]):
 
     def __imul__(self, count: int) -> Self:
         items = self.copy() * count
-        length = len(self)
-        if length > 0 and not items:
-            raise ValueError("cannot empty a live SkillList in place; assign a new list instead")
-        self._live_op("list_setslice", (0, length, 1, items))
+        try:
+            self._live_op("list_setslice", (None, None, 1, items))
+        except ListValueError as exc:
+            self._raise_value(exc)
         return self
 
     def __eq__(self, other: object) -> bool:
+        if self is other:
+            return True
         if isinstance(other, SkillList):
             return self.copy() == other.copy()
         if isinstance(other, Sequence) and not isinstance(other, (str, bytes)):

@@ -23,6 +23,8 @@ class FakeCiw:
         self.variables: dict[str, Any] = {}
         self.live_lists = False
         self._list_objects: dict[str, list[Any]] = {}
+        self._iter_objects: dict[str, list[Any]] = {}
+        self._next_iter = 0
         self.args: dict[str, dict[str, Any]] = {}
         self.pending: dict[str, dict[str, Any]] = {}
         self.xfers: dict[str, dict[str, Any]] = {}
@@ -214,11 +216,30 @@ class FakeCiw:
             return
         if op == "list_slice":
             value = self._list_objects[str(payload.get("ref", ""))]
-            start, stop, step = (payload.get("args") or [0, 0, 1])[:3]
+            start, stop, step = (payload.get("args") or [None, None, 1])[:3]
             body = {
                 "status": "ok",
-                "value": to_wire(value[int(start) : int(stop) : int(step)]),
+                "value": to_wire(value[slice(start, stop, step)]),
             }
+            self._send(f"RES_DATA {request_id} {json.dumps(body)}")
+            return
+        if op == "list_iter_begin":
+            ref = str(payload.get("ref", ""))
+            self._next_iter += 1
+            iter_id = f"i{self._next_iter}"
+            self._iter_objects[iter_id] = [ref, 0]
+            body = {"status": "ok", "value": to_wire(iter_id)}
+            self._send(f"RES_DATA {request_id} {json.dumps(body)}")
+            return
+        if op == "list_iter_next":
+            iter_id = str(payload.get("ref", ""))
+            entry = self._iter_objects[iter_id]
+            value = self._list_objects[str(entry[0])]
+            position = int(entry[1])
+            limit = int((payload.get("args") or [256])[0])
+            page = value[position : position + limit]
+            entry[1] = position + len(page)
+            body = {"status": "ok", "value": to_wire(page)}
             self._send(f"RES_DATA {request_id} {json.dumps(body)}")
             return
         if op == "call_func" and payload.get("name") == "list":

@@ -163,7 +163,10 @@ list(items)  # 返回原生 list
   列表的变化会被覆盖；
 - `index()` / `count()` / `contains` 使用 SKILL `equal` 比较；`index()` 的
   `start` / `stop` 参数与 Python 一致；
-- `len()` 与按索引读取每次都向 CIW 查询，不做本地缓存；迭代按 256 元素窗口批量取；
+- `len()` 与按索引读取每次都向 CIW 查询，不做本地缓存；迭代使用服务端列表游标，
+  每次沿 `cdr` 取回 256 个元素，客户端内存只与当前页大小相关，整个迭代不重复扫描链表；
+- `copy()` / 切片 / `list(...)` 会按需物化完整 Python list；切片与 `copy()` 使用一次
+  批量请求，`list(...)` 仍会经由 Python 构造器的长度提示查询一次 `len()`；
 - `repr` 由服务端生成 SKILL 风格文本，例如 `SkillList((1 2) (3 4))`：每层最多 5 个
   元素、最多两层，超长字符串按 120 码点截断，超出部分显示 `...`；空列表显示
   `SkillList([])`，生成失败显示 `SkillList(<unavailable>)`；

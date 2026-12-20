@@ -15,6 +15,11 @@ let((g_ref l_tables)
     g_ref = ycSkillConnect::_NewRef(makeTable("tc_release_all") "s_release_all")
     unless(g_ref error("test_release_all: _NewRef failed for table"))
     ycSkillConnect::_ListXfers["x_release_all"] = list("s_release_all" 0 0)
+    ycSkillConnect::_IterRefs["i_release_all"] = list(
+        "s_release_all"
+        list(1 2)
+        ycSkillConnect::_Now()
+    )
     ycSkillConnect::_ArgTemps["a_release_all"] = makeTable("arg_release_all" nil)
     ycSkillConnect::_ycSkillConnectInlineBySession["s_release_all"] = 1024
     ycSkillConnect::_ycSkillConnectChunkBySession["s_release_all"] = 1024
@@ -41,6 +46,7 @@ let((g_ref l_tables)
         ycSkillConnect::_WinRefs
         ycSkillConnect::_TableRefs
         ycSkillConnect::_ListRefs
+        ycSkillConnect::_IterRefs
         ycSkillConnect::_OtherRefs
         ycSkillConnect::_ListXfers
         ycSkillConnect::_StringXfers

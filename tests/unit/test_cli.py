@@ -489,8 +489,7 @@ def test_cli_exec_materializes_live_result_before_closing_client(
             if op == "list_get":
                 return [1, 2, 3][int(args[0])]
             if op == "list_slice":
-                start, stop, step = (int(item) for item in args)
-                return [1, 2, 3][start:stop:step]
+                return [1, 2, 3][slice(*args)]
             raise AssertionError(op)
 
         def _release(self, _ref: str, flush: bool = True) -> None:
@@ -803,8 +802,7 @@ def test_cli_materializes_live_lists_tables_and_cycles() -> None:
             if op == "list_len":
                 return len(self.items)
             if op == "list_slice":
-                start, stop, step = (int(item) for item in args)
-                return self.items[start:stop:step]
+                return self.items[slice(*args)]
             if op == "list_get":
                 return self.items[int(args[0])]
             raise AssertionError(op)

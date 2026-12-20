@@ -33,6 +33,8 @@
 - 服务端只支持 Linux 部署；Windows 不作为部署目标。
 - `SkillList` 是活引用，不是 `list` 子类；`isinstance(x, list)` 为假，需要原生列表时用
   `copy()` / `list(x)` / 切片。`len()` 和逐元素读取都是远端调用，不做本地缓存。
+- `SkillList` 迭代创建远端游标，按 256 元素页取回；游标保存剩余 cons 指针而不复制
+  顶层列表，迭代期间原列表被原地修改时的可见内容属于活遍历语义。
 - `SkillList.sort()` 先物化到 Python 排序，再原地写回各 cons 的 `car`；排序期间远端
   列表若被其他操作修改，会被本次写回覆盖。
 - `SkillList` 的原地修改在结果变成空表时无法保持头 cons 身份（SKILL 空表是 `nil`），

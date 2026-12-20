@@ -89,14 +89,13 @@ class SkillPlist:
         )
 
     def __delitem__(self, key: Any) -> None:
-        if key not in self:
-            raise KeyError(key)
-        self._instance._op(
+        if not self._instance._op(
             "plist_del",
             name=self._symbol,
             namespace=self._namespace,
             args=[key],
-        )
+        ):
+            raise KeyError(key)
 
     def _get(self, key: Any, default: Any = None) -> Any:
         wanted = str(key)

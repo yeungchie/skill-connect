@@ -109,9 +109,8 @@ class SkillTable:
 
     def __delitem__(self, key: Any) -> None:
         if self._ref_id is not None:
-            if not self._live_op("table_has", (key,)):
+            if not self._live_op("table_del", (key,)):
                 raise KeyError(key)
-            self._live_op("table_del", (key,))
             return
         identity = key_identity(key)
         for index, (candidate, _) in enumerate(self._entries):

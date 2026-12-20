@@ -133,6 +133,130 @@ let((g_send g_target_ref)
             )
         )
 
+        ; 删除类 OP 返回是否实际删除，并保持真实 SKILL 语义。
+        let((l_table g_table_ref g_response g_value)
+            l_table = makeTable("ops-delete" "fallback")
+            l_table["x"] = 7
+            g_table_ref = ycSkillConnect::_Field(
+                ycSkillConnect::_JsonDecode(
+                    ycSkillConnect::_NewRef(l_table "s_ops")
+                )
+                "$ref"
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"table_del\",\"ref\":\"%s\",\"args\":[\"x\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_table_ref
+                )
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(
+                !funcall(g_reply_code g_response)
+                    && ycSkillConnect::_Field(g_value "$t") == "t"
+                    && l_table["x"] == "fallback"
+                error("ops: table_del existing key")
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"table_del\",\"ref\":\"%s\",\"args\":[\"missing\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_table_ref
+                )
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(
+                !funcall(g_reply_code g_response)
+                    && ycSkillConnect::_Field(g_value "$t") == "false"
+                error("ops: table_del missing key")
+            )
+        )
+
+        let((g_response g_value)
+            _DplDelProbe = list(nil 'x 1 'y 2)
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"dpl_del\",\"name\":\"_DplDelProbe\",\"args\":[\"x\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(
+                !funcall(g_reply_code g_response)
+                    && ycSkillConnect::_Field(g_value "$t") == "t"
+                    && equal(_DplDelProbe list(nil 'y 2))
+                error("ops: dpl_del existing key")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"dpl_del\",\"name\":\"_DplDelProbe\",\"args\":[\"missing\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(
+                !funcall(g_reply_code g_response)
+                    && ycSkillConnect::_Field(g_value "$t") == "false"
+                error("ops: dpl_del missing key")
+            )
+        )
+
+        let((g_response g_value)
+            _PlistDelProbe = 0
+            putprop('_PlistDelProbe 1 'x)
+            putprop('_PlistDelProbe nil 'y)
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"plist_del\",\"name\":\"_PlistDelProbe\",\"namespace\":\"IL\",\"args\":[\"x\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(
+                !funcall(g_reply_code g_response)
+                    && ycSkillConnect::_Field(g_value "$t") == "t"
+                    && !member('x plist('_PlistDelProbe))
+                error("ops: plist_del existing key")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"plist_del\",\"name\":\"_PlistDelProbe\",\"namespace\":\"IL\",\"args\":[\"y\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(
+                !funcall(g_reply_code g_response)
+                    && ycSkillConnect::_Field(g_value "$t") == "t"
+                    && null(plist('_PlistDelProbe))
+                error("ops: plist_del nil value property")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"plist_del\",\"name\":\"_PlistDelProbe\",\"namespace\":\"IL\",\"args\":[\"missing\"],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(
+                !funcall(g_reply_code g_response)
+                    && ycSkillConnect::_Field(g_value "$t") == "false"
+                error("ops: plist_del missing key")
+            )
+        )
+
+        let((g_response g_value)
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"unset_var\",\"name\":\"_UnsetProbe\",\"namespace\":\"IL\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(funcall(g_reply_code g_response) == "UNBOUND_VARIABLE"
+                error("ops: unset_var unbound variable")
+            )
+            _UnsetProbe = 5
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"unset_var\",\"name\":\"_UnsetProbe\",\"namespace\":\"IL\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(
+                !funcall(g_reply_code g_response)
+                    && ycSkillConnect::_Field(g_value "$t") == "t"
+                    && !boundp('_UnsetProbe)
+                error("ops: unset_var bound variable")
+            )
+        )
+
         ; 默认命名空间 IL 必须能直接用于变量读写。
         let((g_response)
             g_response = funcall(
@@ -480,6 +604,9 @@ let((g_send g_target_ref)
         progn(
             putd('ycSkillConnect::_SendLine g_send)
             when(boundp('_DplProbe) eval(list('unbindVar '_DplProbe)))
+            when(boundp('_DplDelProbe) eval(list('unbindVar '_DplDelProbe)))
+            when(boundp('_PlistDelProbe) eval(list('unbindVar '_PlistDelProbe)))
+            when(boundp('_UnsetProbe) eval(list('unbindVar '_UnsetProbe)))
             when(boundp('_IlNsProbe) eval(list('unbindVar '_IlNsProbe)))
             when(boundp('_OpsLast) eval(list('unbindVar '_OpsLast)))
         )

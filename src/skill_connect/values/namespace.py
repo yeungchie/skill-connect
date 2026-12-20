@@ -138,9 +138,10 @@ class VariableNamespace:
         self._set(name, value)
 
     def __delitem__(self, name: Any) -> None:
-        if not self._is_bound(name):
-            raise KeyError(name)
-        self._unset(name)
+        try:
+            self._unset(name)
+        except UnboundVariable as exc:
+            raise KeyError(name) from exc
 
     def __delattr__(self, name: str) -> None:
         if name.startswith("_"):

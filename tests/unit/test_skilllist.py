@@ -12,7 +12,9 @@ class FakeInstance:
 
     def __init__(self) -> None:
         self.lists: dict[str, list[Any]] = {}
+        self.iters: dict[str, tuple[list[Any], int]] = {}
         self.next_id = 0
+        self.next_iter = 0
         self.calls: list[dict[str, Any]] = []
         self.released: list[tuple[str, bool]] = []
         self.previews: dict[str, str] = {}
@@ -27,6 +29,7 @@ class FakeInstance:
     def _release(self, ref_id: str, *, flush: bool = False) -> None:
         self.released.append((ref_id, flush))
         self.lists.pop(ref_id, None)
+        self.iters.pop(ref_id, None)
 
     def _op(
         self,
@@ -44,11 +47,23 @@ class FakeInstance:
         response_timeout: float | None = None,
     ) -> Any:
         self.calls.append({"op": op, "ref": ref, "loc": loc, "args": list(args)})
-        items = self.lists.setdefault(ref, [])
         if op == "preview":
             if self.fail_preview:
                 raise RuntimeError("preview failed")
             return self.previews.get(ref, "nil")
+        if op == "list_iter_begin":
+            items = self.lists.setdefault(ref, [])
+            self.next_iter += 1
+            iter_id = f"i{self.next_iter}"
+            self.iters[iter_id] = (items, 0)
+            return iter_id
+        if op == "list_iter_next":
+            items, position = self.iters[ref]
+            limit = int(args[0])
+            page = items[position : position + limit]
+            self.iters[ref] = (items, position + len(page))
+            return page
+        items = self.lists.setdefault(ref, [])
         if op == "list_len":
             return len(items)
         if op == "list_get":
@@ -63,36 +78,37 @@ class FakeInstance:
                 raise ListIndexError("INDEX_ERROR: index out of range") from exc
             return True
         if op == "list_del":
+            try:
+                _ = items[args[0]]
+            except IndexError as exc:
+                raise ListIndexError("INDEX_ERROR: index out of range") from exc
+            if len(items) > 0 and len(items) == 1:
+                raise ListValueError("VALUE_ERROR: operation would empty the list")
             del items[args[0]]
             return True
         if op == "list_slice":
-            # 服务端按位置逐个判断，越界自动截断；负步长时 stop=-1 的含义
-            # 也与 Python 字面量切片不同，因此这里逐元素模拟。
             start, stop, step = args
-            selected = []
-            for index, item in enumerate(items):
-                if step > 0:
-                    hit = start <= index < stop and (index - start) % step == 0
-                else:
-                    hit = stop < index <= start and (start - index) % -step == 0
-                if hit:
-                    selected.append(item)
-            if step < 0:
-                selected.reverse()
-            return selected
+            return items[slice(start, stop, step)]
         if op == "list_setslice":
             start, stop, step, values = args
-            if step != 1 and len(values) != len(range(start, stop, step)):
-                raise ListValueError("VALUE_ERROR: extended slice length mismatch")
             if step == 1:
+                start_i, stop_i, _ = slice(start, stop, 1).indices(len(items))
+                final_len = len(items) - max(0, stop_i - start_i) + len(values)
+                if items and final_len == 0:
+                    raise ListValueError("VALUE_ERROR: operation would empty the list")
                 items[start:stop] = list(values)
             else:
-                for index, item in zip(range(start, stop, step), values, strict=True):
-                    items[index] = item
+                try:
+                    items[start:stop:step] = list(values)
+                except ValueError as exc:
+                    raise ListValueError("VALUE_ERROR: extended slice length mismatch") from exc
             return True
         if op == "list_delslice":
-            for index in sorted(range(args[0], args[1], args[2]), reverse=True):
-                del items[index]
+            start, stop, step = args
+            removed = len(range(*slice(start, stop, step).indices(len(items))))
+            if items and removed == len(items):
+                raise ListValueError("VALUE_ERROR: operation would empty the list")
+            del items[slice(start, stop, step)]
             return True
         if op == "list_append":
             items.append(args[0])
@@ -104,6 +120,12 @@ class FakeInstance:
             items.insert(args[0], args[1])
             return True
         if op == "list_pop":
+            try:
+                _ = items[args[0]]
+            except IndexError as exc:
+                raise ListIndexError("INDEX_ERROR: index out of range") from exc
+            if len(items) == 1:
+                raise ListValueError("VALUE_ERROR: operation would empty the list")
             return items.pop(args[0])
         if op == "list_clear":
             items.clear()
@@ -114,12 +136,24 @@ class FakeInstance:
         if op == "list_contains":
             return args[0] in items
         if op == "list_index":
+            start, stop, value = args
             try:
-                return items.index(args[2], args[0], args[1])
+                if stop is None:
+                    return items.index(value, start)
+                return items.index(value, start, stop)
             except ValueError:
                 return -1
         if op == "list_count":
             return items.count(args[0])
+        if op == "list_remove":
+            try:
+                position = items.index(args[0])
+            except ValueError:
+                return -1
+            if len(items) == 1:
+                raise ListValueError("VALUE_ERROR: operation would empty the list")
+            del items[position]
+            return position
         raise AssertionError(f"unexpected op {op}")
 
 
@@ -393,3 +427,145 @@ def test_repr_falls_back_when_preview_fails() -> None:
     value = fake.make((1,))
     fake.fail_preview = True
     assert repr(value) == "SkillList(<unavailable>)"
+
+
+def _call_ops(fake: FakeInstance) -> list[str]:
+    return [call["op"] for call in fake.calls]
+
+
+def test_single_index_skips_list_len() -> None:
+    fake = FakeInstance()
+    values = fake.make((0, 1, 2, 3))
+
+    fake.calls.clear()
+    assert values[2] == 2
+    assert values[-1] == 3
+    assert _call_ops(fake) == ["list_get", "list_get"]
+    assert fake.calls[0]["args"] == [2]
+    assert fake.calls[1]["args"] == [-1]
+
+    fake.calls.clear()
+    values[1] = 9
+    assert _call_ops(fake) == ["list_set"]
+    assert fake.calls[0]["args"] == [1, 9]
+
+
+def test_slices_send_raw_bounds_and_skip_list_len() -> None:
+    fake = FakeInstance()
+    values = fake.make((0, 1, 2, 3))
+
+    fake.calls.clear()
+    assert values[1:3] == [1, 2]
+    assert values[::-1] == [3, 2, 1, 0]
+    assert fake.calls[0]["args"] == [1, 3, 1]
+    assert fake.calls[1]["args"] == [None, None, -1]
+    assert _call_ops(fake) == ["list_slice", "list_slice"]
+
+    fake.calls.clear()
+    values[1:3] = [8, 9]
+    assert _call_ops(fake) == ["list_setslice"]
+    assert fake.calls[0]["args"] == [1, 3, 1, [8, 9]]
+
+    fake.calls.clear()
+    del values[1:3]
+    assert _call_ops(fake) == ["list_delslice"]
+    assert fake.calls[0]["args"] == [1, 3, 1]
+
+
+def test_index_remove_insert_and_pop_are_single_ops() -> None:
+    fake = FakeInstance()
+    fake.lists["r1"] = [0, 1, 2, 3]
+    values = SkillList(fake, ref_id="r1")
+
+    fake.calls.clear()
+    assert values.index(2, -3, -1) == 2
+    assert _call_ops(fake) == ["list_index"]
+    assert fake.calls[0]["args"] == [-3, -1, 2]
+
+    fake.calls.clear()
+    values.insert(-2, 8)
+    assert _call_ops(fake) == ["list_insert"]
+    assert fake.calls[0]["args"] == [-2, 8]
+
+    fake.calls.clear()
+    assert values.pop(1) == 1
+    assert _call_ops(fake) == ["list_pop"]
+    assert fake.calls[0]["args"] == [1]
+
+    fake.calls.clear()
+    values.remove(8)
+    assert _call_ops(fake) == ["list_remove"]
+    assert fake.calls[0]["args"] == [8]
+
+
+def test_copy_and_sort_use_bulk_slice_requests() -> None:
+    fake = FakeInstance()
+    values = fake.make((3, 1, 2))
+
+    fake.calls.clear()
+    assert values.copy() == [3, 1, 2]
+    assert _call_ops(fake) == ["list_slice"]
+    assert fake.calls[0]["args"] == [None, None, 1]
+
+    fake.calls.clear()
+    values.sort()
+    assert _call_ops(fake) == ["list_slice", "list_setslice"]
+    assert fake.calls[-1]["args"] == [None, None, 1, [1, 2, 3]]
+    assert fake.lists["r1"] == [1, 2, 3]
+
+
+def test_iterator_uses_remote_cursor_and_releases_early() -> None:
+    fake = FakeInstance()
+    values = fake.make(tuple(range(300)))
+
+    fake.calls.clear()
+    iterator = iter(values)
+    assert fake.calls == []
+    assert next(iterator) == 0
+    assert _call_ops(fake) == ["list_iter_begin", "list_iter_next"]
+    assert "list_len" not in _call_ops(fake)
+    assert len(fake.iters) == 1
+
+    iterator.close()  # type: ignore[attr-defined]
+    assert fake.iters == {}
+    assert any(ref == "i1" and flush for ref, flush in fake.released)
+
+    fake.calls.clear()
+    fake.released.clear()
+    assert list(values) == list(range(300))
+    assert _call_ops(fake) == [
+        "list_len",
+        "list_iter_begin",
+        "list_iter_next",
+        "list_iter_next",
+    ]
+
+
+def test_invalid_index_and_slice_are_rejected_before_remote_call() -> None:
+    fake = FakeInstance()
+    values = fake.make((1, 2))
+    fake.calls.clear()
+
+    with pytest.raises(TypeError):
+        _ = values[1.5]
+    with pytest.raises(TypeError):
+        _ = values["a"]
+    with pytest.raises(ValueError):
+        _ = values[::0]
+    with pytest.raises(TypeError):
+        _ = values["a":]
+    assert fake.calls == []
+
+
+def test_equality_short_circuits_identity_and_copies_in_one_request() -> None:
+    fake = FakeInstance()
+    values = fake.make((1, 2))
+    other = fake.make((1, 2))
+
+    fake.calls.clear()
+    assert values == values
+    assert fake.calls == []
+
+    fake.calls.clear()
+    assert values == other
+    assert _call_ops(fake) == ["list_slice", "list_slice"]

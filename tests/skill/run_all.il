@@ -14,6 +14,7 @@ let((t_file t_dir t_oo l_files)
         "test_review_values.il"
         "test_ops.il"
         "test_alias.il"
+        "test_list_cursor.il"
         "test_list_inplace.il"
         "test_release_all.il"
     )

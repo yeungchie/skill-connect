@@ -157,7 +157,8 @@ cfg = ns.variable.cfg  # 读回来是 SkillTable 活映射
 cfg["count"] = 3
 ```
 
-- list 一律返回 `SkillList` 活引用；切片、`copy()`、`list(...)` 才返回原生 list。
+- list 一律返回 `SkillList` 活引用；切片、`copy()`、`list(...)` 才返回原生 list；
+  迭代由远端列表游标按页取回，客户端不一次拉取完整列表。
 - table 返回 `SkillTable` 活映射，`tb[key]` 对应 SKILL 的 `table[key]`，缺失时按
   table 默认值返回。
 - 不可序列化对象返回 `SkillObject`，属性与 funobj 按 SKILL 名字访问，支持 TAB 补全。
