@@ -9,6 +9,7 @@ def test_dir_lists_lazy_exports() -> None:
     # REPL 补全依赖 dir()，惰性导出的名字也必须出现。
     names = dir(skill_connect)
     assert "Client" in names
+    assert "SkillListIter" in names
     assert "SkillTable" in names
     assert all(name in names for name in skill_connect.__all__)
 

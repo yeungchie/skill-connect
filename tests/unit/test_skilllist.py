@@ -4,7 +4,15 @@ from typing import Any
 import pytest
 
 from skill_connect.errors import ListIndexError, ListValueError
-from skill_connect.values import ListLocation, SkillList, SkillObject, SkillTable, Symbol, WireRef
+from skill_connect.values import (
+    ListLocation,
+    SkillList,
+    SkillListIter,
+    SkillObject,
+    SkillTable,
+    Symbol,
+    WireRef,
+)
 
 
 class FakeInstance:
@@ -514,7 +522,7 @@ def test_copy_and_sort_use_bulk_slice_requests() -> None:
     assert fake.lists["r1"] == [1, 2, 3]
 
 
-def test_iterator_uses_remote_cursor_and_releases_early() -> None:
+def test_iterator_defaults_to_single_item_pages_and_releases_early() -> None:
     fake = FakeInstance()
     values = fake.make(tuple(range(300)))
 
@@ -523,22 +531,61 @@ def test_iterator_uses_remote_cursor_and_releases_early() -> None:
     assert fake.calls == []
     assert next(iterator) == 0
     assert _call_ops(fake) == ["list_iter_begin", "list_iter_next"]
-    assert "list_len" not in _call_ops(fake)
+    assert fake.calls[-1]["args"] == [1]
     assert len(fake.iters) == 1
 
     iterator.close()  # type: ignore[attr-defined]
     assert fake.iters == {}
     assert any(ref == "i1" and flush for ref, flush in fake.released)
 
+
+def test_skill_list_iter_custom_page_size() -> None:
+    fake = FakeInstance()
+    values = fake.make(tuple(range(300)))
+
     fake.calls.clear()
-    fake.released.clear()
-    assert list(values) == list(range(300))
-    assert _call_ops(fake) == [
-        "list_len",
-        "list_iter_begin",
-        "list_iter_next",
-        "list_iter_next",
-    ]
+    assert list(SkillListIter(values, 256)) == list(range(300))
+    assert _call_ops(fake) == ["list_iter_begin", "list_iter_next", "list_iter_next"]
+    assert [call["args"] for call in fake.calls[1:]] == [[256], [256]]
+
+
+def test_iterator_live_visibility_depends_on_page_size() -> None:
+    fake = FakeInstance()
+    values = fake.make((1, 2, 3, 4, 5))
+    iterator = iter(values)
+    assert next(iterator) == 1
+    values[1] = 22
+    assert next(iterator) == 22
+    iterator.close()  # type: ignore[attr-defined]
+
+    fake = FakeInstance()
+    values = fake.make((1, 2, 3, 4, 5))
+    iterator = SkillListIter(values, 2)
+    assert next(iterator) == 1
+    values[1] = 22
+    assert next(iterator) == 2
+    assert next(iterator) == 3
+    iterator.close()  # type: ignore[attr-defined]
+
+
+def test_builtin_list_uses_default_single_item_pages() -> None:
+    fake = FakeInstance()
+    values = fake.make((1, 2, 3))
+    fake.calls.clear()
+    assert list(values) == [1, 2, 3]
+    assert fake.calls[0]["op"] == "list_len"
+    assert _call_ops(fake).count("list_iter_next") == 4
+
+
+def test_skill_list_iter_validates_arguments() -> None:
+    fake = FakeInstance()
+    values = fake.make((1, 2))
+    with pytest.raises(ValueError):
+        SkillListIter(values, 0)
+    with pytest.raises(TypeError):
+        SkillListIter(values, 1.5)
+    with pytest.raises(TypeError):
+        SkillListIter([1, 2], 1)
 
 
 def test_invalid_index_and_slice_are_rejected_before_remote_call() -> None:

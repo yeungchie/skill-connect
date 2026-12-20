@@ -275,7 +275,8 @@ namespace 是否存在；`IL` 是内置默认命名空间。namespace 不能嵌�
 `list_iter_begin` 接收列表的 `ref` 或 `loc`，登记 `_IterRefs` 并返回游标 ID；该 ID 作为
 `list_iter_next` 的 `ref` 使用。游标只保存剩余链表的 cons 指针，不复制元素；每次
 `list_iter_next` 沿 `cdr` 取至多 `limit` 个元素并返回原生 list，同时推进剩余指针。
-客户端实现按 256 元素一页读取，并在迭代结束或提前关闭时释放游标引用。
+客户端 `iter()` 默认使用 `limit=1`；`SkillListIter(items, page_size=N)` 可指定
+`limit=N`，并在迭代结束或提前关闭时释放游标引用。
 
 `list_del` / `list_delslice` / `list_setslice` / `list_insert` / `list_pop` /
 `list_reverse` 对非空列表原地改写原 cons 链，保留头身份；如果结果会变成空表，

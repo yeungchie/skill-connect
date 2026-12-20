@@ -2,7 +2,7 @@
 
 from ._common import MISSING
 from .dpl import DPL, DPLAccessor
-from .list import ListLocation, SkillList
+from .list import ListLocation, SkillList, SkillListIter
 from .namespace import (
     FunctionNamespace,
     NamespaceCollection,
@@ -28,6 +28,7 @@ __all__ = [
     "PlistNamespace",
     "RemoteRef",
     "SkillList",
+    "SkillListIter",
     "SkillNamespace",
     "SkillObject",
     "SkillPlist",

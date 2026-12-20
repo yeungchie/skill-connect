@@ -9,7 +9,7 @@ from .._interfaces import InstanceLike
 from ..errors import ListIndexError, ListValueError, ProtocolError
 from ._common import DEFAULT_NAMESPACE, _finalize_release
 
-_LIST_ITER_PAGE_SIZE = 256
+_DEFAULT_ITER_PAGE_SIZE = 1
 
 
 def _index_int(value: Any, message: str = "list indices must be integers") -> int:
@@ -232,35 +232,7 @@ class SkillList(Sequence[Any]):
         return value
 
     def __iter__(self) -> Iterator[Any]:
-        def generate() -> Iterator[Any]:
-            # 远端游标只保留下一次要读取的 cons 指针，客户端只缓存当前页。
-            ref_id = self._live_op("list_iter_begin")
-            if not isinstance(ref_id, str):
-                raise ProtocolError("server returned an invalid list iterator reference")
-            position = 0
-            try:
-                while True:
-                    page = self._instance._op(
-                        "list_iter_next",
-                        ref=ref_id,
-                        args=(_LIST_ITER_PAGE_SIZE,),
-                    )
-                    items = list(page or ())
-                    if not items:
-                        return
-                    base = position
-                    position += len(items)
-                    for offset, value in enumerate(items):
-                        if isinstance(value, SkillList):
-                            value._set_location(ListLocation.at_index(self, base + offset))
-                            value._set_parent(self)
-                        yield value
-                    if len(items) < _LIST_ITER_PAGE_SIZE:
-                        return
-            finally:
-                self._instance._release(ref_id, flush=True)
-
-        return generate()
+        return SkillListIter(self)
 
     def __reversed__(self) -> Iterator[Any]:
         return iter(self.copy()[::-1])
@@ -422,3 +394,47 @@ class SkillList(Sequence[Any]):
         if text == "nil":
             return "SkillList([])"
         return f"SkillList{text}"
+
+
+def SkillListIter(skill_list: SkillList, page_size: int = _DEFAULT_ITER_PAGE_SIZE) -> Iterator[Any]:
+    """用远端列表游标迭代 ``SkillList``，可自定义每页取回元素数。
+
+    默认页大小为 1，与内置 ``iter(skill_list)`` 一致：每次 ``next`` 只取一个
+    元素，因此迭代期间对尚未读取元素的远端修改可以立即看到。增大 ``page_size``
+    可减少远端往返次数，但已取回页内的元素是快照，不会反映后续远端修改。
+    """
+    if not isinstance(skill_list, SkillList):
+        raise TypeError("SkillListIter requires a SkillList")
+    page_size = _index_int(page_size, "page_size must be an integer")
+    if page_size < 1:
+        raise ValueError("page_size must be at least 1")
+
+    def generate() -> Iterator[Any]:
+        # 远端游标只保留下一次要读取的 cons 指针，客户端只缓存当前页。
+        ref_id = skill_list._live_op("list_iter_begin")
+        if not isinstance(ref_id, str):
+            raise ProtocolError("server returned an invalid list iterator reference")
+        position = 0
+        try:
+            while True:
+                page = skill_list._instance._op(
+                    "list_iter_next",
+                    ref=ref_id,
+                    args=(page_size,),
+                )
+                items = list(page or ())
+                if not items:
+                    return
+                base = position
+                position += len(items)
+                for offset, value in enumerate(items):
+                    if isinstance(value, SkillList):
+                        value._set_location(ListLocation.at_index(skill_list, base + offset))
+                        value._set_parent(skill_list)
+                    yield value
+                if len(items) < page_size:
+                    return
+        finally:
+            skill_list._instance._release(ref_id, flush=True)
+
+    return generate()

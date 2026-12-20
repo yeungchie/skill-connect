@@ -6,7 +6,7 @@ import pytest
 
 from skill_connect.client import Client
 from skill_connect.errors import SkillConnectError, SkillEvalError
-from skill_connect.values import SkillList, SkillTable
+from skill_connect.values import SkillList, SkillListIter, SkillTable
 
 
 def test_exec_roundtrip_over_local_transport(stack) -> None:
@@ -152,9 +152,18 @@ def test_live_list_cursor_iteration_over_agent(stack) -> None:
         ns.var.big = list(range(600))
         big = ns.var.big
         assert isinstance(big, SkillList)
-        assert list(big) == list(range(600))
+        assert list(SkillListIter(big, 256)) == list(range(600))
         assert sum('"op":"list_iter_begin"' in line for line in ciw.lines) == 1
         assert sum('"op":"list_iter_next"' in line for line in ciw.lines) >= 3
+
+        ciw.lines.clear()
+        ns.var.small = [1, 2, 3]
+        small = ns.var.small
+        iterator = iter(small)
+        assert next(iterator) == 1
+        assert sum('"op":"list_iter_next"' in line for line in ciw.lines) == 1
+        assert '"args":[1]' in next(line for line in ciw.lines if '"op":"list_iter_next"' in line)
+        iterator.close()  # type: ignore[attr-defined]
 
         ciw.lines.clear()
         ns.var.empty = []
