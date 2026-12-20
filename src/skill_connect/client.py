@@ -558,20 +558,20 @@ class Client:
                 raise ValueError("timeout must be finite")
 
         text_mode = _run.is_text_mode(text, encoding, errors)
+        resolved_errors = _run.resolve_errors(errors)
+        wire_args = _run.wire_args(args)
+        wire_cwd = _run.wire_cwd(cwd)
+        wire_env = _run.wire_env(env)
+        request_id = protocol.new_request_id()
+        transport = self._ensure_connected()
         server_encoding = self._server_encoding or locale.getpreferredencoding(False)
         input_encoding = _run.resolve_encoding(encoding, server_encoding)
-        resolved_errors = _run.resolve_errors(errors)
         input_bytes = _run.encode_input(
             input,
             text_mode=text_mode,
             encoding=input_encoding,
             errors=resolved_errors,
         )
-        wire_args = _run.wire_args(args)
-        wire_cwd = _run.wire_cwd(cwd)
-        wire_env = _run.wire_env(env)
-        request_id = protocol.new_request_id()
-        transport = self._ensure_connected()
         message = {
             "type": protocol.RUN,
             "request_id": request_id,
@@ -682,8 +682,11 @@ class Client:
                 self._raise_run_error(message, request_id=request_id)
             if kind == protocol.RUN_RESULT:
                 meta = self._parse_run_metadata(message, kind)
-                stdout = _run.decode_bytes(message.get("stdout"))
-                stderr = _run.decode_bytes(message.get("stderr"))
+                try:
+                    stdout = _run.decode_bytes(message.get("stdout"))
+                    stderr = _run.decode_bytes(message.get("stderr"))
+                except ValueError as exc:
+                    raise ProtocolError(str(exc)) from exc
                 return (
                     stdout,
                     stderr,
@@ -706,7 +709,10 @@ class Client:
                 seq = message.get("seq")
                 if isinstance(seq, bool) or not isinstance(seq, int) or seq != next_seq[stream]:
                     raise ProtocolError(f"RUN_CHUNK sequence mismatch for {stream}")
-                piece = _run.decode_bytes(message.get("data"))
+                try:
+                    piece = _run.decode_bytes(message.get("data"))
+                except ValueError as exc:
+                    raise ProtocolError(str(exc)) from exc
                 if stream == "stdout":
                     out_chunks.append(piece)
                 else:

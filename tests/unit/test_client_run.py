@@ -1,16 +1,80 @@
+import base64
 import os
+import queue
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from skill_connect import Client
+from skill_connect import Client, protocol
 from skill_connect.errors import ClientClosed
 
 
 def _python(code: str) -> list[str]:
     return [sys.executable, "-c", code]
+
+
+class _RunTransport:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+        self.routes: dict[str, queue.Queue[Any]] = {}
+        self.hello = queue.Queue()
+        self.hello.put(
+            {
+                "type": protocol.HELLO_ACK,
+                "protocol": protocol.PROTOCOL_VERSION,
+                "session_id": "s_test",
+                "encoding": "utf-16-le",
+            }
+        )
+
+    def send(self, message: dict[str, Any]) -> None:
+        self.sent.append(message)
+        if message.get("type") == protocol.RUN:
+            request_id = str(message["request_id"])
+            self.routes[request_id].put(
+                {
+                    "type": protocol.RUN_RESULT,
+                    "request_id": request_id,
+                    "returncode": 0,
+                    "timed_out": False,
+                    "encoding": "utf-16-le",
+                    "stdout": base64.b64encode("ok".encode("utf-16-le")).decode("ascii"),
+                    "stderr": "",
+                }
+            )
+
+    def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
+        return self.hello.get(timeout=timeout)
+
+    def expect(self, key: str) -> queue.Queue[Any]:
+        target: queue.Queue[Any] = queue.Queue()
+        self.routes[key] = target
+        return target
+
+    def release(self, key: str) -> None:
+        self.routes.pop(key, None)
+
+    def close(self) -> None:
+        pass
+
+
+def test_remote_run_encodes_text_input_with_handshake_server_encoding() -> None:
+    transport = _RunTransport()
+    client = Client._for_transport(transport)
+    result = client.run(["echo"], input="中文", text=True)
+    client.close()
+
+    input_frames = [
+        message for message in transport.sent if message.get("type") == protocol.RUN_INPUT
+    ]
+    encoded = b"".join(base64.b64decode(message["data"]) for message in input_frames)
+    assert result.stdout == "ok"
+    assert encoded == "中文".encode("utf-16-le")
+    run_frame = next(message for message in transport.sent if message.get("type") == protocol.RUN)
+    assert run_frame["input_size"] == len(encoded)
 
 
 def test_local_run_returns_completed_process_and_preserves_binary_output(

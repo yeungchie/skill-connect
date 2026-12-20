@@ -216,7 +216,12 @@ def test_bridge_run_concurrent_requests_are_independent(tmp_path: Path) -> None:
     def worker(index: int) -> None:
         try:
             completed = client.run(
-                _python(f"import time; time.sleep(0.1); print({index})"),
+                _python(
+                    "import sys, time; "
+                    "time.sleep(0.1); "
+                    f"print('{index}:' + sys.stdin.buffer.read().decode('utf-8'))"
+                ),
+                input=f"value-{index}",
                 text=True,
                 encoding="utf-8",
             )
@@ -235,7 +240,7 @@ def test_bridge_run_concurrent_requests_are_independent(tmp_path: Path) -> None:
         client.close()
 
     assert errors == []
-    assert results == {index: str(index) for index in range(4)}
+    assert results == {index: f"{index}:value-{index}" for index in range(4)}
 
 
 def test_bridge_run_close_kills_active_child_process(tmp_path: Path) -> None:

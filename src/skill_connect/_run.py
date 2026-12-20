@@ -11,7 +11,7 @@ _BYTES_KEY = "$bytes"
 
 
 def is_text_mode(text: bool | None, encoding: str | None, errors: str | None) -> bool:
-    return bool(text or encoding is not None or errors is not None)
+    return bool(text or encoding or errors)
 
 
 def resolve_encoding(encoding: str | None, server_encoding: str | None) -> str:
