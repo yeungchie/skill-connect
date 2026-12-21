@@ -8,6 +8,8 @@ Bridge writes ``MAGIC`` once before its first frame so an SSH banner or MOTD
 cannot be mistaken for a frame header.
 """
 
+from __future__ import annotations
+
 import json
 import secrets
 import socket

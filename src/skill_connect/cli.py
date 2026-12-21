@@ -5,16 +5,19 @@ nearest ``skill-connect.toml`` when no explicit target is given, and opens one
 SSH connection when needed.
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import os
+import subprocess
 import sys
-import tomllib
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from ._runtime import normalize_code
+from . import _toml
+from ._compat import write_text_lf
 from .convert import to_wire
 from .errors import SkillConnectError
 from .i18n import (
@@ -38,7 +41,7 @@ CONFIG_NAME = "skill-connect.toml"
 
 
 class _TomlkitModule(Protocol):
-    def parse(self, text: str, /) -> "tomlkit.TOMLDocument": ...
+    def parse(self, text: str, /) -> tomlkit.TOMLDocument: ...
 
 
 def _config_path(explicit: str | None, *, start: Path | None = None) -> Path | None:
@@ -59,7 +62,7 @@ def _config_path(explicit: str | None, *, start: Path | None = None) -> Path | N
 
 def _read_config(path: Path) -> dict[str, Any]:
     with path.open("rb") as handle:
-        return tomllib.load(handle)
+        return _toml.load(handle)
 
 
 def _tomlkit() -> _TomlkitModule:
@@ -73,9 +76,9 @@ def _tomlkit() -> _TomlkitModule:
     return tomlkit
 
 
-def _write_config(path: Path, document: "tomlkit.TOMLDocument") -> None:
+def _write_config(path: Path, document: tomlkit.TOMLDocument) -> None:
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(document.as_string(), encoding="utf-8", newline="\n")
+    write_text_lf(temporary, document.as_string())
     os.replace(temporary, path)
 
 
@@ -107,7 +110,7 @@ def _template(
     return "\n".join(lines) + "\n"
 
 
-def _make_client(config: dict[str, Any], profile_name: str | None) -> "Client":
+def _make_client(config: dict[str, Any], profile_name: str | None) -> Client:
     profiles = config.get("profiles") or {}
     current = config.get("current") or {}
     name = profile_name or current.get("profile")
@@ -165,7 +168,7 @@ def _client_from_target(
     ssh_alias: str | None,
     host: str | None,
     user: str | None,
-) -> "Client":
+) -> Client:
     from .client import Client
 
     if ssh_alias is not None and host is not None:
@@ -179,7 +182,7 @@ def _client_from_target(
 
 def _resolve_client(
     args: argparse.Namespace,
-) -> tuple["Client", dict[str, Any] | None, Path | None]:
+) -> tuple[Client, dict[str, Any] | None, Path | None]:
     ssh_alias = getattr(args, "ssh_alias", None)
     host = getattr(args, "host", None)
     user = getattr(args, "user", None)
@@ -285,7 +288,7 @@ def _print_value(value: Any, *, full: bool, output: str | None) -> None:
     text = _result_value_text(value)
     if output:
         path = Path(output).expanduser()
-        path.write_text(text, encoding="utf-8", newline="\n")
+        write_text_lf(path, text)
         print(f"wrote {path}", file=sys.stderr)
         return
     if full or not sys.stdout.isatty():
@@ -303,22 +306,36 @@ def _result_value_text(value: Any) -> str:
 def _emit_text(text: str, *, output: str | None, stream: Any = None) -> None:
     if output:
         path = Path(output).expanduser()
-        path.write_text(text, encoding="utf-8", newline="\n")
+        write_text_lf(path, text)
         print(f"wrote {path}", file=sys.stderr)
         return
     print(text, file=sys.stdout if stream is None else stream)
+
+
+def _write_run_stream(stream: Any, data: bytes | str | None) -> None:
+    if data is None:
+        return
+    if isinstance(data, bytes):
+        buffer = getattr(stream, "buffer", None)
+        if buffer is not None:
+            buffer.write(data)
+        else:
+            stream.write(data.decode("utf-8", "replace"))
+    else:
+        stream.write(data)
+    stream.flush()
 
 
 def _trace_frame(frame: dict[str, Any]) -> None:
     print(json.dumps(frame, ensure_ascii=False, separators=(",", ":")), file=sys.stderr)
 
 
-def _install_trace(client: "Client", enabled: bool) -> None:
+def _install_trace(client: Client, enabled: bool) -> None:
     if enabled:
         client.trace = _trace_frame
 
 
-def _print_json_result(result: "Result") -> None:
+def _print_json_result(result: Result) -> None:
     print(
         json.dumps(
             {
@@ -337,7 +354,7 @@ def _print_json_result(result: "Result") -> None:
     )
 
 
-def _print_result_value(result: "Result", *, full: bool, output: str | None) -> None:
+def _print_result_value(result: Result, *, full: bool, output: str | None) -> None:
     if result.value is None and result.chunked:
         print(
             f"chunked result already delivered; request_id={result.request_id}",
@@ -347,7 +364,7 @@ def _print_result_value(result: "Result", *, full: bool, output: str | None) -> 
     _print_value(result.value, full=full, output=output)
 
 
-def _error_payload(error: "ErrorInfo") -> dict[str, Any]:
+def _error_payload(error: ErrorInfo) -> dict[str, Any]:
     return {
         "code": error.code,
         "message": error.message,
@@ -358,7 +375,7 @@ def _error_payload(error: "ErrorInfo") -> dict[str, Any]:
     }
 
 
-def _result_payload(result: "Result") -> dict[str, Any]:
+def _result_payload(result: Result) -> dict[str, Any]:
     return {
         "ok": result.ok,
         "status": result.status,
@@ -401,7 +418,7 @@ def _exception_payload(exc: SkillConnectError, instance: str | None) -> dict[str
     }
 
 
-def _verbose_result_text(result: "Result") -> str:
+def _verbose_result_text(result: Result) -> str:
     lines = [
         f"ok: {str(result.ok).lower()}",
         f"status: {result.status}",
@@ -466,10 +483,9 @@ def _cmd_init(args: argparse.Namespace) -> int:
     path = directory / CONFIG_NAME
     if path.exists() and not args.force:
         raise SkillConnectError(f"{path} already exists; pass --force to overwrite")
-    path.write_text(
+    write_text_lf(
+        path,
         _template(args.ssh_alias, args.host, args.user, args.key, args.local),
-        encoding="utf-8",
-        newline="\n",
     )
     print(path)
     return 0
@@ -560,91 +576,66 @@ def _cmd_exec(args: argparse.Namespace) -> int:
     return 1
 
 
+def _cmd_run(args: argparse.Namespace) -> int:
+    command = list(args.run_command)
+    if command[:1] == ["--"]:
+        command = command[1:]
+    if not command:
+        raise SkillConnectError("run requires a command")
+    if args.shell and len(command) != 1:
+        raise SkillConnectError("--shell expects a single command string")
+    run_args: Any = command[0] if args.shell else command
+    client = None
+    try:
+        client, _, _ = _resolve_client(args)
+        result = client.run(
+            run_args,
+            timeout=args.timeout,
+            text=args.text,
+            encoding=args.encoding,
+            errors=args.errors,
+            cwd=args.cwd,
+            shell=args.shell,
+        )
+    except subprocess.TimeoutExpired as exc:
+        _write_run_stream(sys.stdout, exc.output)
+        _write_run_stream(sys.stderr, exc.stderr)
+        print(f"skill-connect: command timed out after {exc.timeout} seconds", file=sys.stderr)
+        return 2
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"skill-connect: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        if client is not None:
+            client.close()
+    _write_run_stream(sys.stdout, result.stdout)
+    _write_run_stream(sys.stderr, result.stderr)
+    return result.returncode
+
+
 def _cmd_status(args: argparse.Namespace) -> int:
-    ssh_alias = getattr(args, "ssh_alias", None)
-    host = getattr(args, "host", None)
-    user = getattr(args, "user", None)
-    explicit_target = ssh_alias is not None or host is not None
-    config: dict[str, Any] | None = None
-    if explicit_target:
-        if ssh_alias is not None and host is not None:
-            raise SkillConnectError("pass either --ssh-alias or --host, not both")
-        payload = {
-            "config": "",
-            "profile": "",
-            "host": ssh_alias or host or "",
-            "user": user or "",
-            "instance": args.code or args.label or "",
-        }
-    else:
-        if user is not None:
-            raise SkillConnectError("--user requires --ssh-alias or --host")
-        path = _config_path(args.config)
-        if path is None:
-            print(f"{CONFIG_NAME}: not found")
-            return 1
-        config = _read_config(path)
-        current = config.get("current") or {}
-        profile_name = current.get("profile", "")
-        profiles = config.get("profiles") or {}
-        profile = profiles.get(profile_name) or {}
-        payload = {
-            "config": str(path),
-            "profile": profile_name,
-            "host": profile.get("ssh_alias") or profile.get("host") or "",
-            "user": profile.get("user", ""),
-            "instance": args.code or args.label or current.get("instance", ""),
-        }
-    status = 0
-    if args.live:
-        try:
-            if explicit_target:
-                client = _client_from_target(ssh_alias, host, user)
-            else:
-                assert config is not None
-                client = _make_client(config, args.profile)
-            try:
-                sessions = client.sessions
-            finally:
-                client.close()
-            if args.code is not None:
-                wanted = normalize_code(args.code)
-                selected = next((item for item in sessions if item.code == wanted), None)
-            elif args.label is not None:
-                selected = next((item for item in sessions if item.label == args.label), None)
-            else:
-                selected_instance = payload["instance"]
-                selected = (
-                    next(
-                        (
-                            item
-                            for item in sessions
-                            if item.code == normalize_code(selected_instance)
-                        ),
-                        None,
-                    )
-                    if selected_instance
-                    else None
-                )
-            if payload["instance"]:
-                payload["live"] = "alive" if selected else "missing"
-                payload["selected"] = bool(selected)
-            else:
-                payload["live"] = "no-instance"
-        except Exception as exc:  # noqa: BLE001 - status must report a useful failure
-            payload["live"] = "unreachable"
-            payload["error"] = str(exc)
-            status = 1
+    path = _config_path(args.config)
+    if path is None:
+        print(f"{CONFIG_NAME}: not found")
+        return 1
+    config = _read_config(path)
+    current = config.get("current") or {}
+    profile_name = args.profile or current.get("profile", "")
+    profiles = config.get("profiles") or {}
+    profile = profiles.get(profile_name) or {}
+    payload = {
+        "config": str(path),
+        "profile": profile_name,
+        "host": profile.get("ssh_alias") or profile.get("host") or "",
+        "user": profile.get("user", ""),
+        "instance": current.get("instance", ""),
+    }
     if args.json:
         print(json.dumps(payload, ensure_ascii=False))
     else:
         for key in ("config", "profile", "host", "user", "instance"):
             print(f"{key}: {payload[key]}")
-        if args.live:
-            print(f"live: {payload.get('live', '')}")
-            if payload.get("error"):
-                print(f"error: {payload['error']}", file=sys.stderr)
-    return status
+    return 0
 
 
 def _cmd_busy(args: argparse.Namespace) -> int:
@@ -681,7 +672,7 @@ def _cmd_query(args: argparse.Namespace) -> int:
     return 0 if result.ok else 1
 
 
-def _edit_config(args: argparse.Namespace) -> tuple[Path, "tomlkit.TOMLDocument"]:
+def _edit_config(args: argparse.Namespace) -> tuple[Path, tomlkit.TOMLDocument]:
     path = _config_path(args.config)
     if path is None:
         raise SkillConnectError(f"{CONFIG_NAME} not found; run skill-connect init .")
@@ -733,10 +724,12 @@ def _cmd_config(args: argparse.Namespace) -> int:
         elif args.profile_command == "use":
             if args.name not in profiles:
                 raise SkillConnectError(f"profile not found: {args.name}")
-            if document.get("current") is None:
-                document["current"] = {}
-            document["current"]["profile"] = args.name
-            document["current"]["instance"] = ""
+            current = document.get("current")
+            if current is None:
+                current = {}
+                document["current"] = current
+            current["profile"] = args.name
+            current["instance"] = ""
     else:
         current = document.get("current")
         if current is None:
@@ -913,17 +906,58 @@ def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
         help=strings["client_trace"],
     )
 
+    run_parser = add_subparser(
+        sub,
+        "run",
+        help_key="client_command_run",
+        description_key="client_run_description",
+    )
+    run_parser.usage = "%(prog)s [options] [--] COMMAND [ARG ...]"
+    run_parser.add_argument(
+        "run_command",
+        nargs=argparse.REMAINDER,
+        metavar="COMMAND",
+        help=strings["client_run_command"],
+    )
+    _add_client_target_arguments(run_parser, with_instance=False, strings=strings)
+    run_parser.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        help=strings["client_run_timeout"],
+    )
+    run_parser.add_argument(
+        "--shell",
+        action="store_true",
+        help=strings["client_run_shell"],
+    )
+    run_parser.add_argument(
+        "--text",
+        action="store_true",
+        default=None,
+        help=strings["client_run_text"],
+    )
+    run_parser.add_argument(
+        "--encoding",
+        default=None,
+        help=strings["client_run_encoding"],
+    )
+    run_parser.add_argument(
+        "--errors",
+        default=None,
+        help=strings["client_run_errors"],
+    )
+    run_parser.add_argument(
+        "--cwd",
+        default=None,
+        help=strings["client_run_cwd"],
+    )
+
     status_parser = add_subparser(
         sub,
         "status",
         help_key="client_command_status",
         description_key="client_status_description",
-    )
-    _add_client_target_arguments(status_parser, with_instance=True, strings=strings)
-    status_parser.add_argument(
-        "--live",
-        action="store_true",
-        help=strings["client_status_live"],
     )
     status_parser.add_argument(
         "--json",
@@ -1105,6 +1139,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_sessions(args)
         if args.command == "exec":
             return _cmd_exec(args)
+        if args.command == "run":
+            return _cmd_run(args)
         if args.command == "status":
             return _cmd_status(args)
         if args.command == "busy":

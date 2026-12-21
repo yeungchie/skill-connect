@@ -4,6 +4,8 @@ Wire error codes are stable strings; local transport failures raise the same
 classes so callers only need one ``except`` family.
 """
 
+from __future__ import annotations
+
 from typing import Any
 
 

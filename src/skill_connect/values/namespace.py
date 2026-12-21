@@ -1,5 +1,7 @@
 """SKILL namespace and function/variable accessors."""
 
+from __future__ import annotations
+
 from typing import TYPE_CHECKING, Any, cast
 
 from .._interfaces import InstanceLike
@@ -25,14 +27,14 @@ class FunctionNamespace:
 
     _instance: InstanceLike
     _namespace: str
-    _calls: dict[str, "_FunctionCall"]
+    _calls: dict[str, _FunctionCall]
 
     def __init__(self, instance: InstanceLike, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
         object.__setattr__(self, "_namespace", str(namespace) or DEFAULT_NAMESPACE)
         object.__setattr__(self, "_calls", {})
 
-    def _call(self, name: Any) -> "_FunctionCall":
+    def _call(self, name: Any) -> _FunctionCall:
         text = _bound_name(name)
         with _instance_guard(self._instance):
             calls = object.__getattribute__(self, "_calls")
@@ -42,12 +44,12 @@ class FunctionNamespace:
                 calls[text] = call
             return call
 
-    def __getattr__(self, name: str) -> "_FunctionCall":
+    def __getattr__(self, name: str) -> _FunctionCall:
         if name.startswith("_"):
             raise AttributeError(name)
         return self._call(name)
 
-    def __getitem__(self, name: Any) -> "_FunctionCall":
+    def __getitem__(self, name: Any) -> _FunctionCall:
         return self._call(name)
 
     def __repr__(self) -> str:
@@ -253,7 +255,7 @@ class SkillNamespace:
         return self._name
 
     @property
-    def instance(self) -> "Instance":
+    def instance(self) -> Instance:
         """返回该命名空间所属的实例。"""
         # InstanceLike 只约束内部视图依赖；对外暴露真实 Instance 以支持补全。
         return cast("Instance", self._instance)

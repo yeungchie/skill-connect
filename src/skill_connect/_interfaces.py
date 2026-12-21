@@ -1,5 +1,7 @@
 """Internal structural interfaces used to avoid import cycles."""
 
+from __future__ import annotations
+
 from collections.abc import Sequence
 from typing import Any, Protocol
 

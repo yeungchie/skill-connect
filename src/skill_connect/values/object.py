@@ -1,7 +1,9 @@
 """Python views over live SKILL objects."""
 
+from __future__ import annotations
+
 from collections.abc import Iterator
-from typing import Any, Self
+from typing import Any
 
 from .._interfaces import InstanceLike
 from ._common import _as_symbol, _finalize_release, _name
@@ -41,9 +43,9 @@ class SkillObject:
     _skill_class: str | None
     _repr: str
     _repr_live: bool
-    _skill: "_SkillView"
-    _db: "_DbView"
-    _method_parent: Self | None
+    _skill: _SkillView
+    _db: _DbView
+    _method_parent: SkillObject | None
     _method_name: str | None
     _finalizer: Any
 
@@ -75,7 +77,7 @@ class SkillObject:
         finalizer.detach()
         self._instance._release(self._ref_id, flush=True)
 
-    def __enter__(self) -> Self:
+    def __enter__(self) -> SkillObject:
         return self
 
     def __exit__(self, *exc: object) -> None:
@@ -88,11 +90,11 @@ class SkillObject:
             object.__setattr__(self, "_repr_live", True)
 
     @property
-    def __skill__(self) -> "_SkillView":
+    def __skill__(self) -> _SkillView:
         return self._skill
 
     @property
-    def __db__(self) -> "_DbView":
+    def __db__(self) -> _DbView:
         return self._db
 
     def _op(self, op: str, **kwargs: Any) -> Any:
@@ -259,7 +261,7 @@ class _SkillView:
     def to_dict(self) -> dict[str, Any]:
         return {str(key): value for key, value in self.attribute_pairs()}
 
-    def refresh(self) -> Self:
+    def refresh(self) -> _SkillView:
         object.__setattr__(self, "_names", None)
         return self
 

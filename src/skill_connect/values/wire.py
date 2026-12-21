@@ -1,7 +1,9 @@
 """Wire-level value wrappers shared by the client and converters."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
-from typing import Any, Self
+from typing import Any
 
 from .._interfaces import InstanceLike
 
@@ -25,7 +27,7 @@ class BoundSymbol(Symbol):
 
     _instance: InstanceLike
 
-    def __new__(cls, value: Any, instance: InstanceLike) -> Self:
+    def __new__(cls, value: Any, instance: InstanceLike) -> BoundSymbol:
         symbol = super().__new__(cls, str(value))
         symbol._instance = instance
         return symbol

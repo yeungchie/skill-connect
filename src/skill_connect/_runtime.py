@@ -4,6 +4,8 @@ Standard library only: Agent and Bridge must run without third-party
 packages, and the client-side local transport reads the same registry.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import stat

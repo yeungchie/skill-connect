@@ -1,5 +1,7 @@
 """A minimal Agent socket peer for Bridge failure-path tests."""
 
+from __future__ import annotations
+
 import contextlib
 import os
 import socket

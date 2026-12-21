@@ -29,7 +29,7 @@
   让同实例的在途请求以 `SessionGone` 结束。
 - Virtuoso 进程仍然存活、但 CIW 卡在模态对话框/死锁/超长操作时，没有可靠的“死亡”信号；
   这类情况仍返回 `timeout` / `uncertain`，不会强行判死。
-- 服务端要求 Python 3.12+；旧环境需用 `uv python find 3.12` 或安装 3.12。
+- 服务端要求 Python 3.8+；Python 3.8–3.10 需要 `tomli`（由包依赖安装），内网构建受限时使用预构建 wheel。
 - 服务端只支持 Linux 部署；Windows 不作为部署目标。
 - `SkillList` 是活引用，不是 `list` 子类；`isinstance(x, list)` 为假，需要原生列表时用
   `copy()` / `list(x)` / 切片。`len()` 和逐元素读取都是远端调用，不做本地缓存。

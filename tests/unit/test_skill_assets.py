@@ -1,11 +1,21 @@
 """结构门禁：SKILL 资产的 END、namespace 清理与 procedure 文档。"""
 
+from __future__ import annotations
+
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
 ASSETS = ROOT / "src" / "skill_connect" / "assets" / "skill"
 SRC = ASSETS / "src"
+
+
+def _is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
 
 
 def _strip_comment(line: str) -> str:
@@ -169,7 +179,7 @@ def _check_file(path: Path) -> list[str]:
     if not lines or lines[-1].strip() != "; END":
         errors.append("missing final ; END")
 
-    if path.is_relative_to(ASSETS):
+    if _is_relative_to(path, ASSETS):
         relative = path.relative_to(ASSETS).as_posix()
     else:
         relative = path.relative_to(ROOT).as_posix()
@@ -217,7 +227,9 @@ def test_skill_assets_structure():
     for path in _skill_files():
         for error in _check_file(path):
             label = (
-                path.relative_to(ASSETS) if path.is_relative_to(ASSETS) else path.relative_to(ROOT)
+                path.relative_to(ASSETS)
+                if _is_relative_to(path, ASSETS)
+                else path.relative_to(ROOT)
             )
             failures.append(f"{label}: {error}")
     assert not failures, "\n".join(failures)

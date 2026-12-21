@@ -5,6 +5,8 @@ extra wheels.  Logging never raises into the protocol path; an unusable log
 directory degrades to stderr and an empty ``LogDir()``/``LogFile()``.
 """
 
+from __future__ import annotations
+
 import contextlib
 import hashlib
 import json

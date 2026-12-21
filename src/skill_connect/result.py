@@ -1,7 +1,9 @@
 """Result and session metadata returned by the client."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any
 
 from . import protocol
 from ._runtime import normalize_code
@@ -48,7 +50,7 @@ class Result:
     def ok(self) -> bool:
         return self.status == protocol.STATUS_OK
 
-    def raise_for_status(self) -> Self:
+    def raise_for_status(self) -> Result:
         if self.ok:
             return self
         if self.status == protocol.STATUS_BUSY:
@@ -84,9 +86,9 @@ class SessionInfo:
     agent_version: str = ""
     # sessions() 返回时绑定所属 Client，用于直接取得实例句柄；
     # 参与比较会破坏两处独立查询的相等性，repr 里也不展示实现细节。
-    _client: "Client | None" = field(default=None, repr=False, compare=False)
+    _client: Client | None = field(default=None, repr=False, compare=False)
 
-    def instance(self) -> "Instance":
+    def instance(self) -> Instance:
         """返回该会话对应的实例；等价于 ``client.instance(session.code)``。"""
 
         if self._client is None:

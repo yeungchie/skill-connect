@@ -1,9 +1,11 @@
 """Live SKILL list view and list location descriptors."""
 
+from __future__ import annotations
+
 import operator
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any, Self
+from typing import Any, Sequence
 
 from .._interfaces import InstanceLike
 from ..errors import ListIndexError, ListValueError, ProtocolError
@@ -45,32 +47,32 @@ class ListLocation:
     name: str = ""
     table_ref: str = ""
     key: Any = None
-    parent: "ListLocation | None" = None
+    parent: ListLocation | None = None
     parent_ref: str = ""
     index: int = 0
 
     @classmethod
-    def variable(cls, namespace: str, name: str) -> "ListLocation":
+    def variable(cls, namespace: str, name: str) -> ListLocation:
         return cls(kind="variable", namespace=namespace, name=name)
 
     @classmethod
-    def table(cls, table_ref: str, key: Any) -> "ListLocation":
+    def table(cls, table_ref: str, key: Any) -> ListLocation:
         return cls(kind="table", table_ref=table_ref, key=key)
 
     @classmethod
-    def plist(cls, namespace: str, symbol: str, key: Any) -> "ListLocation":
+    def plist(cls, namespace: str, symbol: str, key: Any) -> ListLocation:
         return cls(kind="plist", namespace=namespace, name=symbol, key=key)
 
     @classmethod
-    def dpl(cls, namespace: str, symbol: str, key: Any) -> "ListLocation":
+    def dpl(cls, namespace: str, symbol: str, key: Any) -> ListLocation:
         return cls(kind="dpl", namespace=namespace, name=symbol, key=key)
 
     @classmethod
-    def attr(cls, ref: str, name: str, *, db: bool = False) -> "ListLocation":
+    def attr(cls, ref: str, name: str, *, db: bool = False) -> ListLocation:
         return cls(kind="db" if db else "attr", table_ref=ref, name=name)
 
     @classmethod
-    def at_index(cls, parent: "SkillList", index: int) -> "ListLocation":
+    def at_index(cls, parent: SkillList, index: int) -> ListLocation:
         if parent._location is not None:
             return cls(kind="index", parent=parent._location, index=index)
         return cls(kind="index", parent_ref=parent._ref_id or "", index=index)
@@ -163,11 +165,11 @@ class SkillList(Sequence[Any]):
             response_timeout=response_timeout,
         )
 
-    def _set_location(self, location: ListLocation) -> Self:
+    def _set_location(self, location: ListLocation) -> SkillList:
         object.__setattr__(self, "_location", location)
         return self
 
-    def _set_parent(self, parent: Any) -> Self:
+    def _set_parent(self, parent: Any) -> SkillList:
         # 子列表持有父对象，防止父 ref 先被回收导致嵌套位置失效。
         object.__setattr__(self, "_parent", parent)
         return self
@@ -193,7 +195,7 @@ class SkillList(Sequence[Any]):
         object.__setattr__(self, "_finalizer", None)
         self._instance._release(ref_id, flush=True)
 
-    def __enter__(self) -> Self:
+    def __enter__(self) -> SkillList:
         return self
 
     def __exit__(self, *exc: object) -> None:
@@ -357,11 +359,11 @@ class SkillList(Sequence[Any]):
     def __rmul__(self, count: int) -> list[Any]:
         return self.copy() * count
 
-    def __iadd__(self, other: Any) -> Self:
+    def __iadd__(self, other: Any) -> SkillList:
         self.extend(other)
         return self
 
-    def __imul__(self, count: int) -> Self:
+    def __imul__(self, count: int) -> SkillList:
         items = self.copy() * count
         try:
             self._live_op("list_setslice", (None, None, 1, items))

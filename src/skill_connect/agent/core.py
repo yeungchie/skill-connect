@@ -7,6 +7,8 @@ This module intentionally imports only the standard library so it can run
 directly from the package (or a source checkout) without extra wheels.
 """
 
+from __future__ import annotations
+
 import argparse
 import contextlib
 import json
@@ -27,6 +29,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from .. import _runtime, protocol, server_config, server_log
+from .._compat import BooleanOptionalAction
 from ..i18n import (
     add_language_options,
     detect_language,
@@ -222,7 +225,7 @@ def _mkdir(path: Path, root: Path) -> bool:
 
 @dataclass
 class Job:
-    session: "Session"
+    session: Session
     message: dict[str, Any]
     received_at: float
     received_mono: float
@@ -371,7 +374,7 @@ class CiwChannel:
 class Session:
     """One connected Bridge (or local client)."""
 
-    def __init__(self, agent: "Agent", conn: socket.socket, session_id: str) -> None:
+    def __init__(self, agent: Agent, conn: socket.socket, session_id: str) -> None:
         self.agent = agent
         self.conn = conn
         self.session_id = session_id
@@ -1792,7 +1795,7 @@ def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--log-code",
-        action=argparse.BooleanOptionalAction,
+        action=BooleanOptionalAction,
         default=None,
         help=strings["agent_log_code"],
     )

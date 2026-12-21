@@ -222,7 +222,7 @@ procedure(_AbsPath(t_path "t")  ; -> str
     ; **返回**
     ;   (str) - 可直接传给 subprocess 的绝对路径
     ; absolute 而不是 resolve：保留用户给出的符号链接路径（例如
-    ; ~/.skill-connect/server/run-agent.sh 需要让脚本自己看到这一层链接）。
+    ; ~/.skill-connect/server/bash/run-agent.sh 需要让脚本自己看到这一层链接）。
     ycPathLib::Path(t_path)->expandUser()->absolute()->str()
 )
 
@@ -251,7 +251,12 @@ procedure(_Start(l_args "l")  ; -> AsyncJob
     )
     _ycSkillConnectJob->callback->stderrLine = lambda((g_job g_line "gg")
         when(eq(g_job _ycSkillConnectJob)
-            printf("[skill-connect] agent: %s\n" g_line)
+            fprintf(errport "[skill-connect] agent: %s"
+                if(pcreExecute(#.pcreCompile("\\n\\z") g_line)
+                    g_line
+                    strcat(g_line "\n")
+                )
+            )
         )
     )
     _ycSkillConnectJob->callback->post = lambda((g_job g_data "gg")
@@ -302,8 +307,8 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
             error("ycSkillConnect::Start: transport must be \"unix\"")
         )
         when(code
-            bare = pcreReplace(pcreCompile("-") code "" 0)
-            unless(pcreMatchp("^[A-Za-z0-9]{4,16}$" bare)
+            bare = pcreReplace(#.pcreCompile("-") code "" 0)
+            unless(pcreExecute(#.pcreCompile("^[A-Za-z0-9]{4,16}$") bare)
                 error("ycSkillConnect::Start: code must be 4-16 letters or digits (hyphens allowed)")
             )
         )
@@ -496,8 +501,8 @@ let((script_path)
     then
         script_path = _AbsPath(script_path)
     else
-        ; src/bootstrap.il -> src -> skill -> assets，run-agent.sh 与 skill/ 同级。
-        script_path = _ycSkillConnectFile->parent()->parent()->parent()->join("run-agent.sh")->str()
+        ; src/bootstrap.il -> src -> skill -> assets，默认脚本位于 bash/run-agent.sh。
+        script_path = _ycSkillConnectFile->parent()->parent()->parent()->join("bash")->join("run-agent.sh")->str()
     )
     _ycSkillConnectScript = script_path
 )

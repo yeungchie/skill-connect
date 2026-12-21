@@ -1,5 +1,7 @@
 """Optional Paramiko transport for password authentication."""
 
+from __future__ import annotations
+
 import collections
 import contextlib
 import importlib
@@ -19,7 +21,7 @@ from ._pump import ReaderPump
 from ._target import validate_destination
 from .ssh import _validate_server_alive
 
-DEFAULT_REMOTE_COMMAND = "sh ~/.skill-connect/server/run-bridge.sh"
+DEFAULT_REMOTE_COMMAND = "sh ~/.skill-connect/server/bash/run-bridge.sh"
 
 
 @dataclass(frozen=True)

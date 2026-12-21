@@ -1,5 +1,7 @@
 """本机 Client：直接访问本机 runtime 中的 Agent。"""
 
+from __future__ import annotations
+
 import os
 
 from .client import Client

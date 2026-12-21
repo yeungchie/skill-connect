@@ -1,5 +1,7 @@
 """Client transports."""
 
+from __future__ import annotations
+
 import queue
 from typing import Any, Protocol
 

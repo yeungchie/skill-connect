@@ -1,7 +1,9 @@
 """Live symbol plist views."""
 
+from __future__ import annotations
+
 from collections.abc import Iterator
-from typing import Any, Self
+from typing import Any
 
 from .._interfaces import InstanceLike
 from ._common import DEFAULT_NAMESPACE, _as_symbol, _bound_name
@@ -29,7 +31,7 @@ class SkillPlist:
         instance: InstanceLike,
         symbol: Any,
         namespace: str | None = None,
-    ) -> Self:
+    ) -> SkillPlist:
         name = _bound_name(symbol)
         chosen_namespace = namespace if namespace is not None else DEFAULT_NAMESPACE
         chosen_namespace = chosen_namespace or DEFAULT_NAMESPACE
@@ -53,7 +55,7 @@ class SkillPlist:
                 value._set_location(ListLocation.plist(self._namespace, self._symbol, key))
         return entries
 
-    def _refresh(self) -> Self:
+    def _refresh(self) -> SkillPlist:
         return self
 
     def __getattr__(self, name: str) -> Any:

@@ -4,6 +4,8 @@ It speaks the Agent <-> CIW line protocol and evaluates a deliberately small
 arithmetic subset; it is not a SKILL interpreter.
 """
 
+from __future__ import annotations
+
 import ast
 import json
 import threading

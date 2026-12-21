@@ -1,5 +1,7 @@
 """Instance handle: requests, wire assembly and argument upload."""
 
+from __future__ import annotations
+
 import contextlib
 import json
 import queue
@@ -7,7 +9,7 @@ import secrets
 import threading
 import time
 from collections.abc import Iterator, Sequence
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any
 
 from . import protocol
 from ._runtime import normalize_code
@@ -46,7 +48,7 @@ _RELEASE_BATCH_SIZE = 256
 
 
 class Instance:
-    def __init__(self, client: "Client", code: str, label: str | None = None) -> None:
+    def __init__(self, client: Client, code: str, label: str | None = None) -> None:
         self.client = client
         self.code = normalize_code(code)
         self.display = protocol.display_code(self.code)
@@ -459,7 +461,7 @@ class Instance:
             transport.release(arg_id)
         return {"$arg": arg_id, "kind": kind}
 
-    def _wait_arg(self, arg_id: str, seq: int, replies: "queue.Queue[Any]") -> None:
+    def _wait_arg(self, arg_id: str, seq: int, replies: queue.Queue[Any]) -> None:
         deadline = time.monotonic() + 30.0
         while True:
             remaining = deadline - time.monotonic()
@@ -496,7 +498,7 @@ class Instance:
         result.raise_for_status()
         return result.value
 
-    def __enter__(self) -> Self:
+    def __enter__(self) -> Instance:
         return self
 
     def __exit__(self, *exc: object) -> None:

@@ -134,13 +134,13 @@ def test_install_output_shows_entrypoint_and_load_line(
             "protocol": 1,
             "entrypoint": "/home/B/.skill-connect/server/run-python.sh",
             "interpreter": ["/opt/python3.12"],
-            "toml": "/home/B/.skill-connect/server/server.toml",
+            "toml": "/home/B/.skill-connect/server/config.toml",
             "toml_created": False,
             "links": {
-                "run-agent.sh": "/checkout/assets/run-agent.sh",
-                "run-bridge.sh": "/checkout/assets/run-bridge.sh",
+                "bash": "/checkout/assets/bash",
+                "skill": "/checkout/assets/skill",
             },
-            "load": 'SKILL: load("/checkout/assets/skill/load.il")',
+            "load": 'SKILL: load("/home/B/.skill-connect/server/skill/load.il")',
         },
     )
     assert install_module.main(["install"]) == 0
@@ -149,16 +149,26 @@ def test_install_output_shows_entrypoint_and_load_line(
     assert lines[1] == (
         "entrypoint: /home/B/.skill-connect/server/run-python.sh -> /opt/python3.12"
     )
-    assert lines[2] == "run-agent.sh: /checkout/assets/run-agent.sh"
-    assert lines[3] == "run-bridge.sh: /checkout/assets/run-bridge.sh"
-    assert lines[4] == 'SKILL: load("/checkout/assets/skill/load.il")'
+    assert lines[2] == "bash: /checkout/assets/bash"
+    assert lines[3] == "skill: /checkout/assets/skill"
+    assert lines[4] == 'SKILL: load("/home/B/.skill-connect/server/skill/load.il")'
 
 
 def test_path_command_prints_load_line(capsys: pytest.CaptureFixture[str]) -> None:
     assert install_module.main(["path"]) == 0
     line = capsys.readouterr().out.strip()
-    assert line == install_module.load_line()
-    assert str(ASSETS / "skill" / "load.il") in line
+    assert line == install_module.load_line(Path("~/.skill-connect"))
+    assert "server" in line
+    assert "skill" in line
+
+
+def test_path_command_honors_prefix(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    assert install_module.main(["path", "--prefix", str(tmp_path)]) == 0
+    line = capsys.readouterr().out.strip()
+    assert line == install_module.load_line(tmp_path)
 
 
 def test_status_reports_missing_entrypoint(tmp_path: Path) -> None:
@@ -178,18 +188,19 @@ def test_status_reads_entrypoint_config_and_links(tmp_path: Path) -> None:
         'exec /opt/python3.12 "$@"\n',
         encoding="utf-8",
     )
-    (server / "server.toml").write_text(
+    (server / "config.toml").write_text(
         '[server]\nlog_level = "debug"\n',
         encoding="utf-8",
     )
-    (server / "run-agent.sh").write_text("placeholder\n", encoding="utf-8")
+    (server / "bash").mkdir()
     info = status(prefix)
     assert info["interpreter"] == "/opt/python3.12"
     # 旧版入口没有禁用语句，状态应如实报告为“允许缓存”。
     assert info["bytecode_cache"] is True
     assert info["config"] == {"log_level": "debug"}
-    assert info["links"]["run-agent.sh"].endswith("(not a symlink)")
-    assert info["links"]["run-bridge.sh"] == "missing"
+    assert info["links"]["bash"].endswith("(not a symlink)")
+    assert info["links"]["skill"] == "missing"
+    assert info["load"] == install_module.load_line(prefix)
 
 
 def test_status_reports_disabled_bytecode_cache(tmp_path: Path) -> None:
@@ -208,7 +219,7 @@ def test_status_reports_disabled_bytecode_cache(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="server-side symlinks are Linux-only")
-def test_install_creates_entrypoint_links_and_toml(tmp_path: Path) -> None:
+def test_install_creates_entrypoint_links_and_config(tmp_path: Path) -> None:
     prefix = tmp_path / ".skill-connect"
     result = install_module.install(
         prefix=prefix,
@@ -221,24 +232,25 @@ def test_install_creates_entrypoint_links_and_toml(tmp_path: Path) -> None:
     text = entrypoint.read_text(encoding="utf-8")
     assert "exec " in text
     assert "export PYTHONDONTWRITEBYTECODE=1" in text
-    assert (server / "server.toml").is_file()
-    toml_text = (server / "server.toml").read_text(encoding="utf-8")
+    assert (server / "config.toml").is_file()
+    toml_text = (server / "config.toml").read_text(encoding="utf-8")
     assert str(prefix / "logs") in toml_text
     assert "runtime_dir =" in toml_text
-    for name in ("run-agent.sh", "run-bridge.sh"):
+    for name in ("bash", "skill"):
         link = server / name
         assert link.is_symlink()
         assert Path(os.readlink(link)) == (ASSETS / name).resolve()
     assert result["toml_created"] is True
+    assert result["load"] == install_module.load_line(prefix)
     assert entrypoint.stat().st_mode & 0o777 == 0o750
 
 
 @pytest.mark.skipif(os.name == "nt", reason="server-side symlinks are Linux-only")
-def test_install_keeps_existing_server_toml(tmp_path: Path) -> None:
+def test_install_keeps_existing_config(tmp_path: Path) -> None:
     prefix = tmp_path / ".skill-connect"
     server = prefix / "server"
     server.mkdir(parents=True)
-    toml_path = server / "server.toml"
+    toml_path = server / "config.toml"
     toml_path.write_text('[server]\nlog_level = "warning"\n', encoding="utf-8")
     result = install_module.install(
         prefix=prefix,

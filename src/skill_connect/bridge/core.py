@@ -4,6 +4,8 @@ One Bridge per SSH session. It handles HELLO/LIST itself and forwards every
 other frame to the Agent that owns the requested instance.
 """
 
+from __future__ import annotations
+
 import argparse
 import contextlib
 import os
@@ -17,6 +19,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from .. import _runtime, protocol, server_config, server_log
+from .._compat import BooleanOptionalAction
 from ..i18n import (
     add_language_options,
     detect_language,
@@ -633,7 +636,7 @@ def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--log-code",
-        action=argparse.BooleanOptionalAction,
+        action=BooleanOptionalAction,
         default=None,
         help=strings["bridge_log_code"],
     )

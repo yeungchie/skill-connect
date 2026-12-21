@@ -1,5 +1,7 @@
 """Shared helpers for live SKILL value views."""
 
+from __future__ import annotations
+
 import contextlib
 import weakref
 from contextlib import AbstractContextManager, nullcontext
@@ -9,7 +11,7 @@ from .._interfaces import InstanceLike
 from .wire import Symbol
 
 
-def _finalize_release(owner: Any, instance: Any, ref_id: str) -> "weakref.finalize | None":
+def _finalize_release(owner: Any, instance: Any, ref_id: str) -> weakref.finalize | None:
     """为活引用注册释放回调；不支持弱引用的测试替身跳过。"""
 
     try:
@@ -19,7 +21,7 @@ def _finalize_release(owner: Any, instance: Any, ref_id: str) -> "weakref.finali
     return weakref.finalize(owner, _release_ref, instance_ref, ref_id)
 
 
-def _release_ref(instance_ref: "weakref.ReferenceType[Any]", ref_id: str) -> None:
+def _release_ref(instance_ref: weakref.ReferenceType[Any], ref_id: str) -> None:
     instance = instance_ref()
     if instance is None:
         return

@@ -1,4 +1,8 @@
+from __future__ import annotations
+
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -734,50 +738,71 @@ def test_cli_busy_without_config_uses_host_and_code(
     assert seen["closed"] is True
 
 
-def test_cli_status_live_without_config(
+def test_cli_status_shows_local_config_without_network(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from skill_connect import client as client_module
-
-    class FakeClient:
-        @property
-        def sessions(self) -> tuple[SessionInfo, ...]:
-            return (SessionInfo(code="ABCD2345", label="main#1"),)
-
-        def close(self) -> None:
-            pass
-
+    assert main(["init", str(tmp_path), "--ssh-alias", "eda-01", "--user", "B"]) == 0
+    path = tmp_path / CONFIG_NAME
+    assert main(["--config", str(path), "config", "instance", "use", "ABCD-2345"]) == 0
     monkeypatch.setattr(
-        client_module.Client,
-        "by_ssh_alias",
-        staticmethod(lambda ssh_alias, **kwargs: FakeClient()),
+        cli,
+        "_resolve_client",
+        lambda args: (_ for _ in ()).throw(AssertionError("status must not connect")),
     )
+    capsys.readouterr()
 
+    assert main(["--config", str(path), "status"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"config: {path}",
+        "profile: default",
+        "host: eda-01",
+        "user: B",
+        "instance: ABCD-2345",
+    ]
+
+
+def test_cli_status_json_uses_profile_override(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["init", str(tmp_path), "--ssh-alias", "eda-01", "--user", "B"]) == 0
+    path = tmp_path / CONFIG_NAME
     assert (
         main(
             [
-                "status",
-                "--live",
-                "--ssh-alias",
-                "eda7",
+                "--config",
+                str(path),
+                "config",
+                "profile",
+                "add",
+                "other",
+                "--host",
+                "192.0.2.10",
                 "--user",
-                "yeung",
-                "--code",
-                "ABCD2345",
-                "--json",
+                "C",
             ]
         )
         == 0
     )
+    assert main(["--config", str(path), "config", "instance", "use", "ABCD-2345"]) == 0
+    capsys.readouterr()
+
+    assert main(["--config", str(path), "--profile", "other", "status", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["config"] == ""
-    assert payload["profile"] == ""
-    assert payload["host"] == "eda7"
-    assert payload["user"] == "yeung"
-    assert payload["instance"] == "ABCD2345"
-    assert payload["live"] == "alive"
-    assert payload["selected"] is True
+    assert payload == {
+        "config": str(path),
+        "profile": "other",
+        "host": "192.0.2.10",
+        "user": "C",
+        "instance": "ABCD-2345",
+    }
+
+
+def test_cli_status_reports_missing_config(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--config", "does-not-exist.toml", "status"]) == 1
+    assert capsys.readouterr().out == f"{CONFIG_NAME}: not found\n"
 
 
 def test_cli_user_without_explicit_target_is_rejected(
@@ -841,38 +866,192 @@ def test_cli_sessions_json_omits_private_client(
     assert "_client" not in payload[0]
 
 
-@pytest.mark.parametrize(
-    ("sessions_result", "expected_live", "expected_status"),
-    [
-        ([SessionInfo(code="ABCD2345")], "alive", 0),
-        ([SessionInfo(code="ZZZZ9999")], "missing", 0),
-        (RuntimeError("connection refused"), "unreachable", 1),
-    ],
-)
-def test_cli_status_live(
+def _prepare_run_config(tmp_path: Path) -> Path:
+    assert main(["init", str(tmp_path), "--local"]) == 0
+    return tmp_path / CONFIG_NAME
+
+
+def test_cli_run_executes_command_and_returns_exit_code(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    sessions_result: object,
-    expected_live: str,
-    expected_status: int,
 ) -> None:
-    assert main(["init", str(tmp_path), "--local"]) == 0
-    path = tmp_path / CONFIG_NAME
-    assert main(["--config", str(path), "config", "instance", "use", "ABCD2345"]) == 0
+    path = _prepare_run_config(tmp_path)
+    calls: dict[str, object] = {}
 
     class FakeClient:
-        @property
-        def sessions(self) -> tuple[SessionInfo, ...]:
-            if isinstance(sessions_result, Exception):
-                raise sessions_result
-            return tuple(sessions_result)  # type: ignore[arg-type]
+        def run(self, args: object, **kwargs: object) -> subprocess.CompletedProcess:
+            calls["args"] = args
+            calls["kwargs"] = kwargs
+            return subprocess.CompletedProcess(args, 7, b"out\n", b"err\n")
+
+        def close(self) -> None:
+            calls["closed"] = True
+
+    monkeypatch.setattr(cli, "_make_client", lambda config, profile: FakeClient())
+    capsys.readouterr()
+
+    assert main(["--config", str(path), "run", "echo", "-n", "hi"]) == 7
+    captured = capsys.readouterr()
+    assert captured.out == "out\n"
+    assert captured.err == "err\n"
+    assert calls["args"] == ["echo", "-n", "hi"]
+    assert calls["kwargs"] == {
+        "timeout": None,
+        "text": None,
+        "encoding": None,
+        "errors": None,
+        "cwd": None,
+        "shell": False,
+    }
+    assert calls["closed"] is True
+
+
+def test_cli_run_shell_and_text_options(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = _prepare_run_config(tmp_path)
+    calls: dict[str, object] = {}
+
+    class FakeClient:
+        def run(self, args: object, **kwargs: object) -> subprocess.CompletedProcess:
+            calls["args"] = args
+            calls["kwargs"] = kwargs
+            return subprocess.CompletedProcess(args, 0, "ok\n", "warn\n")
 
         def close(self) -> None:
             pass
 
     monkeypatch.setattr(cli, "_make_client", lambda config, profile: FakeClient())
+    capsys.readouterr()
 
-    assert main(["--config", str(path), "status", "--live", "--json"]) == expected_status
-    payload = json.loads(capsys.readouterr().out.splitlines()[-1])
-    assert payload["live"] == expected_live
+    assert (
+        main(
+            [
+                "--config",
+                str(path),
+                "run",
+                "--shell",
+                "--text",
+                "--timeout",
+                "2.5",
+                "--encoding",
+                "utf-8",
+                "--errors",
+                "replace",
+                "--cwd",
+                "/tmp",
+                "--",
+                "echo hi",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert captured.out == "ok\n"
+    assert captured.err == "warn\n"
+    assert calls["args"] == "echo hi"
+    assert calls["kwargs"] == {
+        "timeout": 2.5,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "cwd": "/tmp",
+        "shell": True,
+    }
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["run"], "run requires a command"),
+        (["run", "--shell", "echo", "hi"], "--shell expects a single command string"),
+    ],
+)
+def test_cli_run_validates_command(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+    message: str,
+) -> None:
+    path = _prepare_run_config(tmp_path)
+    monkeypatch.setattr(
+        cli,
+        "_make_client",
+        lambda config, profile: (_ for _ in ()).throw(
+            AssertionError("client should not be created")
+        ),
+    )
+    capsys.readouterr()
+
+    assert main(["--config", str(path), *argv]) == 2
+    assert message in capsys.readouterr().err
+
+
+def test_cli_run_timeout_preserves_partial_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = _prepare_run_config(tmp_path)
+
+    class FakeClient:
+        def run(self, args: object, **kwargs: object) -> subprocess.CompletedProcess:
+            raise subprocess.TimeoutExpired(args, 1.5, output=b"partial", stderr=b"warning\n")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(cli, "_make_client", lambda config, profile: FakeClient())
+    capsys.readouterr()
+
+    assert main(["--config", str(path), "run", "--timeout", "1.5", "sleep", "10"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == "partial"
+    assert captured.err == "warning\nskill-connect: command timed out after 1.5 seconds\n"
+
+
+def test_cli_run_reports_start_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = _prepare_run_config(tmp_path)
+
+    class FakeClient:
+        def run(self, args: object, **kwargs: object) -> subprocess.CompletedProcess:
+            raise FileNotFoundError(2, "No such file or directory", "missing")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(cli, "_make_client", lambda config, profile: FakeClient())
+    capsys.readouterr()
+
+    assert main(["--config", str(path), "run", "missing"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "skill-connect:" in captured.err
+    assert "missing" in captured.err
+
+
+def test_cli_run_local_process_passes_output_and_exit_code(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = _prepare_run_config(tmp_path)
+    capsys.readouterr()
+
+    code = (
+        "import sys; "
+        "sys.stdout.buffer.write(b'ok\\n'); "
+        "sys.stderr.buffer.write(b'bad\\n'); "
+        "sys.exit(3)"
+    )
+    assert main(["--config", str(path), "run", sys.executable, "-c", code]) == 3
+    captured = capsys.readouterr()
+    assert captured.out == "ok\n"
+    assert captured.err == "bad\n"

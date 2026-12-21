@@ -1,5 +1,7 @@
 """远程 Client：通过一条 SSH/Bridge 访问服务端实例。"""
 
+from __future__ import annotations
+
 import contextlib
 from collections.abc import Sequence
 from typing import Any

@@ -4,7 +4,8 @@
 客户端通过 SSH 或本机直连访问服务端用户，Bridge 把 SKILL 请求转发到该用户某个
 CIW 里的 Agent，由 SKILL 执行并返回活引用。
 
-服务端运行期只依赖 Python 3.12+ 标准库；客户端第三方依赖在 `full` extra 中。
+服务端运行期要求 Python 3.8+；Python 3.8–3.10 通过 `tomli` 读取 TOML，3.11+ 只依赖标准库。
+客户端第三方依赖在 `full` extra 中。
 服务端要求 Virtuoso 侧已加载 `skill-oo`；`load.il` 会检查它提供的依赖模块，缺少时直接报错。
 
 ![skill-connect 架构图](docs/img/architecture.svg)
@@ -17,30 +18,32 @@ CIW 里的 Agent，由 SKILL 执行并返回活引用。
 python -m pip install --user skill-connect
 python -m skill_connect.server install \
   --prefix ~/.skill-connect \
-  --python /path/to/python3.12
+  --python /path/to/python3.8
 ```
 
-`--python 3.12` 通过 uv 解析版本；`--uv-python 3.12` 让运行期改用
-`uv run --no-project --python 3.12 python`。`skill-connect-server install ...`
+`--python 3.8` 通过 uv 解析版本；`--uv-python 3.8` 让运行期改用
+`uv run --no-project --python 3.8 python`。`skill-connect-server install ...`
 与 `python -m skill_connect.server install ...` 等价。
 
 如果安装器本身无法在旧 Python 上启动：
 
 ```bash
-uv run --no-project --with skill-connect --python 3.12 \
+uv run --no-project --with skill-connect --python 3.8 \
   python -m skill_connect.server install --prefix ~/.skill-connect
 ```
 
 在目标 CIW 中加载并启动：
 
 ```lisp
-load("/path/to/skill-connect/src/skill_connect/assets/skill/load.il")
+load("/home/you/.skill-connect/server/skill/load.il")
 ycSkillConnect::Start()
 ```
 
-`skill-connect-server path` 打印可直接复制的 `load()` 行。`load.il` 只加载定义，
-不会自动启动 Agent。交互式 CIW 由事件循环自动泵 IPC 回调；`dbAccess` 等无头解释器
-需要显式调用 `Serve`：
+`skill-connect-server path` 打印可直接复制的 `load()` 行（自定义 `--prefix` 时加
+`--prefix <path>`）。安装器会在 `server/` 下创建 `skill` 和 `bash` 软链接，分别指向
+当前源码的 `assets/skill` 与 `assets/bash`，因此 `load()` 不需要写出源码路径。
+`load.il` 只加载定义，不会自动启动 Agent。交互式 CIW 由事件循环自动泵 IPC 回调；
+`dbAccess` 等无头解释器需要显式调用 `Serve`：
 
 ```lisp
 ycSkillConnect::Start()
@@ -224,7 +227,7 @@ cfg["count"] = 3
 skill-connect sessions
 skill-connect config instance use 7K4M-2XQ9
 skill-connect busy
-skill-connect status --live
+skill-connect status
 ```
 
 `skill-connect.toml` 只是提供默认值的可选配置；不创建配置文件时，也可以通过
@@ -235,12 +238,23 @@ skill-connect sessions --ssh-alias eda-01 --user virtuoso-user
 skill-connect exec --ssh-alias eda-01 --user virtuoso-user --code 7K4M-2XQ9 '1 + 2'
 skill-connect exec --host 192.0.2.10 --user virtuoso-user --label 'main#123' --verbose '1 + 2'
 skill-connect busy --ssh-alias eda-01 --user virtuoso-user --code 7K4M-2XQ9
+skill-connect run --ssh-alias eda-01 --user virtuoso-user uname -a
+skill-connect run --ssh-alias eda-01 --user virtuoso-user -- bash -lc 'echo "$HOME"'
 ```
 
 `exec` 默认只输出结果本身；`--verbose` 分多行输出执行详情，`--json` 输出结构化详情
 JSON。`--ssh-alias` 与 `--host` 互斥，`--code` 与 `--label` 互斥；显式目标参数会绕过
 配置文件。`init` 创建配置；`config profile add|list|remove|use` 管理服务器档案，
 `config instance use|clear` 管理当前实例选择。
+
+`status` 只读取本地配置，显示生效的 profile、host、user 与实例选择，不连接服务器；
+实时实例列表使用 `sessions`，实例忙闲使用 `busy`。
+
+`run` 对应 `Client.run`，在目标机器上执行普通进程，不要求也不使用实例 code/label，
+不经过 Agent 或 Virtuoso 队列。参数默认按 argv 解释；需要 shell 语法时使用
+`--shell '命令字符串'`（Linux 上为服务端 `/bin/sh`），需要 Bash 时直接运行
+`bash -lc '...'`。stdout/stderr 原样输出，命令退出码作为 CLI 退出码；`--timeout`、
+`--cwd`、`--text`、`--encoding`、`--errors` 与 `Client.run` 同名语义一致。
 
 各 CLI 的帮助支持中英文自适应：只读取 `$LANG`，值以 `zh` 开头时显示中文，其他或
 未设置时显示英文；也可用互斥的 `--zh` / `--en` 强制指定，写在子命令前后均可。

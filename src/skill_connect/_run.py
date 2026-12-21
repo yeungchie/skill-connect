@@ -1,5 +1,7 @@
 """Shared helpers for ``Client.run`` and the Bridge run service."""
 
+from __future__ import annotations
+
 import base64
 import binascii
 import codecs
@@ -19,7 +21,10 @@ def default_encoding() -> str:
     # 与 subprocess._text_encoding() 保持一致：UTF-8 模式优先于 locale。
     if sys.flags.utf8_mode:
         return "utf-8"
-    return locale.getencoding()
+    getencoding = getattr(locale, "getencoding", None)
+    if getencoding is not None:
+        return getencoding()
+    return locale.getpreferredencoding(False)
 
 
 def is_text_mode(text: bool | None, encoding: str | None, errors: str | None) -> bool:

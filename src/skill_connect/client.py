@@ -1,5 +1,7 @@
 """Python client: connection lifecycle, sessions and instance binding."""
 
+from __future__ import annotations
+
 import math
 import os
 import queue
@@ -10,7 +12,7 @@ import warnings
 import weakref
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn, Self
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from . import _run, protocol
 from ._runtime import normalize_code, process_alive
@@ -139,7 +141,7 @@ class Client:
         runtime: str | os.PathLike[str] | None = None,
         inline: int | None = None,
         chunk: int | None = None,
-    ) -> "LocalClient":
+    ) -> LocalClient:
         """本机模式：直接访问同一台机器上的 Agent，不建立 SSH 连接。"""
         from .local_client import LocalClient
 
@@ -166,7 +168,7 @@ class Client:
         host_key_policy: str = "reject",
         inline: int | None = None,
         chunk: int | None = None,
-    ) -> "RemoteClient":
+    ) -> RemoteClient:
         """按 ``~/.ssh/config`` 中的 Host 别名配置远程目标；构造时不建连。"""
         from .remote_client import RemoteClient
 
@@ -203,7 +205,7 @@ class Client:
         host_key_policy: str = "reject",
         inline: int | None = None,
         chunk: int | None = None,
-    ) -> "RemoteClient":
+    ) -> RemoteClient:
         """按字面主机名或 IP 配置远程目标，不把它当 ssh 别名解析；构造时不建连。"""
         from .remote_client import RemoteClient
 
@@ -230,7 +232,7 @@ class Client:
         *,
         inline: int | None = None,
         chunk: int | None = None,
-    ) -> "RemoteClient":
+    ) -> RemoteClient:
         """内部/测试用：注入已经建立的 transport，不再创建新连接。"""
         from .remote_client import RemoteClient
 
@@ -396,7 +398,7 @@ class Client:
                 self._local[key] = transport
             return transport
 
-    def _transport_for_instance(self, instance: "Instance") -> Transport:
+    def _transport_for_instance(self, instance: Instance) -> Transport:
         transport = self._transport_for(instance.code)
         instance._transport_obj = transport
         instance._session_id = self._session_id
@@ -408,7 +410,7 @@ class Client:
                 self._local.pop(code, None)
         transport.close()
 
-    def _abandon_instance(self, instance: "Instance") -> None:
+    def _abandon_instance(self, instance: Instance) -> None:
         """实例已确认不可用：只摘除该实例，不关闭 Client。
 
         本地模式下还会关闭它自己的 socket；远程模式共享 SSH，不能在这里关闭。
@@ -425,21 +427,21 @@ class Client:
         with instance._release_lock:
             instance._releases.clear()
 
-    def _detach_instance(self, instance: "Instance") -> None:
+    def _detach_instance(self, instance: Instance) -> None:
         """远程 Client 收到 Instance.close() 后的钩子；本机模式无操作。"""
 
-    def _register_instance(self, instance: "Instance") -> None:
+    def _register_instance(self, instance: Instance) -> None:
         with self._instances_lock:
             self._instances.add(instance)
         with self._bind_lock:
             self._active[instance.code] = instance
 
-    def _instance_snapshot(self) -> list["Instance"]:
+    def _instance_snapshot(self) -> list[Instance]:
         with self._instances_lock:
             return list(self._instances)
 
     @property
-    def active_instances(self) -> tuple["Instance", ...]:
+    def active_instances(self) -> tuple[Instance, ...]:
         """返回当前活跃 Instance 的不可变快照。"""
 
         with self._bind_lock:
@@ -746,7 +748,7 @@ class Client:
 
     def _wait_run_ready(
         self,
-        replies: "queue.Queue[Any]",
+        replies: queue.Queue[Any],
         *,
         request_id: str,
         timeout: float | None,
@@ -771,7 +773,7 @@ class Client:
 
     def _collect_run_reply(
         self,
-        replies: "queue.Queue[Any]",
+        replies: queue.Queue[Any],
         *,
         request_id: str,
         timeout: float | None,
@@ -951,7 +953,7 @@ class Client:
             session._client = self
         return tuple(sessions)
 
-    def instance(self, code: str | None = None, *, label: str | None = None) -> "Instance":
+    def instance(self, code: str | None = None, *, label: str | None = None) -> Instance:
         if code is None and label is None:
             raise TypeError("instance() needs code or label")
 
@@ -999,7 +1001,7 @@ class Client:
             f"client already has active instance {active.code!r}; close it before binding {code!r}"
         )
 
-    def _bind_session(self, session: SessionInfo) -> "Instance":
+    def _bind_session(self, session: SessionInfo) -> Instance:
         return Instance(self, session.code, label=session.label)
 
     # ---------- protocol helpers ----------
@@ -1034,7 +1036,7 @@ class Client:
         types: set[str],
         *,
         timeout: float,
-        instance: "Instance | None" = None,
+        instance: Instance | None = None,
     ) -> dict[str, Any]:
         """发送一条请求并等待指定回复；先注册路由，避免应答早到被投进默认队列。"""
 
@@ -1062,12 +1064,12 @@ class Client:
 
     def _wait_for(
         self,
-        replies: "queue.Queue[Any]",
+        replies: queue.Queue[Any],
         request_id: str,
         types: set[str],
         *,
         timeout: float,
-        instance: "Instance | None" = None,
+        instance: Instance | None = None,
     ) -> dict[str, Any]:
         deadline = time.monotonic() + timeout
         while True:
@@ -1089,10 +1091,10 @@ class Client:
 
     def _next_reply(
         self,
-        replies: "queue.Queue[Any]",
+        replies: queue.Queue[Any],
         timeout: float | None,
         *,
-        instance: "Instance | None" = None,
+        instance: Instance | None = None,
     ) -> dict[str, Any]:
         """从请求专属队列取一帧，并把超时/断开统一转成异常。"""
 
@@ -1163,7 +1165,7 @@ class Client:
             self._closed = True
             self._active.clear()
 
-    def __enter__(self) -> Self:
+    def __enter__(self) -> Client:
         return self
 
     def __exit__(self, *exc: object) -> None:

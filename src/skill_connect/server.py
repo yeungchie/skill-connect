@@ -1,9 +1,12 @@
-"""Configure the server-side entrypoint and shims under ``~/.skill-connect``.
+"""Configure the server-side entrypoint and linked assets under ``~/.skill-connect``.
 
 This command no longer copies code or manages versions.  It writes one
-generated ``run-python.sh`` entrypoint, creates ``server.toml`` on first use,
-and links the two static shims from the current checkout into ``server/``.
+generated ``run-python.sh`` entrypoint, creates ``config.toml`` on first use,
+and links the bash and SKILL asset directories from the current checkout into
+``server/``.
 """
+
+from __future__ import annotations
 
 import argparse
 import contextlib
@@ -13,13 +16,13 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import PROTOCOL_VERSION, _runtime
+from . import PROTOCOL_VERSION, _runtime, _toml
 from . import __version__ as VERSION
+from ._compat import write_text_lf
 from .i18n import (
     add_language_options,
     detect_language,
@@ -30,16 +33,19 @@ from .i18n import (
     strings_for,
 )
 
-MIN_PYTHON = (3, 12)
+MIN_PYTHON = (3, 8)
 ASSETS = Path(__file__).resolve().parent / "assets"
+DEFAULT_PREFIX = "~/.skill-connect"
 SERVER_DIR_NAME = "server"
 ENTRYPOINT_NAME = "run-python.sh"
-TOML_NAME = "server.toml"
-SHIM_NAMES = ("run-agent.sh", "run-bridge.sh")
+TOML_NAME = "config.toml"
+BASH_LINK_NAME = "bash"
+SKILL_LINK_NAME = "skill"
+LINK_NAMES = (BASH_LINK_NAME, SKILL_LINK_NAME)
 
 
 def _toml_template(prefix: Path, runtime_dir: Path) -> str:
-    """生成首份 ``server.toml``，路径直接使用当前用户的实际位置。"""
+    """生成首份 ``config.toml``，路径直接使用当前用户的实际位置。"""
 
     log_dir = prefix / "logs"
     return (
@@ -61,10 +67,10 @@ def _toml_template(prefix: Path, runtime_dir: Path) -> str:
 
 @dataclass(frozen=True)
 class Interpreter:
-    """A command prefix that runs Python 3.12+.
+    """A command prefix that runs Python 3.8+.
 
     ``argv`` is everything before the script path, so both a plain interpreter
-    and ``uv run --python 3.12 python`` fit the same shape.
+    and ``uv run --python 3.8 python`` fit the same shape.
     """
 
     argv: tuple[str, ...]
@@ -160,10 +166,10 @@ def _uv_runner(uv: str, spec: str) -> Interpreter:
 
 
 def resolve_interpreter(spec: str | None, *, uv_python: str | None = None) -> Interpreter:
-    """Resolve ``--python`` to a command that runs Python 3.12+.
+    """Resolve ``--python`` to a command that runs Python 3.8+.
 
     ``auto`` prefers the interpreter running the installer. A version such as
-    ``3.12`` or ``3.13`` is resolved through uv to an absolute interpreter path,
+    ``3.8`` or ``3.12`` is resolved through uv to an absolute interpreter path,
     so the generated entrypoint never needs a project environment.
     """
 
@@ -171,7 +177,7 @@ def resolve_interpreter(spec: str | None, *, uv_python: str | None = None) -> In
         if spec and spec != "auto":
             raise SystemExit("--python and --uv-python are mutually exclusive")
         if not re.fullmatch(r"[A-Za-z0-9._@+-]+", uv_python):
-            raise SystemExit(f"--uv-python expects a version such as 3.12, got {uv_python!r}")
+            raise SystemExit(f"--uv-python expects a version such as 3.8, got {uv_python!r}")
         uv = _find_uv()
         if uv is None:
             raise SystemExit(
@@ -199,14 +205,14 @@ def resolve_interpreter(spec: str | None, *, uv_python: str | None = None) -> In
             path = _uv_python(uv, spec)
             interpreter = Interpreter(argv=(path,), label=f"uv python {spec} ({path})")
         else:
-            # --python 是“解释器”而不是“命令”：像 `uv run --python=3.12`
+            # --python 是“解释器”而不是“命令”：像 `uv run --python=3.8`
             # 这样的前缀会写进 entrypoint，多一层进程且依赖运行时 uv，直接拒绝。
             if any(character.isspace() for character in spec):
                 raise SystemExit(
                     f"--python expects an interpreter path or version, not a command: {spec!r}; "
-                    "use --python 3.12, --uv-python 3.12, or run the installer itself "
+                    "use --python 3.8, --uv-python 3.8, or run the installer itself "
                     "with uv (`uv run --no-project --with skill-connect "
-                    "--python 3.12 python -m ...`)"
+                    "--python 3.8 python -m ...`)"
                 )
             interpreter = Interpreter(argv=(spec,), label=spec)
         version = _version_of(interpreter)
@@ -225,10 +231,10 @@ def resolve_interpreter(spec: str | None, *, uv_python: str | None = None) -> In
         raise SystemExit(
             f"the installer is running on Python {sys.version_info[0]}.{sys.version_info[1]}; "
             f"skill-connect needs {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+. "
-            "Pass --python /path/to/python3.12 (or install uv and pass --python 3.12)"
+            "Pass --python /path/to/python3.8 (or install uv and pass --python 3.8)"
         )
-    path = _uv_python(uv, "3.12")
-    fallback = Interpreter(argv=(path,), label=f"uv python 3.12 ({path})")
+    path = _uv_python(uv, "3.8")
+    fallback = Interpreter(argv=(path,), label=f"uv python 3.8 ({path})")
     version = _version_of(fallback)
     if version < MIN_PYTHON:
         raise SystemExit(f"{fallback.label} resolved to Python {version[0]}.{version[1]}")
@@ -270,14 +276,13 @@ def _write_entrypoint(
     mode: int,
     bytecode_cache: bool = False,
 ) -> None:
-    path.write_text(
+    write_text_lf(
+        path,
         _entrypoint_text(
             interpreter,
             group_read=group_read,
             bytecode_cache=bytecode_cache,
         ),
-        encoding="utf-8",
-        newline="\n",
     )
     _chmod(path, mode)
 
@@ -294,9 +299,11 @@ def _entrypoint_argv(text: str) -> list[str]:
     return []
 
 
-def _link_shim(source: Path, link: Path) -> Path:
-    if not source.is_file():
-        raise SystemExit(f"missing shim: {source}")
+def _link_asset(source: Path, link: Path) -> Path:
+    """把 server/ 下的入口链接到当前 checkout 的对应资产。"""
+
+    if not source.exists():
+        raise SystemExit(f"missing server asset: {source}")
     target = source.resolve()
     if link.is_symlink():
         try:
@@ -326,13 +333,14 @@ def _link_shim(source: Path, link: Path) -> Path:
 def _ensure_server_toml(path: Path, text: str, mode: int) -> bool:
     if path.exists():
         return False
-    path.write_text(text, encoding="utf-8", newline="\n")
+    write_text_lf(path, text)
     _chmod(path, mode)
     return True
 
 
-def load_line() -> str:
-    return f'SKILL: load("{ASSETS / "skill" / "load.il"}")'
+def load_line(prefix: Path) -> str:
+    path = prefix.expanduser().resolve() / SERVER_DIR_NAME / SKILL_LINK_NAME / "load.il"
+    return f'SKILL: load("{path}")'
 
 
 def install(
@@ -368,8 +376,8 @@ def install(
     )
 
     links: dict[str, str] = {}
-    for name in SHIM_NAMES:
-        links[name] = str(_link_shim(ASSETS / name, server_dir / name))
+    for name in LINK_NAMES:
+        links[name] = str(_link_asset(ASSETS / name, server_dir / name))
 
     return {
         "prefix": str(prefix),
@@ -382,14 +390,14 @@ def install(
         "toml": str(toml_path),
         "toml_created": toml_created,
         "links": links,
-        "load": load_line(),
+        "load": load_line(prefix),
     }
 
 
 def _read_server_table(path: Path) -> dict[str, Any]:
     try:
-        document = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+        document = _toml.loads(path.read_text(encoding="utf-8"))
+    except (OSError, _toml.TOMLDecodeError):
         return {}
     section = document.get("server")
     return section if isinstance(section, dict) else {}
@@ -405,7 +413,7 @@ def status(prefix: Path) -> dict[str, Any]:
     text = entrypoint.read_text(encoding="utf-8")
     argv = _entrypoint_argv(text)
     links: dict[str, str] = {}
-    for name in SHIM_NAMES:
+    for name in LINK_NAMES:
         link = server_dir / name
         if link.is_symlink():
             target = os.readlink(link)
@@ -429,7 +437,7 @@ def status(prefix: Path) -> dict[str, Any]:
         "toml": str(toml_path),
         "config": _read_server_table(toml_path) if toml_path.is_file() else {},
         "links": links,
-        "load": load_line(),
+        "load": load_line(prefix),
     }
 
 
@@ -467,7 +475,7 @@ def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
     )
     install_parser.add_argument(
         "--prefix",
-        default="~/.skill-connect",
+        default=DEFAULT_PREFIX,
         help=strings["server_prefix"],
     )
     install_parser.add_argument(
@@ -506,15 +514,20 @@ def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
     )
     status_parser.add_argument(
         "--prefix",
-        default="~/.skill-connect",
+        default=DEFAULT_PREFIX,
         help=strings["server_prefix"],
     )
 
-    add_subparser(
+    path_parser = add_subparser(
         sub,
         "path",
         help_key="server_path_help",
         description_key="server_path_description",
+    )
+    path_parser.add_argument(
+        "--prefix",
+        default=DEFAULT_PREFIX,
+        help=strings["server_prefix"],
     )
 
     add_language_options(parser, strings)
@@ -551,7 +564,7 @@ def main(argv: list[str] | None = None) -> int:
                 "optional authorized_keys hardening "
                 '(opt-in; do not apply to your normal login key): command="'
                 + result["prefix"]
-                + '/server/run-bridge.sh",no-pty,no-port-forwarding <public-key>'
+                + '/server/bash/run-bridge.sh",no-pty,no-port-forwarding <public-key>'
             )
         return 0
     if args.command == "status":
@@ -559,7 +572,7 @@ def main(argv: list[str] | None = None) -> int:
         for key in ("prefix", "version", "protocol", "entrypoint", "interpreter"):
             print(f"{key}: {info[key]}")
         print(f"bytecode_cache: {'enabled' if info['bytecode_cache'] else 'disabled'}")
-        print(f"server.toml: {info['toml']}")
+        print(f"config.toml: {info['toml']}")
         config = info["config"]
         if config:
             print("config: " + ", ".join(f"{key}={value}" for key, value in config.items()))
@@ -570,7 +583,7 @@ def main(argv: list[str] | None = None) -> int:
         print(info["load"])
         return 0
     if args.command == "path":
-        print(load_line())
+        print(load_line(Path(args.prefix)))
         return 0
     return 2
 

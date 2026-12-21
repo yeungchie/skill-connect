@@ -1,5 +1,7 @@
 """System OpenSSH transport."""
 
+from __future__ import annotations
+
 import collections
 import contextlib
 import os
@@ -15,7 +17,7 @@ from ..errors import ConnectionClosed, TransportError, WireError
 from ._pump import ReaderPump
 from ._target import validate_destination
 
-DEFAULT_REMOTE_COMMAND = "sh ~/.skill-connect/server/run-bridge.sh"
+DEFAULT_REMOTE_COMMAND = "sh ~/.skill-connect/server/bash/run-bridge.sh"
 _DEFAULT_SERVER_ALIVE_INTERVAL = 15
 _DEFAULT_SERVER_ALIVE_COUNT_MAX = 8
 _AUTH_FAILURE_MARKERS = (

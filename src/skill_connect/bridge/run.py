@@ -1,5 +1,7 @@
 """Bridge-side command execution for ``Client.run``."""
 
+from __future__ import annotations
+
 import contextlib
 import math
 import os

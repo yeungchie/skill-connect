@@ -1,4 +1,4 @@
-"""Read server-side defaults from ``~/.skill-connect/server/server.toml``.
+"""Read server-side defaults from ``~/.skill-connect/server/config.toml``.
 
 Agent and Bridge are started by the ``run-python.sh`` entrypoint, so the
 interpreter is already fixed before this module runs.  Everything here is
@@ -6,14 +6,17 @@ optional runtime configuration; a missing or broken file must not stop the
 server from working.
 """
 
+from __future__ import annotations
+
 import os
 import sys
-import tomllib
 from pathlib import Path
 from typing import Any
 
+from . import _toml
+
 DEFAULT_HOME = "~/.skill-connect"
-CONFIG_NAME = "server.toml"
+CONFIG_NAME = "config.toml"
 
 
 def home() -> Path:
@@ -43,8 +46,8 @@ def load(path: str | Path | None = None) -> dict[str, Any]:
         print(f"skill-connect: cannot read {target}: {exc}", file=sys.stderr)
         return {}
     try:
-        document = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
+        document = _toml.loads(text)
+    except _toml.TOMLDecodeError as exc:
         print(f"skill-connect: cannot parse {target}: {exc}", file=sys.stderr)
         return {}
     section = document.get("server")
@@ -52,7 +55,7 @@ def load(path: str | Path | None = None) -> dict[str, Any]:
 
 
 def pick(cli_value: Any, env_name: str, config_value: Any) -> Any:
-    """Resolve one setting as CLI > environment > ``server.toml``.
+    """Resolve one setting as CLI > environment > ``config.toml``.
 
     环境变量存在时返回 ``None``，让原有的 env/默认值解析逻辑继续生效。
     """

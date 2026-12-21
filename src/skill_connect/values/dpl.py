@@ -1,7 +1,9 @@
 """DPL (property list) views."""
 
+from __future__ import annotations
+
 from collections.abc import Iterator
-from typing import Any, Self
+from typing import Any
 
 from .._interfaces import InstanceLike
 from ._common import DEFAULT_NAMESPACE, _bound_name
@@ -29,7 +31,7 @@ class DPL:
         instance: InstanceLike,
         symbol: Any,
         namespace: str | None = None,
-    ) -> Self:
+    ) -> DPL:
         name = _bound_name(symbol)
         chosen_namespace = namespace if namespace is not None else DEFAULT_NAMESPACE
         chosen_namespace = chosen_namespace or DEFAULT_NAMESPACE

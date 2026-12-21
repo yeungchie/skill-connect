@@ -1,5 +1,7 @@
 """Local same-machine transport: connect straight to an Agent socket."""
 
+from __future__ import annotations
+
 import contextlib
 import json
 import queue

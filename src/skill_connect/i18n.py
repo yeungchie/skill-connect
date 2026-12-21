@@ -1,5 +1,7 @@
 """Help-text language detection and translations for skill-connect CLIs."""
 
+from __future__ import annotations
+
 import argparse
 import os
 import sys
@@ -49,10 +51,20 @@ TEXTS: dict[str, dict[str, str]] = {
         "client_exec_json": "print detailed result as JSON",
         "client_exec_verbose": "print detailed result information",
         "client_exec_output": "write the output to a file instead of stdout",
+        "client_command_run": "run a command on the selected server",
+        "client_run_description": "Run a command on the selected server.",
+        "client_run_command": "command and arguments to execute",
+        "client_run_timeout": "execution timeout in seconds (default: none)",
+        "client_run_shell": "execute a single command string through the server shell",
+        "client_run_text": "decode command output as text",
+        "client_run_encoding": "text encoding for command I/O (implies text mode)",
+        "client_run_errors": "text decoding error handler (implies text mode)",
+        "client_run_cwd": "working directory on the server",
         "client_trace": "print protocol trace frames to stderr",
         "client_command_status": "show config and selection",
-        "client_status_description": "Show the effective configuration and selected instance.",
-        "client_status_live": "query instance liveness",
+        "client_status_description": (
+            "Show the effective local configuration and selected instance."
+        ),
         "client_status_json": "print status as JSON",
         "client_command_busy": "query the selected instance",
         "client_busy_description": "Query whether the selected instance is busy.",
@@ -98,14 +110,14 @@ TEXTS: dict[str, dict[str, str]] = {
         # skill-connect-server
         "server_description": "Install or inspect the skill-connect server runtime.",
         "server_install_help": (
-            "write run-python.sh and link the server shims (no code is copied)"
+            "write run-python.sh and link the server assets and shims (no code is copied)"
         ),
         "server_install_description": (
-            "Write run-python.sh, create server.toml, and link the server shims."
+            "Write run-python.sh, create config.toml, and link the server assets and shims."
         ),
         "server_prefix": "installation root (default: ~/.skill-connect)",
         "server_python": (
-            "interpreter path, or a version such as 3.12 to resolve through uv (default: auto)"
+            "interpreter path, or a version such as 3.8 to resolve through uv (default: auto)"
         ),
         "server_uv_python": (
             "run agent/bridge through `uv run --no-project --python <version> python` "
@@ -122,10 +134,10 @@ TEXTS: dict[str, dict[str, str]] = {
         ),
         "server_status_help": "show the configured entrypoint and links",
         "server_status_description": "Show the configured entrypoint, links, and server config.",
-        "server_path_help": "print the load() line for this checkout",
-        "server_path_description": "Print the SKILL load() line for this checkout.",
+        "server_path_help": "print the installed load() line",
+        "server_path_description": "Print the SKILL load() line for the installed server.",
         # agent / bridge shared options
-        "runtime_dir_help": "runtime directory (default: server.toml or per-user runtime)",
+        "runtime_dir_help": "runtime directory (default: config.toml or per-user runtime)",
         "log_dir_help": "log root directory (default: ~/.skill-connect/logs)",
         "log_level_help": "log level: debug, info, warning, error, or off",
         "log_max_bytes_help": "maximum size of each log file in bytes",
@@ -179,10 +191,18 @@ TEXTS: dict[str, dict[str, str]] = {
         "client_exec_json": "以 JSON 输出详细结果",
         "client_exec_verbose": "输出多行详细结果信息",
         "client_exec_output": "将输出写入文件而不是 stdout",
+        "client_command_run": "在所选服务器上执行命令",
+        "client_run_description": "在所选服务器上执行命令。",
+        "client_run_command": "要执行的命令及参数",
+        "client_run_timeout": "执行超时时间，秒（默认不限制）",
+        "client_run_shell": "通过服务端 shell 执行单条命令字符串",
+        "client_run_text": "将命令输出解码为文本",
+        "client_run_encoding": "命令输入输出使用的文本编码（隐含文本模式）",
+        "client_run_errors": "文本解码错误处理方式（隐含文本模式）",
+        "client_run_cwd": "服务端工作目录",
         "client_trace": "向 stderr 输出协议跟踪帧",
         "client_command_status": "显示配置与当前选择",
-        "client_status_description": "显示生效配置与当前选中的实例。",
-        "client_status_live": "查询实例是否存活",
+        "client_status_description": "显示当前生效的本地配置与实例选择。",
         "client_status_json": "以 JSON 输出状态",
         "client_command_busy": "查询所选实例是否忙碌",
         "client_busy_description": "查询所选实例是否忙碌。",
@@ -223,12 +243,12 @@ TEXTS: dict[str, dict[str, str]] = {
         "client_target_label": "目标实例 label（覆盖配置）",
         # skill-connect-server
         "server_description": "安装或检查 skill-connect 服务端运行时。",
-        "server_install_help": "生成 run-python.sh 并链接服务端启动脚本（不复制代码）",
+        "server_install_help": "生成 run-python.sh 并链接服务端资产与启动脚本（不复制代码）",
         "server_install_description": (
-            "生成 run-python.sh、创建 server.toml 并链接服务端启动脚本。"
+            "生成 run-python.sh、创建 config.toml 并链接服务端资产与启动脚本。"
         ),
         "server_prefix": "安装根目录（默认 ~/.skill-connect）",
-        "server_python": "解释器路径，或由 uv 解析的版本号如 3.12（默认 auto）",
+        "server_python": "解释器路径，或由 uv 解析的版本号如 3.8（默认 auto）",
         "server_uv_python": (
             "通过 `uv run --no-project --python <version> python` 运行 agent/bridge，"
             "而不是固定解释器路径"
@@ -238,10 +258,10 @@ TEXTS: dict[str, dict[str, str]] = {
         "server_allow_bytecode_cache": "允许 Python 在服务端源码旁写入 __pycache__（默认关闭）",
         "server_status_help": "显示配置的入口与链接",
         "server_status_description": "显示配置的入口、链接与服务端配置。",
-        "server_path_help": "输出当前源码目录对应的 load() 行",
-        "server_path_description": "输出当前源码目录对应的 SKILL load() 行。",
+        "server_path_help": "输出安装后的 load() 行",
+        "server_path_description": "输出安装后的 SKILL load() 行。",
         # agent / bridge shared options
-        "runtime_dir_help": "运行时目录（默认来自 server.toml 或按用户运行时目录）",
+        "runtime_dir_help": "运行时目录（默认来自 config.toml 或按用户运行时目录）",
         "log_dir_help": "日志根目录（默认 ~/.skill-connect/logs）",
         "log_level_help": "日志级别：debug、info、warning、error 或 off",
         "log_max_bytes_help": "单个日志文件的最大字节数",

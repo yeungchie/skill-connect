@@ -1,7 +1,9 @@
 """Live SKILL table view."""
 
+from __future__ import annotations
+
 from collections.abc import Iterator
-from typing import Any, Self
+from typing import Any
 
 from .._interfaces import InstanceLike
 from ..errors import TableKeyNotConvertible
@@ -184,7 +186,7 @@ class SkillTable:
             result[key] = value
         return result
 
-    def _refresh(self) -> Self:
+    def _refresh(self) -> SkillTable:
         return self
 
     def _release_now(self) -> None:
@@ -198,7 +200,7 @@ class SkillTable:
         assert self._instance is not None
         self._instance._release(ref_id, flush=True)
 
-    def __enter__(self) -> Self:
+    def __enter__(self) -> SkillTable:
         return self
 
     def __exit__(self, *exc: object) -> None:
