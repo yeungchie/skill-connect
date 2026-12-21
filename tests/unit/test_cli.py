@@ -690,6 +690,96 @@ def test_cli_sessions_without_config_uses_host(
     assert seen["closed"] is True
 
 
+def test_cli_sessions_without_config_uses_local(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from skill_connect import client as client_module
+
+    seen: dict[str, object] = {}
+
+    class FakeClient:
+        @property
+        def sessions(self) -> tuple[SessionInfo, ...]:
+            return (SessionInfo(code="ABCD2345", label="main#1", workdir="/work"),)
+
+        def close(self) -> None:
+            seen["closed"] = True
+
+    def fake_local() -> FakeClient:
+        seen["local"] = True
+        return FakeClient()
+
+    monkeypatch.setattr(client_module.Client, "local", staticmethod(fake_local))
+    monkeypatch.setattr(
+        cli,
+        "_config_path",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("config should not be read")),
+    )
+
+    assert main(["sessions", "--local", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload[0]["code"] == "ABCD2345"
+    assert seen == {"local": True, "closed": True}
+
+
+def test_cli_exec_without_config_uses_local_and_code(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from skill_connect import client as client_module
+
+    calls: dict[str, object] = {}
+
+    class FakeInstance:
+        def exec(self, skill_code: str, *, timeout: float, queue: bool) -> Result:
+            calls["skill_code"] = skill_code
+            calls["timeout"] = timeout
+            calls["queue"] = queue
+            return Result(status="ok", value="native", instance="ABCD-2345", request_id="r_1")
+
+    class FakeClient:
+        def instance(self, code: str | None = None, *, label: str | None = None) -> FakeInstance:
+            calls["instance_code"] = code
+            calls["instance_label"] = label
+            return FakeInstance()
+
+        def close(self) -> None:
+            calls["closed"] = True
+
+    def fake_local() -> FakeClient:
+        calls["local"] = True
+        return FakeClient()
+
+    monkeypatch.setattr(client_module.Client, "local", staticmethod(fake_local))
+    monkeypatch.setattr(
+        cli,
+        "_config_path",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("config should not be read")),
+    )
+
+    assert main(["exec", "--local", "--code", "ABCD-2345", "1 + 2"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "native\n"
+    assert captured.err == ""
+    assert calls["local"] is True
+    assert calls["instance_code"] == "ABCD-2345"
+    assert calls["instance_label"] is None
+    assert calls["skill_code"] == "1 + 2"
+    assert calls["closed"] is True
+
+
+def test_cli_local_and_host_are_mutually_exclusive() -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        main(["sessions", "--host", "eda7", "--local"])
+    assert excinfo.value.code == 2
+
+
+def test_cli_local_rejects_user(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["sessions", "--local", "--user", "B"]) == 2
+    assert "--user cannot be used with --local" in capsys.readouterr().err
+
+
 def test_cli_busy_without_config_uses_host_and_code(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -906,6 +996,40 @@ def test_cli_run_executes_command_and_returns_exit_code(
         "cwd": None,
         "shell": False,
     }
+    assert calls["closed"] is True
+
+
+def test_cli_run_without_config_uses_local(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from skill_connect import client as client_module
+
+    calls: dict[str, object] = {}
+
+    class FakeClient:
+        def run(self, args: object, **kwargs: object) -> subprocess.CompletedProcess:
+            calls["args"] = args
+            calls["kwargs"] = kwargs
+            return subprocess.CompletedProcess(args, 0, b"ok\n", b"")
+
+        def close(self) -> None:
+            calls["closed"] = True
+
+    monkeypatch.setattr(
+        client_module.Client,
+        "local",
+        staticmethod(lambda: FakeClient()),
+    )
+    monkeypatch.setattr(
+        cli,
+        "_config_path",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("config should not be read")),
+    )
+
+    assert main(["run", "--local", "echo", "hi"]) == 0
+    assert capsys.readouterr().out == "ok\n"
+    assert calls["args"] == ["echo", "hi"]
     assert calls["closed"] is True
 
 

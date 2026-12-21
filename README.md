@@ -233,7 +233,7 @@ skill-connect status
 ```
 
 `skill-connect.toml` 只是提供默认值的可选配置；不创建配置文件时，也可以通过
-`--host`（与 `--user`）以及 `--code` / `--label` 直接指定目标：
+`--host`（与 `--user`）或 `--local`，以及 `--code` / `--label` 直接指定目标：
 
 ```bash
 skill-connect sessions --host eda-01 --user virtuoso-user
@@ -242,11 +242,16 @@ skill-connect exec --host 192.0.2.10 --user virtuoso-user --label 'main#123' --v
 skill-connect busy --host eda-01 --user virtuoso-user --code 7K4M-2XQ9
 skill-connect run --host eda-01 --user virtuoso-user uname -a
 skill-connect run --host eda-01 --user virtuoso-user -- bash -lc 'echo "$HOME"'
+
+skill-connect sessions --local
+skill-connect exec --local --code 7K4M-2XQ9 '1 + 2'
+skill-connect run --local uname -a
 ```
 
 `exec` 默认只输出结果本身；`--verbose` 分多行输出执行详情，`--json` 输出结构化详情
-JSON。`--code` 与 `--label` 互斥；显式目标参数会绕过
-配置文件。`init` 创建配置；`config profile add|list|remove|use` 管理服务器档案，
+JSON。`--host` 与 `--local` 互斥，`--local` 不使用 SSH/Bridge 且不能与 `--user` 同用，
+`--code` 与 `--label` 互斥；显式目标参数会绕过配置文件。`init` 创建配置；
+`config profile add|list|remove|use` 管理服务器档案，
 `config instance use|clear` 管理当前实例选择。
 
 `status` 只读取本地配置，显示生效的 profile、host、user 与实例选择，不连接服务器；

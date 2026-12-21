@@ -174,6 +174,15 @@ def _resolve_client(
 ) -> tuple[Client, dict[str, Any] | None, Path | None]:
     host = getattr(args, "host", None)
     user = getattr(args, "user", None)
+    local = bool(getattr(args, "local", False))
+    if local:
+        if host is not None:
+            raise SkillConnectError("pass either --host or --local, not both")
+        if user is not None:
+            raise SkillConnectError("--user cannot be used with --local")
+        from .client import Client
+
+        return Client.local(), None, None
     if host is not None:
         return _client_from_target(host, user), None, None
     if user is not None:
@@ -181,8 +190,7 @@ def _resolve_client(
     path = _config_path(args.config)
     if path is None:
         raise SkillConnectError(
-            f"{CONFIG_NAME} not found; pass --host (with --code/--label), "
-            "or run skill-connect init ."
+            f"{CONFIG_NAME} not found; pass --host or --local, or run skill-connect init ."
         )
     config = _read_config(path)
     return _make_client(config, args.profile), config, path
@@ -462,8 +470,6 @@ def _verbose_exception_text(exc: SkillConnectError, instance: str | None) -> str
 
 def _cmd_init(args: argparse.Namespace) -> int:
     # 目标类型必须显式指定，避免生成没有目标地址的配置。
-    if args.local and args.host:
-        raise SkillConnectError("--local cannot be combined with --host")
     if not args.local and not args.host:
         raise SkillConnectError("pass --host or --local")
     directory = Path(args.directory).expanduser().resolve()
@@ -685,8 +691,6 @@ def _cmd_config(args: argparse.Namespace) -> int:
             document["profiles"] = profiles
         if args.profile_command == "add":
             # 与 init 保持同一规则：host / local 二选一。
-            if args.local and args.host:
-                raise SkillConnectError("--local cannot be combined with --host")
             if not args.local and not args.host:
                 raise SkillConnectError("pass --host or --local")
             target = (
@@ -736,12 +740,20 @@ def _add_target_arguments(
     *,
     bypass_config: bool,
     strings: dict[str, str],
+    local_help_key: str | None = None,
 ) -> None:
-    parser.add_argument(
+    target_group = parser.add_mutually_exclusive_group()
+    target_group.add_argument(
         "--host",
         default=None,
         help=strings["client_host_bypass" if bypass_config else "client_host"],
     )
+    if local_help_key is not None:
+        target_group.add_argument(
+            "--local",
+            action="store_true",
+            help=strings[local_help_key],
+        )
 
 
 def _add_client_target_arguments(
@@ -750,7 +762,12 @@ def _add_client_target_arguments(
     with_instance: bool,
     strings: dict[str, str],
 ) -> None:
-    _add_target_arguments(parser, bypass_config=True, strings=strings)
+    _add_target_arguments(
+        parser,
+        bypass_config=True,
+        strings=strings,
+        local_help_key="client_local_target",
+    )
     parser.add_argument("--user", default=None, help=strings["client_user_target"])
     if with_instance:
         instance_group = parser.add_mutually_exclusive_group()
@@ -816,14 +833,14 @@ def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
         default=".",
         help=strings["client_init_directory"],
     )
-    _add_target_arguments(init_parser, bypass_config=False, strings=strings)
+    _add_target_arguments(
+        init_parser,
+        bypass_config=False,
+        strings=strings,
+        local_help_key="client_local_init",
+    )
     init_parser.add_argument("--user", default="", help=strings["client_user_init"])
     init_parser.add_argument("--key", default=None, help=strings["client_key"])
-    init_parser.add_argument(
-        "--local",
-        action="store_true",
-        help=strings["client_local_init"],
-    )
     init_parser.add_argument(
         "--force",
         action="store_true",
@@ -1030,7 +1047,12 @@ def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
         description_key="client_profile_add_description",
     )
     add_parser.add_argument("name", help=strings["client_profile_name"])
-    _add_target_arguments(add_parser, bypass_config=False, strings=strings)
+    _add_target_arguments(
+        add_parser,
+        bypass_config=False,
+        strings=strings,
+        local_help_key="client_local_profile",
+    )
     add_parser.add_argument("--user", default="", help=strings["client_user_profile"])
     add_parser.add_argument("--key", default=None, help=strings["client_key"])
     add_parser.add_argument(
@@ -1044,11 +1066,6 @@ def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
         type=int,
         default=None,
         help=strings["client_chunk"],
-    )
-    add_parser.add_argument(
-        "--local",
-        action="store_true",
-        help=strings["client_local_profile"],
     )
     add_subparser(
         profile_sub,
