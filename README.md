@@ -1,5 +1,7 @@
 # skill-connect
 
+> **项目处于 alpha 阶段**，API 与行为可能随时调整。
+
 从 Python 驱动 Cadence Virtuoso 中的 SKILL，也可在服务端账号下执行普通命令。
 客户端通过 SSH 或本机直连访问服务端用户，Bridge 把 SKILL 请求转发到该用户某个
 CIW 里的 Agent，由 SKILL 执行并返回活引用。
