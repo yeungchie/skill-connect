@@ -30,11 +30,12 @@ TEXTS: dict[str, dict[str, str]] = {
         "client_init_directory": (
             "directory in which to create skill-connect.toml (default: current directory)"
         ),
-        "client_ssh_alias": "SSH host alias from ~/.ssh/config",
-        "client_ssh_alias_bypass": "SSH host alias from ~/.ssh/config (bypasses config file)",
-        "client_host": "literal host name or address",
-        "client_host_bypass": "literal host name or address (bypasses config file)",
-        "client_user_target": "SSH user for --ssh-alias/--host",
+        "client_host": ("SSH destination: host name, IP, or Host alias from ~/.ssh/config"),
+        "client_host_bypass": (
+            "SSH destination: host name, IP, or Host alias from ~/.ssh/config "
+            "(bypasses config file)"
+        ),
+        "client_user_target": "SSH user for --host",
         "client_user_init": "SSH user for the remote server",
         "client_user_profile": "SSH user for this server",
         "client_key": "SSH private key path",
@@ -170,11 +171,11 @@ TEXTS: dict[str, dict[str, str]] = {
         "client_command_init": "创建 skill-connect.toml",
         "client_init_description": "创建 skill-connect.toml 配置文件。",
         "client_init_directory": "生成 skill-connect.toml 的目录（默认当前目录）",
-        "client_ssh_alias": "~/.ssh/config 中的 SSH Host 别名",
-        "client_ssh_alias_bypass": "~/.ssh/config 中的 SSH Host 别名（绕过配置文件）",
-        "client_host": "字面主机名或 IP 地址",
-        "client_host_bypass": "字面主机名或 IP 地址（绕过配置文件）",
-        "client_user_target": "--ssh-alias/--host 使用的 SSH 用户",
+        "client_host": "SSH 目标：主机名、IP 或 ~/.ssh/config 中的 Host 别名",
+        "client_host_bypass": (
+            "SSH 目标：主机名、IP 或 ~/.ssh/config 中的 Host 别名（绕过配置文件）"
+        ),
+        "client_user_target": "--host 使用的 SSH 用户",
         "client_user_init": "远程服务器的 SSH 用户",
         "client_user_profile": "该服务器的 SSH 用户",
         "client_key": "SSH 私钥路径",

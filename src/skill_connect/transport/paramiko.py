@@ -25,7 +25,7 @@ DEFAULT_REMOTE_COMMAND = "sh ~/.skill-connect/server/bash/run-bridge.sh"
 
 
 @dataclass(frozen=True)
-class _AliasTarget:
+class _SSHTarget:
     hostname: str
     user: str | None = None
     port: int | None = None
@@ -58,29 +58,29 @@ def _authentication_hint(paramiko: Any, exc: Exception) -> str:
     )
 
 
-def _resolve_alias(alias: str) -> _AliasTarget:
-    """用 OpenSSH 自己解析 Host 别名，再把结果交给 Paramiko。
+def _resolve_target(destination: str) -> _SSHTarget:
+    """用 OpenSSH 自己解析 destination，再把结果交给 Paramiko。
 
     ``paramiko.SSHConfig`` 不保证支持 Include/Match 等全部语法，而 ``ssh -G``
-    输出的就是系统 ssh 实际生效的配置，两条路径的别名语义因此保持一致。
+    输出的就是系统 ssh 实际生效的配置；Host 别名与普通主机名/IP 走同一套解析。
     """
 
-    if alias.startswith("-"):
-        raise TransportError(f"invalid ssh alias: {alias!r}")
+    if destination.startswith("-"):
+        raise TransportError(f"invalid ssh destination: {destination!r}")
     try:
         # -G 只打印解析结果，不建立连接。
         completed = subprocess.run(
-            ["ssh", "-G", alias],
+            ["ssh", "-G", destination],
             check=False,
             capture_output=True,
             text=True,
             timeout=10.0,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise TransportError(f"cannot resolve ssh alias {alias!r}: {exc}") from exc
+        raise TransportError(f"cannot resolve ssh destination {destination!r}: {exc}") from exc
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout).strip()
-        raise TransportError(f"cannot resolve ssh alias {alias!r}: {detail}")
+        raise TransportError(f"cannot resolve ssh destination {destination!r}: {detail}")
 
     values: dict[str, str] = {}
     identities: list[str] = []
@@ -107,8 +107,8 @@ def _resolve_alias(alias: str) -> _AliasTarget:
             proxy = f"{key} {value}"
             break
     port = values.get("port", "")
-    return _AliasTarget(
-        hostname=values.get("hostname") or alias,
+    return _SSHTarget(
+        hostname=values.get("hostname") or destination,
         user=values.get("user") or None,
         port=int(port) if port.isdigit() else None,
         identities=tuple(identities),
@@ -127,7 +127,6 @@ class ParamikoTransport:
         self,
         destination: str,
         *,
-        ssh_alias: bool = False,
         user: str | None = None,
         password: str | None = None,
         key: str | None = None,
@@ -158,10 +157,10 @@ class ParamikoTransport:
                 "use public-key authentication with the system ssh client"
             )
         interval, _ = _validate_server_alive(server_alive_interval, None)
-        target = _resolve_alias(destination) if ssh_alias else _AliasTarget(destination)
+        target = _resolve_target(destination)
         if target.proxy:
             raise TransportError(
-                f"ssh_alias {destination!r} uses {target.proxy}; "
+                f"destination {destination!r} uses {target.proxy}; "
                 "Paramiko cannot use ProxyCommand or ProxyJump, "
                 "use public-key authentication with the system ssh client"
             )
@@ -211,11 +210,10 @@ class ParamikoTransport:
             stdin, stdout, stderr = self.client.exec_command(self.command)
         except Exception as exc:  # noqa: BLE001 - optional backend boundary
             self.client.close()
-            # 别名写错时通常只剩 DNS 报错，补一句配置位置提示。
+            # 目标写错时通常只剩 DNS 报错，补一句配置位置提示。
             hint = (
-                f"; check that {destination!r} is a Host alias in ~/.ssh/config"
-                if ssh_alias
-                else ""
+                f"; check that {destination!r} is a reachable host name "
+                "or a Host alias in ~/.ssh/config"
             )
             hint += _authentication_hint(paramiko, exc)
             raise TransportError(f"paramiko connection failed: {exc}{hint}") from exc

@@ -19,7 +19,6 @@ class RemoteClient(Client):
     def __init__(
         self,
         *,
-        ssh_alias: str | None = None,
         host: str | None = None,
         user: str | None = None,
         password: str | None = None,
@@ -36,7 +35,6 @@ class RemoteClient(Client):
         _transport: Any | None = None,
     ) -> None:
         super().__init__(
-            _ssh_alias=ssh_alias,
             _host=host,
             user=user,
             password=password,

@@ -68,7 +68,7 @@ python -m pip install 'skill-connect[full]'
 
 ```bash
 skill-connect init . \
-  --ssh-alias eda-01 \
+  --host eda-01 \
   --user virtuoso-user \
   --key ~/.ssh/id_ed25519
 ```
@@ -83,13 +83,13 @@ instance = ""
 
 [profiles.default]
 transport = "ssh"
-ssh_alias = "eda-01"
+host = "eda-01"
 user = "virtuoso-user"
 auth = "key"
 key = "~/.ssh/id_ed25519"
 ```
 
-- `ssh_alias` 走 `~/.ssh/config` 的 Host 别名，`host` 直接使用地址，二者互斥；
+- `host` 是 SSH destination：主机名、IP 或 `~/.ssh/config` 中的 Host 别名；
 - `user` 是运行 Virtuoso 的服务端账号，不是客户端账号；
 - `inline` / `chunk` 调整结果内联预算（默认 256 KiB）与分块大小（默认 64 KiB）；
 - `server_alive_interval` / `server_alive_count_max` 控制 SSH 探活，默认 15 秒 × 8 次，
@@ -99,12 +99,12 @@ key = "~/.ssh/id_ed25519"
 
 不传 `password` 时走系统 OpenSSH：支持公钥/agent 与 ProxyJump，`BatchMode=yes`
 不会提示密码或 OTP。传 `password` 时走 Paramiko：支持密码，不支持 ProxyJump
-与交互式 MFA。
+与交互式 MFA；连接前同样通过系统 `ssh -G` 解析 ssh_config，因此需要本机有 `ssh` 命令。
 
 多服务器与本机模式：
 
 ```bash
-skill-connect config profile add lab --ssh-alias eda-02 --user virtuoso-user
+skill-connect config profile add lab --host eda-02 --user virtuoso-user
 skill-connect config profile use lab
 skill-connect init . --local
 ```
@@ -114,7 +114,7 @@ skill-connect init . --local
 ```python
 from skill_connect import Client
 
-with Client.by_ssh_alias("eda-01", user="virtuoso-user") as client:
+with Client.host("eda-01", user="virtuoso-user") as client:
     client.check_connection()  # 主动确保并校验连接
 
     for session in client.sessions:
@@ -128,10 +128,10 @@ with Client.by_ssh_alias("eda-01", user="virtuoso-user") as client:
         print(inst.namespace().variable.cfg)
 ```
 
-构造入口是 `Client.by_ssh_alias()`、`Client.by_host()`、`Client.local()`；
+构造入口是 `Client.host()`、`Client.local()`；
 `Client` 与 `Instance` 都支持 `with`。
 
-`Client.by_ssh_alias()` / `Client.by_host()` 创建时只保存配置，不建立 SSH；
+`Client.host()` 创建时只保存配置，不建立 SSH；
 首次远程操作（`sessions`、`instance` 或其他 Client 级操作）时才懒建连。
 `client.check_connection(timeout=10.0)` 可主动校验：未连接时先建连并完成握手，
 再通过 `LIST` 做一次往返；成功返回 `None` 并保留连接，失败抛异常且不自动重连。
@@ -145,7 +145,7 @@ with Client.by_ssh_alias("eda-01", user="virtuoso-user") as client:
 `client.run()` 对齐 `subprocess.run` 的常用参数、返回值和异常语义：
 
 ```python
-with Client.by_ssh_alias("eda-01", user="virtuoso-user") as client:
+with Client.host("eda-01", user="virtuoso-user") as client:
     result = client.run(["uname", "-a"], text=True)
     print(result.returncode, result.stdout)
 
@@ -231,19 +231,19 @@ skill-connect status
 ```
 
 `skill-connect.toml` 只是提供默认值的可选配置；不创建配置文件时，也可以通过
-`--ssh-alias` / `--host`（与 `--user`）以及 `--code` / `--label` 直接指定目标：
+`--host`（与 `--user`）以及 `--code` / `--label` 直接指定目标：
 
 ```bash
-skill-connect sessions --ssh-alias eda-01 --user virtuoso-user
-skill-connect exec --ssh-alias eda-01 --user virtuoso-user --code 7K4M-2XQ9 '1 + 2'
+skill-connect sessions --host eda-01 --user virtuoso-user
+skill-connect exec --host eda-01 --user virtuoso-user --code 7K4M-2XQ9 '1 + 2'
 skill-connect exec --host 192.0.2.10 --user virtuoso-user --label 'main#123' --verbose '1 + 2'
-skill-connect busy --ssh-alias eda-01 --user virtuoso-user --code 7K4M-2XQ9
-skill-connect run --ssh-alias eda-01 --user virtuoso-user uname -a
-skill-connect run --ssh-alias eda-01 --user virtuoso-user -- bash -lc 'echo "$HOME"'
+skill-connect busy --host eda-01 --user virtuoso-user --code 7K4M-2XQ9
+skill-connect run --host eda-01 --user virtuoso-user uname -a
+skill-connect run --host eda-01 --user virtuoso-user -- bash -lc 'echo "$HOME"'
 ```
 
 `exec` 默认只输出结果本身；`--verbose` 分多行输出执行详情，`--json` 输出结构化详情
-JSON。`--ssh-alias` 与 `--host` 互斥，`--code` 与 `--label` 互斥；显式目标参数会绕过
+JSON。`--code` 与 `--label` 互斥；显式目标参数会绕过
 配置文件。`init` 创建配置；`config profile add|list|remove|use` 管理服务器档案，
 `config instance use|clear` 管理当前实例选择。
 

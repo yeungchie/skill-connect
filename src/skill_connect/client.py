@@ -43,9 +43,8 @@ if TYPE_CHECKING:
 class Client:
     """连接到一个 SSH 目标或本机 runtime。
 
-    对外只提供 ``Client.local()`` / ``Client.by_ssh_alias()`` /
-    ``Client.by_host()`` 三个构造入口，避免用户直接组合
-    ssh_alias/host/local 这些互斥参数。远程 Client 创建时不建连，
+    对外只提供 ``Client.local()`` / ``Client.host()`` 两个构造入口，
+    避免用户直接组合互斥参数。远程 Client 创建时不建连，
     首次远程操作或 ``check_connection()`` 时建立唯一连接。
     """
 
@@ -54,7 +53,6 @@ class Client:
     def __init__(
         self,
         *,
-        _ssh_alias: str | None = None,
         _host: str | None = None,
         user: str | None = None,
         password: str | None = None,
@@ -75,30 +73,20 @@ class Client:
     ) -> None:
         # 内部构造器：目标类型只能由工厂方法决定，直接 Client(...) 会落到这里报错。
         if _local is None or kwargs:
-            raise TypeError(
-                "construct a Client with Client.local(), "
-                "Client.by_ssh_alias(ssh_alias, ...), or Client.by_host(host, ...)"
-            )
+            raise TypeError("construct a Client with Client.local() or Client.host(host, ...)")
         # 空字符串会被 ssh 当成合法目标，提前拒绝，避免生成 host = "" 的配置。
-        if _ssh_alias == "":
-            raise TypeError("ssh_alias must not be empty")
         if _host == "":
             raise TypeError("host must not be empty")
-        if _ssh_alias is not None and _host is not None:
-            raise TypeError("pass either ssh_alias= or host=, not both")
-        if _local and (_ssh_alias is not None or _host is not None):
-            raise TypeError("a local Client cannot take ssh_alias= or host=")
-        if _ssh_alias is not None:
-            validate_destination(_ssh_alias, field="ssh_alias")
+        if _local and _host is not None:
+            raise TypeError("a local Client cannot take host=")
         if _host is not None:
             validate_destination(_host, field="host")
-        self.ssh_alias = _ssh_alias
-        self.host = _host
+        self.destination = _host
         self.user = user
         self.password = password
         self.is_local = _local
-        if not _local and _ssh_alias is None and _host is None and _transport is None:
-            raise TypeError("a remote Client needs ssh_alias=... or host=...")
+        if not _local and _host is None and _transport is None:
+            raise TypeError("a remote Client needs host=...")
         self._key = key
         self._port = port
         self._ssh_options = list(ssh_options or ())
@@ -152,44 +140,7 @@ class Client:
         )
 
     @classmethod
-    def by_ssh_alias(
-        cls,
-        ssh_alias: str,
-        *,
-        user: str | None = None,
-        password: str | None = None,
-        key: str | None = None,
-        port: int | None = None,
-        ssh_options: Sequence[str] | None = None,
-        server_alive_interval: int | None = None,
-        server_alive_count_max: int | None = None,
-        remote_command: str | None = None,
-        known_hosts: str | None = None,
-        host_key_policy: str = "reject",
-        inline: int | None = None,
-        chunk: int | None = None,
-    ) -> RemoteClient:
-        """按 ``~/.ssh/config`` 中的 Host 别名配置远程目标；构造时不建连。"""
-        from .remote_client import RemoteClient
-
-        return RemoteClient(
-            ssh_alias=ssh_alias,
-            user=user,
-            password=password,
-            key=key,
-            port=port,
-            ssh_options=ssh_options,
-            server_alive_interval=server_alive_interval,
-            server_alive_count_max=server_alive_count_max,
-            remote_command=remote_command,
-            known_hosts=known_hosts,
-            host_key_policy=host_key_policy,
-            inline=inline,
-            chunk=chunk,
-        )
-
-    @classmethod
-    def by_host(
+    def host(
         cls,
         host: str,
         *,
@@ -206,7 +157,7 @@ class Client:
         inline: int | None = None,
         chunk: int | None = None,
     ) -> RemoteClient:
-        """按字面主机名或 IP 配置远程目标，不把它当 ssh 别名解析；构造时不建连。"""
+        """按 SSH destination 配置远程目标（主机名、IP 或 ssh_config Host 别名）；构造时不建连。"""
         from .remote_client import RemoteClient
 
         return RemoteClient(
@@ -247,15 +198,13 @@ class Client:
     def _make_remote_transport(self, connect_timeout: float = 10.0) -> Transport:
         """按当前配置建立一个远程 transport；每个连接对应一个 Bridge。"""
 
-        destination = self.ssh_alias if self.ssh_alias is not None else self.host
+        destination = self.destination
         if destination is None:
             raise TransportError("a remote Client needs a destination")
-        # ssh_alias 与 host 的差别只在 Paramiko：密码模式需要知道是否按 ssh config
-        # 解析；系统 ssh 路径两者都原样作为 ssh 的 destination。
+        # 密码模式同样走 ssh -G 解析 ssh_config，与系统 ssh 的 destination 语义一致。
         if self.password:
             return ParamikoTransport(
                 destination,
-                ssh_alias=self.ssh_alias is not None,
                 user=self.user,
                 password=self.password,
                 key=self._key,

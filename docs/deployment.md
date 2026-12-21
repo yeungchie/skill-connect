@@ -233,7 +233,7 @@ ClientAliveCountMax 4
 即 240 秒，比客户端的 120 秒长，保证通常是客户端先退出、连接正常关闭。
 Paramiko 路径只支持 `server_alive_interval`，没有计数上限，断网检测依赖 TCP 本身。
 
-需要调整窗口时，Python 用 `Client.by_ssh_alias(..., server_alive_count_max=30)`，
+需要调整窗口时，Python 用 `Client.host(..., server_alive_count_max=30)`，
 CLI 在 profile 写 `server_alive_count_max = 30`；`server_alive_interval` 同理。
 同一个键不要同时出现在一等参数和 `ssh_options` 里，冲突会直接报错。
 `server_alive_interval = 0` 可关闭客户端探活；密码认证走 Paramiko，

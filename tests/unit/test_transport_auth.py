@@ -9,7 +9,7 @@ from skill_connect.transport import paramiko as paramiko_transport
 from skill_connect.transport import ssh as ssh_transport
 
 
-def test_resolve_alias_reports_proxyjump(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_resolve_target_reports_proxyjump(monkeypatch: pytest.MonkeyPatch) -> None:
     completed = subprocess.CompletedProcess(
         args=["ssh", "-G", "lab"],
         returncode=0,
@@ -22,7 +22,7 @@ def test_resolve_alias_reports_proxyjump(monkeypatch: pytest.MonkeyPatch) -> Non
         lambda *args, **kwargs: completed,
     )
 
-    target = paramiko_transport._resolve_alias("lab")
+    target = paramiko_transport._resolve_target("lab")
 
     assert target.hostname == "127.0.0.1"
     assert target.user == "B"
@@ -37,15 +37,15 @@ def test_paramiko_rejects_proxyjump_before_connecting(monkeypatch: pytest.Monkey
     )
     monkeypatch.setattr(
         paramiko_transport,
-        "_resolve_alias",
-        lambda alias: paramiko_transport._AliasTarget(
+        "_resolve_target",
+        lambda destination: paramiko_transport._SSHTarget(
             hostname="127.0.0.1",
             proxy="proxyjump jump.example",
         ),
     )
 
     with pytest.raises(TransportError, match="ProxyCommand or ProxyJump"):
-        paramiko_transport.ParamikoTransport("lab", ssh_alias=True, password="secret")
+        paramiko_transport.ParamikoTransport("lab", password="secret")
 
 
 def test_paramiko_authentication_failure_mentions_mfa(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -195,7 +195,7 @@ def test_client_passes_server_alive_to_transport(monkeypatch: pytest.MonkeyPatch
             seen.update(kwargs)
 
     monkeypatch.setattr(client_module, "SSHTransport", FakeTransport)
-    client = Client.by_ssh_alias(
+    client = Client.host(
         "eda-01",
         server_alive_interval=30,
         server_alive_count_max=12,
@@ -206,6 +206,30 @@ def test_client_passes_server_alive_to_transport(monkeypatch: pytest.MonkeyPatch
     assert seen["destination"] == "eda-01"
     assert seen["server_alive_interval"] == 30
     assert seen["server_alive_count_max"] == 12
+
+
+def test_client_password_uses_paramiko_with_same_destination(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from skill_connect import Client
+    from skill_connect import client as client_module
+
+    seen: dict[str, object] = {}
+
+    class FakeTransport:
+        def __init__(self, destination: str, **kwargs: object) -> None:
+            seen["destination"] = destination
+            seen.update(kwargs)
+
+    monkeypatch.setattr(client_module, "ParamikoTransport", FakeTransport)
+    client = Client.host("eda-01", user="B", password="secret")
+
+    client._make_remote_transport()
+
+    assert seen["destination"] == "eda-01"
+    assert seen["user"] == "B"
+    assert seen["password"] == "secret"
+    assert "ssh_alias" not in seen
 
 
 def test_ssh_error_text_includes_authentication_hint() -> None:
@@ -280,8 +304,8 @@ def test_ssh_build_args_rejects_option_like_destination() -> None:
         )
 
 
-def test_client_rejects_option_like_alias() -> None:
+def test_client_rejects_option_like_destination() -> None:
     from skill_connect.client import Client
 
     with pytest.raises(TransportError, match="must not start"):
-        Client.by_ssh_alias("-oProxyCommand=echo")
+        Client.host("-oProxyCommand=echo")
