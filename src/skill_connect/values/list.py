@@ -395,9 +395,9 @@ class SkillList(Sequence[Any]):
             return "SkillList(<unavailable>)"
         if not isinstance(text, str):
             return "SkillList(<unavailable>)"
-        # 空列表在 SKILL 里是 nil，这里沿用 Python 侧统一的空列表表示。
+        # 空列表在 SKILL 里是 nil，这里用 Python 空容器的习惯写法避免与“包着空 list”混淆。
         if text == "nil":
-            return "SkillList([])"
+            return "SkillList()"
         return f"SkillList{text}"
 
 

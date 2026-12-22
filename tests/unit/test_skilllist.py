@@ -436,9 +436,9 @@ def test_repr_uses_server_preview() -> None:
     assert repr(value) == "SkillList((1 2) (3 4))"
 
 
-def test_repr_empty_list_shows_python_empty() -> None:
+def test_repr_empty_list_uses_canonical_form() -> None:
     fake = FakeInstance()
-    assert repr(fake.make(())) == "SkillList([])"
+    assert repr(fake.make(())) == "SkillList()"
 
 
 def test_repr_falls_back_when_preview_fails() -> None:

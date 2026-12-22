@@ -4,7 +4,7 @@
 
 | SKILL | Python |
 | --- | --- |
-| `nil` / 空 list | `SkillList([])` |
+| `nil` / 空 list | `SkillList()` |
 | `t` | `True` |
 | 内部谓词的假值（`{"$t":"false"}`） | `False` |
 | number / string | `int` / `float` / `str` |
@@ -15,7 +15,7 @@
 | 枚举结果（切片、`table_items` 等） | 原生 `list`，其中的嵌套列表仍是 `SkillList` |
 | 不可序列化对象 | `RemoteRef`（CIW 中的活引用） |
 
-所有 list 都返回活引用；`nil` 与空 list 都是 `SkillList([])`，布尔值为假，与 SKILL 一致。
+所有 list 都返回活引用；`nil` 与空 list 都是 `SkillList()`，布尔值为假，与 SKILL 一致。
 客户端不会为了判断真假而静默复制列表，只有切片、`copy()`、`list(...)`、`+`、`*`
 等显式派生操作才返回原生 `list`。
 
@@ -122,7 +122,7 @@ inst.namespace().function.someFunc(cfg)
 ## SkillList
 
 SKILL 返回的所有 list 都是 `SkillList` 活引用；`nil` 与空 list 返回
-`SkillList([])`。它不是 `list` 的子类，但实现了 `Sequence` 并提供受控的原地修改
+`SkillList()`。它不是 `list` 的子类，但实现了 `Sequence` 并提供受控的原地修改
 方法，用法与 Python 列表基本一致；`clear()` 不提供：
 
 ```python
@@ -171,7 +171,7 @@ list(items)  # 返回原生 list
   批量请求；`list(items)` 走默认迭代器（页大小 1），大列表批量物化优先用 `copy()`；
 - `repr` 由服务端生成 SKILL 风格文本，例如 `SkillList((1 2) (3 4))`：每层最多 5 个
   元素、最多两层，超长字符串按 120 码点截断，超出部分显示 `...`；空列表显示
-  `SkillList([])`，生成失败显示 `SkillList(<unavailable>)`；
+  `SkillList()`，生成失败显示 `SkillList(<unavailable>)`；
 - `SkillList` 不可哈希，因此不能作为 `dict` key 或 `set` 元素；
 - 显式提前释放用 `items.release()`；不调用则由 Python 对象回收自动批量释放。
 

@@ -119,7 +119,7 @@ null
 - 数字、字符串直接用原生 JSON 值；
 - symbol 必须显式包裹；字符串 `"foo"` 与 symbol `Symbol("foo")` 不混用；
 - 服务端返回的 SKILL list（含 `nil` 与空 list）一律登记为 `kind="list"` 的 `$ref`，
-  由客户端包装成活引用 `SkillList`；`nil` 对应 `SkillList([])`；
+  由客户端包装成活引用 `SkillList`；`nil` 对应 `SkillList()`；
 - 布尔假值用 `{"$t":"false"}` 单独编码，不能与空列表混用；该标签只用于内部谓词结果；
 - 客户端上传参数时，`False` 与 `None` 仍分别编码为 `[]` 与 `null`，落到 SKILL 侧都是 `nil`；
 - `ycCodec::Null` 编码为 `null`；`ycCodec::True` / `ycCodec::False` 分别编码为
