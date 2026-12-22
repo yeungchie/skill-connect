@@ -243,6 +243,8 @@ procedure(_Start(l_args "l")  ; -> AsyncJob
     ; 新 Agent 启动前不可能有活会话，遗留引用都来自已退出的 Agent。
     _ReleaseAll()
     _ycSkillConnectJob = apply('ycSubProcess::CreateJob l_args)
+    ; Agent 只经行回调处理协议，关闭原始输出保留避免 Stream 随运行持续累积内存。
+    _ycSkillConnectJob->retainOutput = nil
     _ycSkillConnectJob->callback->stdoutLine = lambda((g_job g_line "gg")
         ; 旧 Agent 的迟到行不能进入新 Agent 的协议状态。
         when(eq(g_job _ycSkillConnectJob)

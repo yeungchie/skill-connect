@@ -336,3 +336,11 @@ def test_run_all_requires_skill_oo_env():
     text = (ROOT / "tests" / "skill" / "run_all.il").read_text(encoding="utf-8")
     assert "SKILL_OO_LOAD" in text
     assert "skill-oo/load.il" not in text
+
+
+def test_bootstrap_disables_agent_output_retention_before_start():
+    text = (SRC / "bootstrap.il").read_text(encoding="utf-8")
+    created = text.index("_ycSkillConnectJob = apply('ycSubProcess::CreateJob l_args)")
+    disabled = text.index("_ycSkillConnectJob->retainOutput = nil")
+    started = text.index("_ycSkillConnectJob->start()", created)
+    assert created < disabled < started
