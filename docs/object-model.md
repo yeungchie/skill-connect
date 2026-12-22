@@ -268,7 +268,9 @@ variables._is_bound("x")
 - Python 关键字、非标识符或与代理方法冲突的名字用下标；
 - `variables` 的代理辅助接口统一以下划线开头：`_get()` / `_set()` / `_is_bound()`；
   因此 `variables.get` 等名字优先按 SKILL 符号解析；
-- 不提供 `function` / `variable` 成员枚举 API，也不提供成员补全缓存；
+- 首次创建实例时客户端取得并缓存服务端清洗后的 IL 官方函数名；`dir(functions)` /
+  IPython 补全将官方函数名与代理自身属性合并，仅对默认命名空间 `IL` 生效。
+  该列表只用于补全提示，不限制实际调用范围；不提供变量枚举或其他命名空间的成员补全；
   函数文档缓存随函数访问对象持有，没有单独的刷新接口。
 
 ## inst.namespace.<ns>：命名空间作用域

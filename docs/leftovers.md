@@ -53,7 +53,8 @@
 - 每个活引用在客户端都有一个 Python 包装对象和 `weakref.finalize`；百万级对象会产生
   相应的内存与 GC 开销。批量释放只减少网络消息，不消除单对象包装成本。
 - 不可序列化对象的属性缺失可能返回 nil 也可能报错；判断存在性请用 `obj.__skill__.has(name)`，不要依赖 `hasattr`。
-- 不提供 `function` / `variable` 成员枚举 API，默认命名空间 `IL` 和 namespace 作用域都一样。
+- 函数补全缓存只覆盖默认命名空间 `IL` 的官方函数名；不提供变量枚举，也不提供
+  其他命名空间的成员补全；非标识符、下划线开头或大写开头的函数名不会出现在补全中。
 - 用户级 API 始终返回完整值；分块只用于传输与背压，不提供 `stream=True`。
 - `Client.run()` 返回完整的 `subprocess.CompletedProcess`，客户端必须持有完整
   `stdout`/`stderr`；超大文件或输出需要另行提供流式/文件传输接口。它不提供交互式

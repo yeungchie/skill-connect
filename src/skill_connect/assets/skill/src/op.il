@@ -245,6 +245,7 @@ procedure(_OpNeedsRef(t_op "t")  ; -> t | nil
                 "dpl_items"
                 "dpl_head"
                 "dpl_list"
+                "official_functions"
             )
                 tbl[t_name] = t
             )
@@ -352,6 +353,7 @@ procedure(_OpForceValue(t_op "t")  ; -> t | nil
                 "table_items"
                 "attrs"
                 "items"
+                "official_functions"
                 "dpl_get"
                 "dpl_keys"
                 "dpl_items"
@@ -1370,6 +1372,10 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                     )
                     ("namespace_get"
                         b_direct = t
+                    )
+                    ("official_functions"
+                        g_value = _EnsureOfficialFunctionCache()
+                        b_done = t
                     )
                     (t
                         _SendErr(

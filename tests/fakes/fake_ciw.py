@@ -32,6 +32,7 @@ class FakeCiw:
         self.xfers: dict[str, dict[str, Any]] = {}
         self.help_docs: dict[str, str] = {}
         self.help_requests: list[dict[str, Any]] = []
+        self.official_functions: list[str] = []
         self.slow_delay = 0.4
         self.chunk_delay = 0.0
         self._stop = threading.Event()
@@ -166,6 +167,13 @@ class FakeCiw:
 
     def _op(self, request_id: str, payload: dict[str, Any]) -> None:
         op = payload.get("op")
+        if op == "official_functions":
+            body = {
+                "status": "ok",
+                "value": to_wire(self.official_functions),
+            }
+            self._send(f"RES_DATA {request_id} {json.dumps(body, separators=(',', ':'))}")
+            return
         if op == "function_help":
             self.help_requests.append(payload)
             name = str(payload.get("name", ""))

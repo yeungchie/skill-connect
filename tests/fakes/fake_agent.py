@@ -51,8 +51,20 @@ class FakeAgentServer:
                 }
             )
             message = reader.read()
-            if message is not None:
+            while message is not None:
+                if message.get("type") == protocol.OP and message.get("op") == "official_functions":
+                    writer.write(
+                        {
+                            "type": protocol.RES_DATA,
+                            "request_id": message.get("request_id"),
+                            "status": "ok",
+                            "value": [],
+                        }
+                    )
+                    message = reader.read()
+                    continue
                 self.received.append(message)
+                break
         except OSError:
             pass
         finally:

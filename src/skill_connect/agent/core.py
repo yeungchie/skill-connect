@@ -466,6 +466,7 @@ class Session:
                     transfer = item["transfer"]
                     if not transfer["nested"]:
                         self.agent._remember(str(transfer["request_id"]), frame)
+                        self.agent._clear_running(str(transfer["request_id"]))
                     if not self.closed.is_set():
                         self.send(frame)
                     self.agent._finish_transfer(transfer, frame)
@@ -1147,6 +1148,15 @@ class Agent:
         with self.lock:
             return self.running is not None or not self.jobs.empty()
 
+    def _clear_running(self, request_id: str) -> None:
+        """在发出完成结果前清除 running，避免客户端紧接着查询时误报 busy。"""
+
+        with self.lock:
+            job = self.running
+            if job is None or str(job.message.get("request_id")) != request_id:
+                return
+            self.running = None
+
     def _worker(self) -> None:
         while not self.stopping.is_set():
             job = self.jobs.get()
@@ -1193,6 +1203,7 @@ class Agent:
             frame = self._error_frame(
                 request_id, "timeout", "deadline expired before execution", False
             )
+            self._clear_running(request_id)
             job.reply(frame)
             self._log_result(job, frame, started, queue_ms)
             return
@@ -1242,6 +1253,7 @@ class Agent:
                     True,
                     executed=True,
                 )
+                self._clear_running(request_id)
                 job.reply(frame)
                 self._remember(request_id, frame)
                 self._log_result(job, frame, started, queue_ms)
@@ -1257,6 +1269,7 @@ class Agent:
                 frame = self._error_frame(
                     request_id, "SESSION_GONE", "Agent lost the CIW channel", False
                 )
+                self._clear_running(request_id)
                 job.reply(frame)
                 self._log_result(job, frame, started, queue_ms)
                 return
@@ -1269,6 +1282,7 @@ class Agent:
             transfer_ms = int((time.monotonic() - frame_started) * 1000)
             frame["transfer_ms"] = transfer_ms
             frame["duration_ms"] = queue_ms + int(frame.get("exec_ms", 0)) + transfer_ms
+            self._clear_running(request_id)
             job.reply(frame)
             self._remember(request_id, frame)
             self._log_result(job, frame, started, queue_ms)

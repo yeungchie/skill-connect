@@ -1,0 +1,2 @@
+[server]
+function_cache_prefixes = ["db", "ge"]

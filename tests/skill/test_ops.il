@@ -607,6 +607,39 @@ let((g_send g_target_ref)
                 error("ops: function_help missing namespace must report NAMESPACE_NOT_FOUND")
             )
         )
+
+        ; official_functions 不携带 ref，不得被引用校验拒绝。
+        let((g_orig g_send)
+            g_orig = getd('ycSkillConnect::_EnsureOfficialFunctionCache)
+            g_send = getd('ycSkillConnect::_SendLine)
+            unwindProtect(
+                progn(
+                    putd(
+                        'ycSkillConnect::_EnsureOfficialFunctionCache
+                        lambda(() list("dbCreateRect"))
+                    )
+                    putd(
+                        'ycSkillConnect::_SendLine
+                        lambda((t_line "t")
+                            _OpsLast = t_line
+                            t
+                        )
+                    )
+                    ycSkillConnect::_Op(
+                        "r_ops"
+                        "2147483647"
+                        "{\"session\":\"s_ops\",\"op\":\"official_functions\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    )
+                    unless(_OpsLast && pcreMatchp("^XFER_BEGIN r_ops " _OpsLast)
+                        error("ops: official_functions must not require a reference")
+                    )
+                )
+                progn(
+                    putd('ycSkillConnect::_EnsureOfficialFunctionCache g_orig)
+                    putd('ycSkillConnect::_SendLine g_send)
+                )
+            )
+        )
     )
 
     ycSkillConnect::_ReleaseSession("s_ops")

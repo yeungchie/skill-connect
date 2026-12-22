@@ -78,6 +78,16 @@ class GateTransport:
                 }
             )
             return
+        if kind == protocol.OP and message.get("op") == "official_functions":
+            self.replies.deliver(
+                {
+                    "type": protocol.RES_DATA,
+                    "request_id": message.get("request_id"),
+                    "status": "ok",
+                    "value": [],
+                }
+            )
+            return
         if kind != protocol.EXEC:
             return
         self.started.set()
@@ -131,9 +141,11 @@ def test_remote_client_reuses_one_transport() -> None:
     assert [item["type"] for item in transport.sent] == [
         protocol.HELLO,
         protocol.LIST,
+        protocol.OP,
         protocol.LIST,
         protocol.DETACH,
         protocol.LIST,
+        protocol.OP,
     ]
 
 
@@ -352,6 +364,7 @@ def test_same_instance_requests_are_serialized() -> None:
         assert [item["type"] for item in transport.sent] == [
             protocol.HELLO,
             protocol.LIST,
+            protocol.OP,
             protocol.EXEC,
         ]
         transport.release_exec.set()
@@ -391,6 +404,7 @@ def test_instance_close_keeps_remote_transport_open() -> None:
         assert [item["type"] for item in transport.sent] == [
             protocol.HELLO,
             protocol.LIST,
+            protocol.OP,
             protocol.EXEC,
             protocol.DETACH,
         ]

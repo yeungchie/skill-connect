@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import keyword
 import queue
 import secrets
 import threading
@@ -60,6 +61,7 @@ class Instance:
         self._session_id: str | None = None
         self._releases: list[str] = []
         self._release_lock = threading.Lock()
+        self._official_functions: tuple[str, ...] | None = None
         self._namespace = NamespaceCollection(self)
         client._register_instance(self)
 
@@ -76,6 +78,30 @@ class Instance:
     def _ensure_open(self) -> None:
         if self._closed or self.client._closed:
             raise SessionGone("instance is closed")
+
+    def _load_official_functions(self) -> tuple[str, ...]:
+        """拉取并缓存 IL 官方函数名，供本地补全使用。"""
+
+        with self._lock:
+            cached = self._official_functions
+            if cached is not None:
+                return cached
+            value = self._op("official_functions")
+            if not isinstance(value, list):
+                raise ProtocolError("server returned an invalid official function list")
+            names: list[str] = []
+            seen: set[str] = set()
+            for item in value:
+                if not isinstance(item, str):
+                    raise ProtocolError(f"server returned invalid official function name: {item!r}")
+                if not item.isidentifier() or item.startswith("_") or keyword.iskeyword(item):
+                    continue
+                if item not in seen:
+                    seen.add(item)
+                    names.append(item)
+            result = tuple(names)
+            self._official_functions = result
+            return result
 
     def _transport(self) -> Transport:
         self._ensure_open()

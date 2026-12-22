@@ -9,6 +9,7 @@ unless(findNamespace("ycNamespace") && findSymbol("AssertFunction" ?namespace "y
 )
 ycNamespace::AssertFunction('Path "skill-connect: skill-oo pathlib module is not loaded" ?namespace "ycPathLib")
 ycNamespace::AssertFunction('ToString "skill-connect: skill-oo io module is not loaded" ?namespace "ycIO")
+ycNamespace::AssertFunction('Decode "skill-connect: skill-oo toml module is not loaded" ?namespace "ycToml")
 
 ; CurrentFile 只在加载期间有效，先取一次；Path->load 自带存在性预检。
 ; 用 absolute 而不是 resolve：保留调用方给的符号链接路径。

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+import contextlib
+from typing import TYPE_CHECKING, Any
 
 from .._interfaces import InstanceLike
 from ..errors import BusyError, NamespaceNotFound, SkillTimeout, UnboundVariable
@@ -18,6 +19,28 @@ from .plist import PlistNamespace
 
 if TYPE_CHECKING:
     from ..instance import Instance
+
+
+class _ReadOnlyAttribute:
+    """只读属性描述符。
+
+    IPython 的 guarded_eval 会拒绝 property 链式求值；普通描述符可正常访问，
+    同时保持只读语义。
+    """
+
+    __slots__ = ("_name",)
+
+    def __init__(self, name: str) -> None:
+        object.__setattr__(self, "_name", name)
+
+    def __get__(self, instance: Any, owner: Any = None) -> Any:
+        if instance is None:
+            return self
+        return getattr(instance, object.__getattribute__(self, "_name"))
+
+
+def _readonly(name: str) -> Any:
+    return _ReadOnlyAttribute(name)
 
 
 class FunctionNamespace:
@@ -51,6 +74,16 @@ class FunctionNamespace:
 
     def __getitem__(self, name: Any) -> _FunctionCall:
         return self._call(name)
+
+    def __dir__(self) -> list[str]:
+        names = set(object.__dir__(self))
+        if self._namespace == DEFAULT_NAMESPACE:
+            loader = getattr(self._instance, "_load_official_functions", None)
+            if loader is not None:
+                with contextlib.suppress(Exception):
+                    loader()
+            names.update(getattr(self._instance, "_official_functions", ()) or ())
+        return sorted(names)
 
     def __repr__(self) -> str:
         if self._namespace:
@@ -226,6 +259,15 @@ class SkillNamespace:
     _plist: PlistNamespace
     _dpl: DPLAccessor
 
+    name: str = _readonly("_name")
+    instance: Instance = _readonly("_instance")
+    function: FunctionNamespace = _readonly("_function")
+    func: FunctionNamespace = _readonly("_function")
+    variable: VariableNamespace = _readonly("_variable")
+    var: VariableNamespace = _readonly("_variable")
+    plist: PlistNamespace = _readonly("_plist")
+    dpl: DPLAccessor = _readonly("_dpl")
+
     def __init__(self, instance: InstanceLike, name: str) -> None:
         object.__setattr__(self, "_instance", instance)
         object.__setattr__(self, "_name", str(name) or DEFAULT_NAMESPACE)
@@ -249,42 +291,6 @@ class SkillNamespace:
             "_dpl",
             DPLAccessor(instance, namespace=self._name),
         )
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    @property
-    def instance(self) -> Instance:
-        """返回该命名空间所属的实例。"""
-        # InstanceLike 只约束内部视图依赖；对外暴露真实 Instance 以支持补全。
-        return cast("Instance", self._instance)
-
-    @property
-    def function(self) -> FunctionNamespace:
-        return self._function
-
-    @property
-    def func(self) -> FunctionNamespace:
-        """``function`` 的短别名，方便在交互环境里少敲几个字符。"""
-        return self._function
-
-    @property
-    def variable(self) -> VariableNamespace:
-        return self._variable
-
-    @property
-    def var(self) -> VariableNamespace:
-        """``variable`` 的短别名，与 ``func`` 保持一致的命名手感。"""
-        return self._variable
-
-    @property
-    def plist(self) -> PlistNamespace:
-        return self._plist
-
-    @property
-    def dpl(self) -> DPLAccessor:
-        return self._dpl
 
     def _exists(self) -> bool:
         if self._name == DEFAULT_NAMESPACE:

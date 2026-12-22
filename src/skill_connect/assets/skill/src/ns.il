@@ -58,6 +58,11 @@ addToNamespace("ycSkillConnect"
         _SetInline
         _ChunkFor
         _SetChunk
+        _OfficialFunctionConfigPath
+        _OfficialFunctionPrefixes
+        _CleanOfficialFunctionName
+        _OfficialFunctionPrefixMatches
+        _EnsureOfficialFunctionCache
         _ReleaseXfers
         _ReleaseArgs
         _CleanArgs
@@ -77,6 +82,9 @@ addToNamespace("ycSkillConnect"
         _ycSkillConnectUnbound
         _ycSkillConnectListStore
         _ycSkillConnectErrRequest
+        _ycSkillConnectOfficialFunctions
+        _ycSkillConnectOfficialFunctionPrefixes
+        _ycSkillConnectOfficialFunctionsReady
         _DbRefs
         _PortRefs
         _WinRefs

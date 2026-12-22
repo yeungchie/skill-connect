@@ -213,6 +213,9 @@ cfg["count"] = 3
   `ns.function` / `ns.variable` / `ns.plist` / `ns.dpl` 不接受 `NS::name` 这类跨命名空间限定名。
 - 同一命名空间内函数访问对象会复用；`fn.__doc__` 按需查询 cdsFinder 文档并缓存，
   实例忙或超时返回 `None`（下次重试），用户过程与 `yc*` 函数没有 cdsFinder 文档。
+- 首次创建实例时客户端会取得一份官方函数名列表并缓存在实例上，仅用于默认命名空间
+  `IL` 的 `dir(inst.namespace().func)` / IPython 函数补全；该列表只包含可点号访问的
+  小写官方函数名，不限制实际调用范围，也不提供变量成员枚举。
 - `inst.exec()` 是原始 SKILL 逃生口，返回 `Result`；常规操作使用结构化接口。
 
 完整类型映射与边界见 `docs/object-model.md`。

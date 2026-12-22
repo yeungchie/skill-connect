@@ -951,7 +951,14 @@ class Client:
         )
 
     def _bind_session(self, session: SessionInfo) -> Instance:
-        return Instance(self, session.code, label=session.label)
+        instance = Instance(self, session.code, label=session.label)
+        try:
+            # 首次创建实例就取得 IL 官方函数名，后续补全只在本地过滤。
+            instance._load_official_functions()
+        except BaseException:
+            instance.close()
+            raise
+        return instance
 
     # ---------- protocol helpers ----------
 

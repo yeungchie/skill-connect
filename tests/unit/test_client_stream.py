@@ -29,8 +29,16 @@ class ScriptedTransport:
         self.sent: list[dict[str, Any]] = []
 
     def send(self, message: dict[str, Any]) -> None:
-        # LIST 由 Client.instance 的绑定校验自动发送，不占用脚本响应的序号。
-        index = len([item for item in self.sent if item.get("type") != protocol.LIST])
+        # LIST 与首次 official_functions 拉取由 Client.instance 自动发送，不占用脚本响应序号。
+        auto_types = {protocol.LIST}
+        index = len(
+            [
+                item
+                for item in self.sent
+                if item.get("type") not in auto_types
+                and not (item.get("type") == protocol.OP and item.get("op") == "official_functions")
+            ]
+        )
         self.sent.append(message)
         if message.get("type") == protocol.LIST:
             self.messages.insert(
@@ -39,6 +47,17 @@ class ScriptedTransport:
                     "type": protocol.LIST_RESULT,
                     "request_id": message.get("request_id"),
                     "instances": [{"instance_id": "ABCD2345", "label": "main#1"}],
+                },
+            )
+            return
+        if message.get("type") == protocol.OP and message.get("op") == "official_functions":
+            self.messages.insert(
+                0,
+                {
+                    "type": protocol.RES_DATA,
+                    "request_id": message.get("request_id"),
+                    "status": "ok",
+                    "value": [],
                 },
             )
             return
@@ -132,6 +151,7 @@ def test_instance_binds_by_label_and_session_requeries_sessions() -> None:
     assert [item["type"] for item in transport.sent] == [
         protocol.HELLO,
         protocol.LIST,
+        protocol.OP,
         protocol.LIST,
         protocol.LIST,
     ]

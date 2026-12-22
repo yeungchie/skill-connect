@@ -568,6 +568,7 @@ def test_namespace_proxy_function_variable_and_plist() -> None:
 
 def test_namespace_collection_global_scope() -> None:
     instance = FakeInstance()
+    instance._official_functions = ("dbCreateRect", "geOpen")
     namespaces = NamespaceCollection(instance)
     global_scope = namespaces()
 
@@ -582,6 +583,8 @@ def test_namespace_collection_global_scope() -> None:
     assert global_scope.function.foo(1) == ("func", "foo", (1,), {})
     assert global_scope.variable.x == 3
     assert global_scope.plist(Symbol("x")).x == 10
+    assert {"dbCreateRect", "geOpen"} <= set(dir(global_scope.function))
+    assert "dbCreateRect" not in dir(namespaces.ycGeom.function)
 
 
 def test_namespace_accessors_share_one_shape() -> None:
@@ -604,6 +607,24 @@ def test_namespace_accessors_share_one_shape() -> None:
     assert namespace.dpl("a").x == 1
     assert namespace.dpl["a"].x == 1
     assert namespace.dpl.a.x == 1
+
+
+def test_namespace_chained_completion_through_readonly_accessors() -> None:
+    from IPython.core.completer import IPCompleter
+
+    instance = FakeInstance()
+    instance._official_functions = ("dbCreateRect", "geOpen")
+    namespace = NamespaceCollection(instance)()
+
+    for use_jedi in (True, False):
+        completer = IPCompleter(
+            namespace={"ns": namespace},
+            global_namespace={},
+            use_jedi=use_jedi,
+        )
+        completer.line_buffer = "ns.function."
+        matches = completer.attr_matches("ns.function.")
+        assert "ns.function.dbCreateRect" in matches
 
 
 def test_namespace_bound_accessors_reject_qualified_names() -> None:

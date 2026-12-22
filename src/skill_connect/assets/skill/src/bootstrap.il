@@ -349,6 +349,7 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
             args = tconc(args "--code")
             args = tconc(args code)
         )
+        _EnsureOfficialFunctionCache()
         _Start(car(args))
     )
 )

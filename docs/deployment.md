@@ -4,7 +4,7 @@
 
 - 服务端运行 Linux，服务端用户（运行 Virtuoso 的账号）拥有可用的 Python 3.8+。
 - Python 3.8–3.10 额外需要纯 Python 依赖 `tomli`（由包依赖自动安装）；Python 3.11+ 只使用标准库。内网无法解析构建依赖时，建议在外部构建 `py3-none-any` wheel 后离线安装。
-- CIW 中已加载 `skill-oo`，且 `ycPathLib` / `ycIO` / `ycLang` / `ycJson` / `ycCodec` / `ycSubProcess` / `ycDateTime` / `ycException` / `ycUtf8` 可用。
+- CIW 中已加载 `skill-oo`，且 `ycPathLib` / `ycIO` / `ycLang` / `ycJson` / `ycCodec` / `ycSubProcess` / `ycDateTime` / `ycException` / `ycUtf8` / `ycToml` 可用。
 - 服务端代码由服务端自己安装或检出；客户端不上传代码、不修改服务端配置。
 
 ## 安装
@@ -98,6 +98,7 @@ log_dir = "/home/yeung/.skill-connect/logs"
 # log_level = "info"
 # log_max_bytes = 52428800
 # log_code = true
+# function_cache_prefixes = ["db", "ge"]
 runtime_dir = "/run/user/1001/skill-connect"
 ```
 
@@ -107,6 +108,11 @@ runtime_dir = "/run/user/1001/skill-connect"
 
 `log_dir` / `log_level` / `log_max_bytes` / `log_code` 同时作用于 Agent 和 Bridge；
 `runtime_dir` 是实例注册表与 socket 的根目录。
+
+`function_cache_prefixes` 可选，用于缩小服务端官方函数补全缓存：只保留以任一字符串
+为字面前缀的 IL 官方函数名；省略、空列表或配置文件缺失时缓存全部官方函数。服务端
+在首次 `Start()` 或首次收到 `official_functions` 时扫描 `listFunctions("^")` 并清洗为
+小写字母开头的合法标识符，缓存跨 `Stop()` / `Start()` 保留，配置变化时重建。
 
 `config.toml` 只在首次 `install` 时创建，之后不会被覆盖；修改后无需重新安装，
 下一次启动 Agent/Bridge 时生效。

@@ -16,6 +16,10 @@ _ycSkillConnectFalse = 'ycSkillConnectFalse
 _ycSkillConnectUnbound = makeTable("ycSkillConnectUnbound")
 _ycSkillConnectListStore = nil
 _ycSkillConnectErrRequest = nil
+; 官方函数补全缓存跨 Agent 生命周期保留；Stop/_ReleaseAll 不清空。
+_ycSkillConnectOfficialFunctions = nil
+_ycSkillConnectOfficialFunctionPrefixes = nil
+_ycSkillConnectOfficialFunctionsReady = nil
 
 _DbRefs = makeTable("ycSkillConnectDbRefs" nil)
 _PortRefs = makeTable("ycSkillConnectPortRefs" nil)
@@ -104,6 +108,168 @@ procedure(_SetChunk(t_session t_value "tt")  ; -> t
         when(n_value > 524288 n_value = 524288)
         _ycSkillConnectChunkBySession[t_session] = n_value
         t
+    )
+)
+
+
+procedure(_OfficialFunctionConfigPath()  ; -> str
+    ; 返回服务端 config.toml 的路径，解析规则与 Python 侧保持一致。
+    ;
+    ; **返回**
+    ;   (str) - 配置文件路径
+    let((t_path t_home)
+        t_path = getShellEnvVar("SKILL_CONNECT_SERVER_TOML")
+        if(stringp(t_path) && t_path != ""
+        then
+            ycPathLib::Path(t_path)->expandUser()->str()
+        else
+            t_home = getShellEnvVar("SKILL_CONNECT_HOME")
+            unless(stringp(t_home) && t_home != ""
+                t_home = "~/.skill-connect"
+            )
+            ycPathLib::Path(t_home)->expandUser()->join(
+                "server"
+                "config.toml"
+            )->str()
+        )
+    )
+)
+
+
+procedure(_OfficialFunctionPrefixes()  ; -> list | nil
+    ; 读取 [server].function_cache_prefixes；缺省或非法时退回全量。
+    ;
+    ; **返回**
+    ;   (list|nil) - 前缀白名单；nil 表示全量缓存
+    prog(nil
+        let((t_path g_parsed g_doc g_server g_raw l_prefixes)
+            t_path = _OfficialFunctionConfigPath()
+            unless(ycPathLib::Path(t_path)->isFile()
+                return(nil)
+            )
+            g_parsed = errset(ycPathLib::Path(t_path)->readToml() nil)
+            unless(g_parsed
+                fprintf(
+                    errport
+                    "[skill-connect] cannot read %s; using all official functions\n"
+                    t_path
+                )
+                return(nil)
+            )
+            g_doc = car(g_parsed)
+            g_server = _Field(g_doc "server")
+            unless(g_server && _JsonMapP(g_server)
+                return(nil)
+            )
+            g_raw = _Field(g_server "function_cache_prefixes")
+            when(null(g_raw)
+                return(nil)
+            )
+            unless(listp(g_raw)
+                fprintf(
+                    errport
+                    "[skill-connect] function_cache_prefixes must be a list of strings; using all official functions\n"
+                )
+                return(nil)
+            )
+            foreach(t_prefix g_raw
+                unless(stringp(t_prefix) && t_prefix != ""
+                    fprintf(
+                        errport
+                        "[skill-connect] function_cache_prefixes must be a list of non-empty strings; using all official functions\n"
+                    )
+                    return(nil)
+                )
+                l_prefixes = tconc(l_prefixes t_prefix)
+            )
+            return(car(l_prefixes))
+        )
+    )
+)
+
+
+procedure(_CleanOfficialFunctionName(g_value "g")  ; -> str | nil
+    ; 将官方函数名转换为可点号访问的小写开头标识符字符串。
+    ;
+    ; **参数**
+    ;   g_value  (any) - listFunctions 返回的元素
+    ;
+    ; **返回**
+    ;   (str|nil) - 清洗后的名字；不合法时为 nil
+    let((t_name)
+        t_name = if(
+            symbolp(g_value)
+            symbolToString(g_value)
+            if(stringp(g_value) g_value nil)
+        )
+        when(t_name && pcreExecute(#.pcreCompile("^[a-z]\\w*$") t_name)
+            t_name
+        )
+    )
+)
+
+
+procedure(_OfficialFunctionPrefixMatches(t_name l_prefixes "tl")  ; -> t | nil
+    ; 判断函数名是否命中配置的字面前缀白名单。
+    ;
+    ; **参数**
+    ;   t_name       (str)      - 函数名
+    ;   l_prefixes   (list|nil) - 前缀白名单；nil 表示全量
+    ;
+    ; **返回**
+    ;   (t|nil) - 命中时为 t
+    prog(nil
+        when(null(l_prefixes)
+            return(t)
+        )
+        foreach(t_prefix l_prefixes
+            when(
+                length(t_name) >= length(t_prefix)
+                && substring(t_name 1 length(t_prefix)) == t_prefix
+                return(t)
+            )
+        )
+        nil
+    )
+)
+
+
+procedure(_EnsureOfficialFunctionCache(\@optional b_force(nil) "g")  ; -> list | nil
+    ; 建立或复用清洗后的官方函数补全缓存。
+    ;
+    ; **参数**
+    ;   b_force  (t|nil) - t 时忽略已有缓存并重建
+    ;
+    ; **返回**
+    ;   (list|nil) - 清洗后的官方函数名列表
+    prog(nil
+        let((l_prefixes l_parsed l_out g_items g_item t_name)
+            l_prefixes = _OfficialFunctionPrefixes()
+            when(
+                _ycSkillConnectOfficialFunctionsReady
+                && !b_force
+                && equal(_ycSkillConnectOfficialFunctionPrefixes l_prefixes)
+                return(_ycSkillConnectOfficialFunctions)
+            )
+            l_parsed = errset(listFunctions("^") nil)
+            unless(l_parsed
+                fprintf(
+                    errport
+                    "[skill-connect] cannot list official functions; using an empty completion cache\n"
+                )
+            )
+            g_items = if(l_parsed car(l_parsed) nil)
+            foreach(g_item g_items
+                t_name = _CleanOfficialFunctionName(g_item)
+                when(t_name && _OfficialFunctionPrefixMatches(t_name l_prefixes)
+                    l_out = tconc(l_out t_name)
+                )
+            )
+            _ycSkillConnectOfficialFunctions = car(l_out)
+            _ycSkillConnectOfficialFunctionPrefixes = l_prefixes
+            _ycSkillConnectOfficialFunctionsReady = t
+            return(_ycSkillConnectOfficialFunctions)
+        )
     )
 )
 

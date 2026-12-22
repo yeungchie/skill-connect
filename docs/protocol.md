@@ -280,7 +280,7 @@ RUN_END   {"chunks":2}
 }
 ```
 
-v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func` / `function_help` / `funcall` / `attrs` / `items` / `preview` / `get_var` / `set_var` / `unset_var` / `plist_get` / `plist_set` / `plist_del` / `dpl_check` / `dpl_get` / `dpl_set` / `dpl_del` / `dpl_has` / `dpl_len` / `dpl_keys` / `dpl_items` / `dpl_head` / `dpl_list` / `table_get` / `table_set` / `table_del` / `table_has` / `table_len` / `table_keys` / `table_items` / `namespace_get`，
+v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func` / `function_help` / `funcall` / `attrs` / `items` / `preview` / `get_var` / `set_var` / `unset_var` / `plist_get` / `plist_set` / `plist_del` / `dpl_check` / `dpl_get` / `dpl_set` / `dpl_del` / `dpl_has` / `dpl_len` / `dpl_keys` / `dpl_items` / `dpl_head` / `dpl_list` / `table_get` / `table_set` / `table_del` / `table_has` / `table_len` / `table_keys` / `table_items` / `namespace_get` / `official_functions`，
 以及下列列表操作。
 
 `call` 执行 `obj->name(...)`；`funcall` 执行 `funcall(fn ...)`，其中 `fn` 可以来自
@@ -290,8 +290,14 @@ v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func`
 `namespace` 是可选字段，缺省或空串按默认命名空间 `IL` 处理；带 `namespace` 的
 `call_func` / `function_help` / `get_var` / `set_var` / `is_bound` / `plist_get` 用
 `findSymbol(name ?namespace namespace)` 解析命名空间符号。`namespace_get` 只返回该
-namespace 是否存在；`IL` 是内置默认命名空间。namespace 不能嵌套；不提供
-`function` / `variable` 成员枚举 OP。
+namespace 是否存在；`IL` 是内置默认命名空间。namespace 不能嵌套；`official_functions`
+只返回清洗后的 IL 官方函数名列表（`listFunctions("^")` 后仅保留 `^[a-z]\w*$`），
+供客户端本地补全，不提供函数/变量成员枚举。
+
+`official_functions` 由服务端按 `server/config.toml` 的可选
+`[server].function_cache_prefixes` 过滤；未配置、为空或文件缺失时缓存全部官方函数。
+服务端在首次 `Start()` 或首次收到该 OP 时建立缓存，后续 `Stop()` / `Start()` 复用，
+配置变化时重建。该缓存只用于补全提示，不用 `fboundp` 判断函数是否存在。
 
 `function_help` 按 `namespace` + `name` 解析符号并调用 SKILL `help`，返回捕获的文档文本；
 无文档返回空串，命名空间不存在返回 `NAMESPACE_NOT_FOUND`，`help` 不可用或调用异常返回

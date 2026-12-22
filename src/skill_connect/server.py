@@ -61,6 +61,7 @@ def _toml_template(prefix: Path, runtime_dir: Path) -> str:
         '# log_level = "info"\n'
         "# log_max_bytes = 52428800\n"
         "# log_code = true\n"
+        '# function_cache_prefixes = ["db", "ge"]\n'
         f'runtime_dir = "{runtime_dir}"\n'
     )
 

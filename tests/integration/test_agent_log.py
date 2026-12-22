@@ -28,7 +28,11 @@ def test_agent_writes_jsonl_log(stack) -> None:
     assert "event_session_start" in names
     assert "event_request_received" in names
     assert "event_request_finish" in names
-    finish = next(event for event in events if event["event"] == "event_request_finish")
+    finish = next(
+        event
+        for event in events
+        if event["event"] == "event_request_finish" and event.get("kind") == "EXEC"
+    )
     assert finish["status"] == "ok"
     assert finish["result_kind"] == "number"
     assert finish["skill_source"] == "client"

@@ -70,6 +70,27 @@ def test_hello_forwards_inline_budget(stack) -> None:
         client.close()
 
 
+def test_instance_creation_fetches_official_functions_once(stack) -> None:
+    agent, ciw = stack
+    ciw.official_functions = ["dbCreateRect", "Bad?", "_hidden", "dbCreateRect"]
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        function_dir = dir(inst.namespace().func)
+        assert "dbCreateRect" in function_dir
+        assert "Bad?" not in function_dir
+        assert "_hidden" not in function_dir
+        assert inst._official_functions == ("dbCreateRect",)
+        assert "dbCreateRect" not in dir(inst.namespace("ycGeom").func)
+
+        fetched = sum('"op":"official_functions"' in line for line in ciw.lines)
+        assert fetched == 1
+        assert client.instance("ABCD2345") is inst
+        assert sum('"op":"official_functions"' in line for line in ciw.lines) == 1
+    finally:
+        client.close()
+
+
 def test_busy_reports_idle(stack) -> None:
     agent, _ = stack
     client = Client.local(runtime=agent.runtime)
@@ -313,9 +334,11 @@ def test_result_queue_ms_reflects_waiting(stack) -> None:
     second = Client.local(runtime=agent.runtime)
     results = []
     try:
+        first_inst = first.instance("ABCD2345")
+        second_inst = second.instance("ABCD2345")
         ciw.slow_delay = 0.25
         worker = threading.Thread(
-            target=lambda: results.append(first.instance("ABCD2345").exec("slow", timeout=5.0)),
+            target=lambda: results.append(first_inst.exec("slow", timeout=5.0)),
         )
         worker.start()
         deadline = time.monotonic() + 2.0
@@ -323,7 +346,7 @@ def test_result_queue_ms_reflects_waiting(stack) -> None:
             time.sleep(0.01)
         assert agent.running is not None
 
-        queued = second.instance("ABCD2345").exec("1 + 2", timeout=5.0)
+        queued = second_inst.exec("1 + 2", timeout=5.0)
         worker.join(timeout=5.0)
 
         assert results and results[0].ok
@@ -447,6 +470,8 @@ def test_agent_close_surfaces_session_gone(stack) -> None:
     try:
         inst = client.instance("ABCD2345")
         agent._cleanup()
+        assert inst._transport_obj is not None
+        inst._transport_obj.close()
         time.sleep(0.1)
         with pytest.raises(SkillConnectError):
             inst.exec("1 + 2", timeout=1.0)
