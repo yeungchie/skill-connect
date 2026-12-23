@@ -344,3 +344,15 @@ def test_bootstrap_disables_agent_output_retention_before_start():
     disabled = text.index("_ycSkillConnectJob->retainOutput = nil")
     started = text.index("_ycSkillConnectJob->start()", created)
     assert created < disabled < started
+
+
+def test_start_uses_run_python_launcher():
+    text = (SRC / "bootstrap.il").read_text(encoding="utf-8")
+    assert "run-agent.sh" not in text
+    assert "SKILL_CONNECT_AGENT_SCRIPT" not in text
+    assert '"skill_connect.agent"' in text
+    assert "Executable()" in text
+
+
+def test_bash_shims_asset_is_removed():
+    assert not (ASSETS.parent / "bash").exists()

@@ -112,18 +112,11 @@ TEXTS: dict[str, dict[str, str]] = {
         # skill-connect-server
         "server_description": "Install or inspect the skill-connect server runtime.",
         "server_install_help": (
-            "write run-python.sh and link the server assets and shims (no code is copied)"
+            "capture the current Python environment in run-python.sh and link SKILL assets"
         ),
         "server_install_description": (
-            "Write run-python.sh, create config.toml, and link the server assets and shims."
-        ),
-        "server_prefix": "installation root (default: ~/.skill-connect)",
-        "server_python": (
-            "interpreter path, or a version such as 3.8 to resolve through uv (default: auto)"
-        ),
-        "server_uv_python": (
-            "run agent/bridge through `uv run --no-project --python <version> python` "
-            "instead of a fixed interpreter path"
+            "Write run-python.sh using the current interpreter and sys.path, "
+            "create config.toml, and link the SKILL assets."
         ),
         "server_print_ssh_hardening": (
             "print an optional authorized_keys forced-command example (disabled by default)"
@@ -246,15 +239,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "client_target_label": "目标实例 label（覆盖配置）",
         # skill-connect-server
         "server_description": "安装或检查 skill-connect 服务端运行时。",
-        "server_install_help": "生成 run-python.sh 并链接服务端资产与启动脚本（不复制代码）",
+        "server_install_help": "把当前 Python 环境固化到 run-python.sh 并链接 SKILL 资产",
         "server_install_description": (
-            "生成 run-python.sh、创建 config.toml 并链接服务端资产与启动脚本。"
-        ),
-        "server_prefix": "安装根目录（默认 ~/.skill-connect）",
-        "server_python": "解释器路径，或由 uv 解析的版本号如 3.8（默认 auto）",
-        "server_uv_python": (
-            "通过 `uv run --no-project --python <version> python` 运行 agent/bridge，"
-            "而不是固定解释器路径"
+            "使用当前解释器与 sys.path 生成 run-python.sh、创建 config.toml 并链接 SKILL 资产。"
         ),
         "server_print_ssh_hardening": "输出可选的 authorized_keys 强制命令示例（默认关闭）",
         "server_no_group_read": "服务端文件仅所有者可读，不启用同组可读",

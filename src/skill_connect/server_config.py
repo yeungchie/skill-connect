@@ -20,7 +20,7 @@ CONFIG_NAME = "config.toml"
 
 
 def home() -> Path:
-    return Path(os.environ.get("SKILL_CONNECT_HOME", DEFAULT_HOME)).expanduser()
+    return Path(DEFAULT_HOME).expanduser()
 
 
 def default_path() -> Path:

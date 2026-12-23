@@ -18,6 +18,7 @@ let((t_file t_dir t_oo l_files)
         "test_list_cursor.il"
         "test_list_inplace.il"
         "test_release_all.il"
+        "test_python_run.il"
     )
     foreach(t_file l_files
         load(strcat(t_dir t_file))

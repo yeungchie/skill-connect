@@ -36,12 +36,15 @@ def test_pick_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
     assert server_config.pick(None, "SKILL_CONNECT_LOG_LEVEL", "info") == "info"
 
 
-def test_config_path_honors_overrides(
+def test_config_path_uses_fixed_home_and_explicit_override(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("SKILL_CONNECT_HOME", str(tmp_path))
-    assert server_config.config_path() == tmp_path / "server" / "config.toml"
+    assert server_config.home() == Path("~/.skill-connect").expanduser()
+    assert server_config.config_path() == (
+        Path("~/.skill-connect").expanduser() / "server" / "config.toml"
+    )
     explicit = tmp_path / "custom.toml"
     monkeypatch.setenv("SKILL_CONNECT_SERVER_TOML", str(explicit))
     assert server_config.config_path() == explicit

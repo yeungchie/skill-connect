@@ -156,6 +156,10 @@ addToNamespace("ycSkillConnect"
         Status
         LogDir
         LogFile
+        ; python.il
+        Executable
+        RunPython
+        RunPythonCode
         _CiwPid
         _AbsPath
         _Start
@@ -168,8 +172,6 @@ addToNamespace("ycSkillConnect"
         _ycSkillConnectHello
         _ycSkillConnectStatusId
         _ycSkillConnectStatusReply
-        _ycSkillConnectScript
-        _ycSkillConnectFile
     ))
 )
     )

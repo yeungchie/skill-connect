@@ -21,7 +21,9 @@ from ._pump import ReaderPump
 from ._target import validate_destination
 from .ssh import _validate_server_alive
 
-DEFAULT_REMOTE_COMMAND = "sh ~/.skill-connect/server/bash/run-bridge.sh"
+DEFAULT_REMOTE_COMMAND = (
+    "PYTHONSAFEPATH=1 sh ~/.skill-connect/server/run-python.sh -m skill_connect.bridge"
+)
 
 
 @dataclass(frozen=True)

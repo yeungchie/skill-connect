@@ -106,6 +106,12 @@ def test_ssh_args_include_batchmode_and_proxyjump() -> None:
     assert args[-3:] == ["--", "lab", ssh_transport.DEFAULT_REMOTE_COMMAND]
 
 
+def test_default_remote_command_uses_run_python_launcher() -> None:
+    command = "PYTHONSAFEPATH=1 sh ~/.skill-connect/server/run-python.sh -m skill_connect.bridge"
+    assert command == ssh_transport.DEFAULT_REMOTE_COMMAND
+    assert command == paramiko_transport.DEFAULT_REMOTE_COMMAND
+
+
 def test_ssh_args_let_user_override_keepalive() -> None:
     args = ssh_transport._build_args(
         "lab",

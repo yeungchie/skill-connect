@@ -40,7 +40,6 @@ include = ["skill_connect*"]
 
 [tool.setuptools.package-data]
 skill_connect = [
-    "assets/bash/*.sh",
     "assets/skill/*.il",
     "assets/skill/src/*.il",
 ]

@@ -2,8 +2,7 @@
 
 This command no longer copies code or manages versions.  It writes one
 generated ``run-python.sh`` entrypoint, creates ``config.toml`` on first use,
-and links the bash and SKILL asset directories from the current checkout into
-``server/``.
+and links the SKILL asset directory from the current checkout into ``server/``.
 """
 
 from __future__ import annotations
@@ -11,12 +10,8 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
-import re
 import shlex
-import shutil
-import subprocess
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -35,13 +30,17 @@ from .i18n import (
 
 MIN_PYTHON = (3, 8)
 ASSETS = Path(__file__).resolve().parent / "assets"
-DEFAULT_PREFIX = "~/.skill-connect"
+DEFAULT_HOME = "~/.skill-connect"
 SERVER_DIR_NAME = "server"
 ENTRYPOINT_NAME = "run-python.sh"
 TOML_NAME = "config.toml"
-BASH_LINK_NAME = "bash"
 SKILL_LINK_NAME = "skill"
-LINK_NAMES = (BASH_LINK_NAME, SKILL_LINK_NAME)
+
+
+def _install_prefix() -> Path:
+    """Return the fixed server installation root; it is not configurable."""
+
+    return Path(DEFAULT_HOME).expanduser()
 
 
 def _toml_template(prefix: Path, runtime_dir: Path) -> str:
@@ -51,8 +50,9 @@ def _toml_template(prefix: Path, runtime_dir: Path) -> str:
     return (
         "# Server-side defaults for skill-connect Agent and Bridge.\n"
         "#\n"
-        "# The Python interpreter is defined by ./run-python.sh. Change it with:\n"
-        "#   skill-connect-server install --python /path/to/python\n"
+        "# The Python interpreter and module search path are captured by\n"
+        "# ./run-python.sh when `skill-connect-server install` runs. Re-run\n"
+        "# install from the Python environment you want the server to use.\n"
         "#\n"
         "# Optional values below are commented out; uncomment to override.\n"
         "\n"
@@ -64,18 +64,6 @@ def _toml_template(prefix: Path, runtime_dir: Path) -> str:
         '# function_cache_prefixes = ["db", "ge"]\n'
         f'runtime_dir = "{runtime_dir}"\n'
     )
-
-
-@dataclass(frozen=True)
-class Interpreter:
-    """A command prefix that runs Python 3.8+.
-
-    ``argv`` is everything before the script path, so both a plain interpreter
-    and ``uv run --python 3.8 python`` fit the same shape.
-    """
-
-    argv: tuple[str, ...]
-    label: str
 
 
 def _chmod(path: Path, mode: int) -> None:
@@ -95,160 +83,33 @@ def _modes(group_read: bool) -> tuple[int, int, int]:
     return 0o700, 0o600, 0o700
 
 
-def _find_uv() -> str | None:
-    override = os.environ.get("SKILL_CONNECT_UV")
-    candidates = [override, shutil.which("uv"), str(Path.home() / ".local/bin/uv")]
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
-            return str(Path(candidate).resolve())
-    return None
+def _snapshot_sys_path() -> list[str]:
+    """Capture the installer's absolute sys.path entries in order."""
 
-
-def _uv_python(uv: str, spec: str) -> str:
-    """Resolve a uv-managed interpreter to its absolute path.
-
-    ``uv python find`` only selects an interpreter; it never creates a project
-    virtual environment, so running it inside a source checkout is safe.
-    """
-
-    try:
-        completed = subprocess.run(
-            [uv, "python", "find", spec],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=120.0,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise SystemExit(f"uv could not resolve Python {spec}: {exc}") from exc
-    path = completed.stdout.strip().splitlines()[-1] if completed.stdout.strip() else ""
-    if completed.returncode != 0 or not path or not Path(path).is_file():
-        detail = (completed.stderr or completed.stdout).strip()
-        raise SystemExit(f"uv could not resolve Python {spec}: {detail}")
-    return path
-
-
-def _version_of(interpreter: Interpreter, timeout: float = 30.0) -> tuple[int, int]:
-    try:
-        completed = subprocess.run(
-            [
-                *interpreter.argv,
-                "-c",
-                "import sys; print('%d.%d' % sys.version_info[:2])",
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise SystemExit(f"cannot run {interpreter.label}: {exc}") from exc
-    if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout).strip()
-        raise SystemExit(f"{interpreter.label} is not usable: {detail}")
-    try:
-        major, minor = completed.stdout.strip().split(".")[:2]
-        return int(major), int(minor)
-    except ValueError as exc:
-        raise SystemExit(f"cannot parse the version of {interpreter.label}") from exc
-
-
-def _uv_runner(uv: str, spec: str) -> Interpreter:
-    """Build a command prefix that lets uv pick the interpreter at run time.
-
-    ``--no-project`` is required here: the entrypoint inherits the CIW working
-    directory, and without it uv would create ``.venv`` next to a stray
-    ``pyproject.toml``.  The final ``python`` makes uv run an explicit
-    interpreter command instead of treating the Agent entry as a script.
-    """
-
-    argv = (uv, "run", "--no-project", "--python", spec, "python")
-    return Interpreter(argv=argv, label=f"uv run --no-project --python {spec} python")
-
-
-def resolve_interpreter(spec: str | None, *, uv_python: str | None = None) -> Interpreter:
-    """Resolve ``--python`` to a command that runs Python 3.8+.
-
-    ``auto`` prefers the interpreter running the installer. A version such as
-    ``3.8`` or ``3.12`` is resolved through uv to an absolute interpreter path,
-    so the generated entrypoint never needs a project environment.
-    """
-
-    if uv_python:
-        if spec and spec != "auto":
-            raise SystemExit("--python and --uv-python are mutually exclusive")
-        if not re.fullmatch(r"[A-Za-z0-9._@+-]+", uv_python):
-            raise SystemExit(f"--uv-python expects a version such as 3.8, got {uv_python!r}")
-        uv = _find_uv()
-        if uv is None:
-            raise SystemExit(
-                "--uv-python needs uv, but uv was not found; "
-                "pass an absolute interpreter path with --python instead"
-            )
-        interpreter = _uv_runner(uv, uv_python)
-        # 首次运行可能触发 uv 下载解释器，给足时间。
-        version = _version_of(interpreter, timeout=300.0)
-        if version < MIN_PYTHON:
-            raise SystemExit(
-                f"{interpreter.label} is Python {version[0]}.{version[1]}; "
-                f"skill-connect needs {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+"
-            )
-        return interpreter
-
-    if spec and spec != "auto":
-        if re.fullmatch(r"\d+\.\d+(?:\.\d+)?", spec):
-            uv = _find_uv()
-            if uv is None:
-                raise SystemExit(
-                    f"--python {spec} needs uv, but uv was not found; "
-                    "pass an absolute interpreter path instead"
-                )
-            path = _uv_python(uv, spec)
-            interpreter = Interpreter(argv=(path,), label=f"uv python {spec} ({path})")
-        else:
-            # --python 是“解释器”而不是“命令”：像 `uv run --python=3.8`
-            # 这样的前缀会写进 entrypoint，多一层进程且依赖运行时 uv，直接拒绝。
-            if any(character.isspace() for character in spec):
-                raise SystemExit(
-                    f"--python expects an interpreter path or version, not a command: {spec!r}; "
-                    "use --python 3.8, --uv-python 3.8, or run the installer itself "
-                    "with uv (`uv run --no-project --with skill-connect "
-                    "--python 3.8 python -m ...`)"
-                )
-            interpreter = Interpreter(argv=(spec,), label=spec)
-        version = _version_of(interpreter)
-        if version < MIN_PYTHON:
-            raise SystemExit(
-                f"{interpreter.label} is Python {version[0]}.{version[1]}; "
-                f"skill-connect needs {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+"
-            )
-        return interpreter
-
-    current = Interpreter(argv=(sys.executable,), label=sys.executable)
-    if sys.version_info[:2] >= MIN_PYTHON:
-        return current
-    uv = _find_uv()
-    if uv is None:
-        raise SystemExit(
-            f"the installer is running on Python {sys.version_info[0]}.{sys.version_info[1]}; "
-            f"skill-connect needs {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+. "
-            "Pass --python /path/to/python3.8 (or install uv and pass --python 3.8)"
-        )
-    path = _uv_python(uv, "3.8")
-    fallback = Interpreter(argv=(path,), label=f"uv python 3.8 ({path})")
-    version = _version_of(fallback)
-    if version < MIN_PYTHON:
-        raise SystemExit(f"{fallback.label} resolved to Python {version[0]}.{version[1]}")
-    return fallback
+    entries: list[str] = []
+    seen: set[str] = set()
+    for raw in sys.path:
+        if not isinstance(raw, str):
+            continue
+        path = os.getcwd() if raw == "" else raw
+        normalized = os.path.abspath(path)
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        entries.append(normalized)
+    package_root = os.path.abspath(str(Path(__file__).resolve().parent.parent))
+    if package_root not in seen:
+        entries.append(package_root)
+    return entries
 
 
 def _entrypoint_text(
-    interpreter: Interpreter,
+    executable: str,
+    python_path: list[str],
     *,
     group_read: bool,
     bytecode_cache: bool = False,
 ) -> str:
-    parts = " ".join(shlex.quote(part) for part in interpreter.argv)
     # 服务端源码可能放在只读或共享目录，运行期默认不写 __pycache__；
     # 需要缓存时才显式放开，并清掉可能从外部继承的禁用开关。
     if bytecode_cache:
@@ -258,20 +119,28 @@ def _entrypoint_text(
             "# bytecode cache: disabled (server sources stay read-only)\n"
             "export PYTHONDONTWRITEBYTECODE=1\n"
         )
+    pythonpath_line = ""
+    if python_path:
+        pythonpath = shlex.quote(":".join(python_path))
+        pythonpath_line = (
+            f"PYTHONPATH={pythonpath}${{PYTHONPATH:+:$PYTHONPATH}}\nexport PYTHONPATH\n"
+        )
     return (
         "#!/bin/sh\n"
         "# Generated by skill-connect-server install; re-run install to change.\n"
-        f"# interpreter: {interpreter.label}\n"
+        f"# interpreter: {executable}\n"
         "set -eu\n"
         f"export SKILL_CONNECT_LOG_GROUP_READ={'1' if group_read else '0'}\n"
         f"{cache_lines}"
-        f'exec {parts} "$@"\n'
+        f"{pythonpath_line}"
+        f'exec {shlex.quote(executable)} "$@"\n'
     )
 
 
 def _write_entrypoint(
     path: Path,
-    interpreter: Interpreter,
+    executable: str,
+    python_path: list[str],
     *,
     group_read: bool,
     mode: int,
@@ -280,7 +149,8 @@ def _write_entrypoint(
     write_text_lf(
         path,
         _entrypoint_text(
-            interpreter,
+            executable,
+            python_path,
             group_read=group_read,
             bytecode_cache=bytecode_cache,
         ),
@@ -346,15 +216,18 @@ def load_line(prefix: Path) -> str:
 
 def install(
     *,
-    prefix: Path,
-    python: str | None = "auto",
-    uv_python: str | None = None,
     group_read: bool = True,
     bytecode_cache: bool = False,
 ) -> dict[str, Any]:
-    interpreter = resolve_interpreter(python, uv_python=uv_python)
+    if sys.version_info[:2] < MIN_PYTHON:
+        raise SystemExit(
+            f"the installer is running on Python {sys.version_info[0]}.{sys.version_info[1]}; "
+            f"skill-connect needs {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+"
+        )
+    executable = os.path.abspath(sys.executable)
+    python_path = _snapshot_sys_path()
     dir_mode, file_mode, exec_mode = _modes(group_read)
-    prefix = prefix.expanduser().resolve()
+    prefix = _install_prefix().resolve()
     server_dir = prefix / SERVER_DIR_NAME
     server_dir.mkdir(parents=True, exist_ok=True)
     _chmod(prefix, dir_mode)
@@ -363,7 +236,8 @@ def install(
     entrypoint = server_dir / ENTRYPOINT_NAME
     _write_entrypoint(
         entrypoint,
-        interpreter,
+        executable,
+        python_path,
         group_read=group_read,
         bytecode_cache=bytecode_cache,
         mode=exec_mode,
@@ -376,9 +250,9 @@ def install(
         file_mode,
     )
 
-    links: dict[str, str] = {}
-    for name in LINK_NAMES:
-        links[name] = str(_link_asset(ASSETS / name, server_dir / name))
+    links = {
+        SKILL_LINK_NAME: str(_link_asset(ASSETS / SKILL_LINK_NAME, server_dir / SKILL_LINK_NAME))
+    }
 
     return {
         "prefix": str(prefix),
@@ -386,7 +260,7 @@ def install(
         "version": VERSION,
         "protocol": PROTOCOL_VERSION,
         "entrypoint": str(entrypoint),
-        "interpreter": list(interpreter.argv),
+        "interpreter": executable,
         "bytecode_cache": bytecode_cache,
         "toml": str(toml_path),
         "toml_created": toml_created,
@@ -404,8 +278,8 @@ def _read_server_table(path: Path) -> dict[str, Any]:
     return section if isinstance(section, dict) else {}
 
 
-def status(prefix: Path) -> dict[str, Any]:
-    prefix = prefix.expanduser().resolve()
+def status() -> dict[str, Any]:
+    prefix = _install_prefix().resolve()
     server_dir = prefix / SERVER_DIR_NAME
     entrypoint = server_dir / ENTRYPOINT_NAME
     toml_path = server_dir / TOML_NAME
@@ -414,7 +288,7 @@ def status(prefix: Path) -> dict[str, Any]:
     text = entrypoint.read_text(encoding="utf-8")
     argv = _entrypoint_argv(text)
     links: dict[str, str] = {}
-    for name in LINK_NAMES:
+    for name in (SKILL_LINK_NAME,):
         link = server_dir / name
         if link.is_symlink():
             target = os.readlink(link)
@@ -475,21 +349,6 @@ def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
         description_key="server_install_description",
     )
     install_parser.add_argument(
-        "--prefix",
-        default=DEFAULT_PREFIX,
-        help=strings["server_prefix"],
-    )
-    install_parser.add_argument(
-        "--python",
-        default="auto",
-        help=strings["server_python"],
-    )
-    install_parser.add_argument(
-        "--uv-python",
-        default=None,
-        help=strings["server_uv_python"],
-    )
-    install_parser.add_argument(
         "--print-ssh-hardening",
         action="store_true",
         help=strings["server_print_ssh_hardening"],
@@ -507,28 +366,17 @@ def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
         help=strings["server_allow_bytecode_cache"],
     )
 
-    status_parser = add_subparser(
+    add_subparser(
         sub,
         "status",
         help_key="server_status_help",
         description_key="server_status_description",
     )
-    status_parser.add_argument(
-        "--prefix",
-        default=DEFAULT_PREFIX,
-        help=strings["server_prefix"],
-    )
-
-    path_parser = add_subparser(
+    add_subparser(
         sub,
         "path",
         help_key="server_path_help",
         description_key="server_path_description",
-    )
-    path_parser.add_argument(
-        "--prefix",
-        default=DEFAULT_PREFIX,
-        help=strings["server_prefix"],
     )
 
     add_language_options(parser, strings)
@@ -548,15 +396,11 @@ def main(argv: list[str] | None = None) -> int:
     resolve_language(args, parser)
     if args.command == "install":
         result = install(
-            prefix=Path(args.prefix),
-            python=args.python,
-            uv_python=args.uv_python,
             group_read=args.group_read,
             bytecode_cache=args.bytecode_cache,
         )
         print(f"installed skill-connect {result['version']} at {result['server_dir']}")
-        interpreter = " ".join(shlex.quote(part) for part in result["interpreter"])
-        print(f"entrypoint: {result['entrypoint']} -> {interpreter}")
+        print(f"entrypoint: {result['entrypoint']} -> {result['interpreter']}")
         for name, target in result["links"].items():
             print(f"{name}: {target}")
         print(result["load"])
@@ -564,12 +408,14 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 "optional authorized_keys hardening "
                 '(opt-in; do not apply to your normal login key): command="'
+                "PYTHONSAFEPATH=1 sh "
                 + result["prefix"]
-                + '/server/bash/run-bridge.sh",no-pty,no-port-forwarding <public-key>'
+                + '/server/run-python.sh -m skill_connect.bridge",'
+                "no-pty,no-port-forwarding <public-key>"
             )
         return 0
     if args.command == "status":
-        info = status(Path(args.prefix))
+        info = status()
         for key in ("prefix", "version", "protocol", "entrypoint", "interpreter"):
             print(f"{key}: {info[key]}")
         print(f"bytecode_cache: {'enabled' if info['bytecode_cache'] else 'disabled'}")
@@ -584,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
         print(info["load"])
         return 0
     if args.command == "path":
-        print(load_line(Path(args.prefix)))
+        print(load_line(_install_prefix()))
         return 0
     return 2
 

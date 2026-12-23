@@ -18,21 +18,14 @@ CIW 里的 Agent，由 SKILL 执行并返回活引用。
 
 ```bash
 python -m pip install --user skill-connect
-python -m skill_connect.server install \
-  --prefix ~/.skill-connect \
-  --python /path/to/python3.8
+python -m skill_connect.server install
 ```
 
-`--python 3.8` 通过 uv 解析版本；`--uv-python 3.8` 让运行期改用
-`uv run --no-project --python 3.8 python`。`skill-connect-server install ...`
-与 `python -m skill_connect.server install ...` 等价。
-
-如果安装器本身无法在旧 Python 上启动：
-
-```bash
-uv run --no-project --with skill-connect --python 3.8 \
-  python -m skill_connect.server install --prefix ~/.skill-connect
-```
+`install` 会把执行 install 的当前 Python 解释器与 `sys.path` 固化到
+`server/run-python.sh`，因此请在希望服务端长期使用的环境（venv、uv tool 或系统
+Python）中运行；`run-python.sh` 选定的环境可以直接 `import skill_connect`。
+`skill-connect-server install ...` 与 `python -m skill_connect.server install ...`
+等价。
 
 在目标 CIW 中加载并启动：
 
@@ -41,9 +34,9 @@ load("/home/you/.skill-connect/server/skill/load.il")
 ycSkillConnect::Start()
 ```
 
-`skill-connect-server path` 打印可直接复制的 `load()` 行（自定义 `--prefix` 时加
-`--prefix <path>`）。安装器会在 `server/` 下创建 `skill` 和 `bash` 软链接，分别指向
-当前源码的 `assets/skill` 与 `assets/bash`，因此 `load()` 不需要写出源码路径。
+`skill-connect-server path` 打印可直接复制的 `load()` 行。安装器会在
+`~/.skill-connect/server/` 下创建 `skill` 软链接指向当前源码的
+`assets/skill`，因此 `load()` 不需要写出源码路径。
 `load.il` 只加载定义，不会自动启动 Agent。交互式 CIW 由事件循环自动泵 IPC 回调；
 `dbAccess` 等无头解释器需要显式调用 `Serve`：
 
@@ -53,7 +46,7 @@ ycSkillConnect::Serve(?timeout 60)
 ```
 
 `Start` 常用参数：`?label`、`?code`、`?logDir`、`?logLevel`、`?logCode`。
-省略 `?code` 时由 Agent 生成并在启动后打印。安装布局、解释器选择、日志格式与
+省略 `?code` 时由 Agent 生成并在启动后打印。安装布局、Python 环境、日志格式与
 运行参数见 `docs/deployment.md`。
 
 ## 客户端安装
@@ -219,6 +212,19 @@ cfg["count"] = 3
 - `inst.exec()` 是原始 SKILL 逃生口，返回 `Result`；常规操作使用结构化接口。
 
 完整类型映射与边界见 `docs/object-model.md`。
+
+## 在 SKILL 中运行 Python
+
+`load.il` 加载后提供以下 SKILL 接口：
+
+- `ycSkillConnect::Executable()` 返回服务端 `run-python.sh` 的绝对路径；
+- `ycSkillConnect::RunPython(path)` 用独立进程执行 Python 文件；
+- `ycSkillConnect::RunPythonCode(code)` 用独立进程执行 Python 代码。
+
+`RunPython` / `RunPythonCode` 都通过 `ycSubProcess::CreateJob` 启动并开启 verbose，
+返回已启动的 `AsyncJob`；输出实时打印到 CIW，同时保留在任务的输出流中，可用
+`await()`、`wait()`、`kill()` 等控制。每次调用都是独立进程，不保留 Python 状态；
+`run-python.sh` 已带入安装时的解释器与 `sys.path`，脚本可以直接 `import skill_connect`。
 
 ## 实例失联
 

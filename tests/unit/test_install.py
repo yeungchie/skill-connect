@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -7,7 +8,6 @@ import pytest
 import skill_connect.server as install_module
 from skill_connect.server import (
     ASSETS,
-    Interpreter,
     _entrypoint_argv,
     _entrypoint_text,
     _modes,
@@ -15,80 +15,93 @@ from skill_connect.server import (
 )
 
 
-def test_resolve_explicit_interpreter() -> None:
-    interpreter = install_module.resolve_interpreter(sys.executable)
-    assert interpreter.argv == (sys.executable,)
-    assert interpreter.label == sys.executable
-
-
-def test_resolve_rejects_command_prefix() -> None:
-    with pytest.raises(SystemExit, match="not a command"):
-        install_module.resolve_interpreter("uv run --python=3.12")
-
-
-def test_resolve_uv_python_requires_uv(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(install_module, "_find_uv", lambda: None)
-    with pytest.raises(SystemExit, match="uv was not found"):
-        install_module.resolve_interpreter("auto", uv_python="3.12")
-
-
-def test_resolve_uv_python_conflicts_with_python() -> None:
-    with pytest.raises(SystemExit, match="mutually exclusive"):
-        install_module.resolve_interpreter(sys.executable, uv_python="3.12")
-
-
 def test_entrypoint_writes_interpreter_and_group_read() -> None:
-    interpreter = Interpreter(
-        argv=("/home/u/.local/share/uv/python/cpython-3.12/bin/python3.12",),
-        label="uv python 3.12",
-    )
-    text = _entrypoint_text(interpreter, group_read=True)
-    assert "# interpreter: uv python 3.12" in text
+    executable = "/home/u/.local/share/uv/python/cpython-3.12/bin/python3.12"
+    text = _entrypoint_text(executable, ["/home/u/src"], group_read=True)
+    assert f"# interpreter: {executable}" in text
     assert "export SKILL_CONNECT_LOG_GROUP_READ=1" in text
     assert "export PYTHONDONTWRITEBYTECODE=1" in text
-    assert 'exec /home/u/.local/share/uv/python/cpython-3.12/bin/python3.12 "$@"' in text
+    assert f'exec {executable} "$@"' in text
+
+
+def test_entrypoint_captures_python_path_and_preserves_existing() -> None:
+    text = _entrypoint_text("/opt/python3.12", ["/home/u/pkg one", "/opt/site"], group_read=True)
+    assert "PYTHONPATH='/home/u/pkg one:/opt/site'${PYTHONPATH:+:$PYTHONPATH}" in text
+    assert "export PYTHONPATH" in text
 
 
 def test_entrypoint_disables_bytecode_cache_by_default() -> None:
-    interpreter = Interpreter(argv=("/opt/python3.12",), label="python3.12")
-    text = _entrypoint_text(interpreter, group_read=True)
+    text = _entrypoint_text("/opt/python3.12", ["/opt/site"], group_read=True)
     assert "# bytecode cache: disabled" in text
     assert "export PYTHONDONTWRITEBYTECODE=1" in text
     assert "unset PYTHONDONTWRITEBYTECODE" not in text
 
 
 def test_entrypoint_can_allow_bytecode_cache() -> None:
-    interpreter = Interpreter(argv=("/opt/python3.12",), label="python3.12")
-    text = _entrypoint_text(interpreter, group_read=True, bytecode_cache=True)
+    text = _entrypoint_text(
+        "/opt/python3.12",
+        ["/opt/site"],
+        group_read=True,
+        bytecode_cache=True,
+    )
     assert "# bytecode cache: enabled" in text
     assert "unset PYTHONDONTWRITEBYTECODE" in text
     assert "export PYTHONDONTWRITEBYTECODE=1" not in text
 
 
-def test_entrypoint_supports_uv_command() -> None:
-    interpreter = Interpreter(
-        argv=(
-            "/home/u/.local/bin/uv",
-            "run",
-            "--no-project",
-            "--python",
-            "3.12",
-            "python",
-        ),
-        label="uv run --no-project --python 3.12 python",
-    )
-    text = _entrypoint_text(interpreter, group_read=False)
+def test_entrypoint_supports_group_read_disabled() -> None:
+    text = _entrypoint_text("/opt/python3.12", ["/opt/site"], group_read=False)
     assert "export SKILL_CONNECT_LOG_GROUP_READ=0" in text
-    assert ('exec /home/u/.local/bin/uv run --no-project --python 3.12 python "$@"') in text
+    assert 'exec /opt/python3.12 "$@"' in text
 
 
 def test_entrypoint_argv_round_trip() -> None:
-    interpreter = Interpreter(
-        argv=("/opt/py 3.12/bin/python",),
-        label="path with space",
-    )
-    text = _entrypoint_text(interpreter, group_read=True)
+    text = _entrypoint_text("/opt/py 3.12/bin/python", ["/opt/site"], group_read=True)
     assert _entrypoint_argv(text) == ["/opt/py 3.12/bin/python"]
+
+
+def test_snapshot_sys_path_normalizes_and_keeps_package_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    extra = tmp_path / "extra"
+    duplicated = tmp_path / "extra" / ".." / "extra"
+    monkeypatch.setattr(
+        install_module.sys,
+        "path",
+        [str(extra), "", str(duplicated), "relative-dir"],
+    )
+    monkeypatch.chdir(tmp_path)
+    captured = install_module._snapshot_sys_path()
+    assert captured == [
+        str(extra),
+        str(tmp_path),
+        str(tmp_path / "relative-dir"),
+        str(Path(install_module.__file__).resolve().parent.parent),
+    ]
+
+
+def test_install_cli_removed_interpreter_options() -> None:
+    parser = install_module.build_parser()
+    with pytest.raises(SystemExit):
+        parser.parse_args(["install", "--python", sys.executable])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["install", "--uv-python", "3.12"])
+    help_text = parser.format_help()
+    assert "--python" not in help_text
+    assert "--uv-python" not in help_text
+
+
+def test_server_cli_rejects_prefix_option() -> None:
+    parser = install_module.build_parser()
+    for argv in (
+        ["install", "--prefix", "/tmp/skill-connect"],
+        ["status", "--prefix", "/tmp/skill-connect"],
+        ["path", "--prefix", "/tmp/skill-connect"],
+    ):
+        with pytest.raises(SystemExit):
+            parser.parse_args(argv)
+    assert "--prefix" not in parser.format_help()
 
 
 def test_toml_template_uses_actual_user_paths(tmp_path: Path) -> None:
@@ -133,11 +146,10 @@ def test_install_output_shows_entrypoint_and_load_line(
             "version": "0.1.0",
             "protocol": 1,
             "entrypoint": "/home/B/.skill-connect/server/run-python.sh",
-            "interpreter": ["/opt/python3.12"],
+            "interpreter": "/opt/python3.12",
             "toml": "/home/B/.skill-connect/server/config.toml",
             "toml_created": False,
             "links": {
-                "bash": "/checkout/assets/bash",
                 "skill": "/checkout/assets/skill",
             },
             "load": 'SKILL: load("/home/B/.skill-connect/server/skill/load.il")',
@@ -149,35 +161,68 @@ def test_install_output_shows_entrypoint_and_load_line(
     assert lines[1] == (
         "entrypoint: /home/B/.skill-connect/server/run-python.sh -> /opt/python3.12"
     )
-    assert lines[2] == "bash: /checkout/assets/bash"
-    assert lines[3] == "skill: /checkout/assets/skill"
-    assert lines[4] == 'SKILL: load("/home/B/.skill-connect/server/skill/load.il")'
+    assert lines[2] == "skill: /checkout/assets/skill"
+    assert lines[3] == 'SKILL: load("/home/B/.skill-connect/server/skill/load.il")'
 
 
-def test_path_command_prints_load_line(capsys: pytest.CaptureFixture[str]) -> None:
+def test_install_ssh_hardening_hint_uses_run_python(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        install_module,
+        "install",
+        lambda **kwargs: {
+            "prefix": "/home/B/.skill-connect",
+            "server_dir": "/home/B/.skill-connect/server",
+            "version": "0.1.0",
+            "protocol": 1,
+            "entrypoint": "/home/B/.skill-connect/server/run-python.sh",
+            "interpreter": "/opt/python3.12",
+            "toml": "/home/B/.skill-connect/server/config.toml",
+            "toml_created": False,
+            "links": {"skill": "/checkout/assets/skill"},
+            "load": 'SKILL: load("/home/B/.skill-connect/server/skill/load.il")',
+        },
+    )
+    assert install_module.main(["install", "--print-ssh-hardening"]) == 0
+    output = capsys.readouterr().out
+    assert (
+        'command="PYTHONSAFEPATH=1 sh /home/B/.skill-connect/server/run-python.sh '
+        '-m skill_connect.bridge"' in output
+    )
+    assert "run-bridge.sh" not in output
+
+
+def test_path_command_prints_load_line(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prefix = tmp_path / ".skill-connect"
+    monkeypatch.setattr(install_module, "_install_prefix", lambda: prefix)
     assert install_module.main(["path"]) == 0
     line = capsys.readouterr().out.strip()
-    assert line == install_module.load_line(Path("~/.skill-connect"))
+    assert line == install_module.load_line(prefix)
     assert "server" in line
     assert "skill" in line
 
 
-def test_path_command_honors_prefix(
-    capsys: pytest.CaptureFixture[str],
+def test_status_reports_missing_entrypoint(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert install_module.main(["path", "--prefix", str(tmp_path)]) == 0
-    line = capsys.readouterr().out.strip()
-    assert line == install_module.load_line(tmp_path)
-
-
-def test_status_reports_missing_entrypoint(tmp_path: Path) -> None:
+    monkeypatch.setattr(install_module, "_install_prefix", lambda: tmp_path / ".skill-connect")
     with pytest.raises(SystemExit, match="run install first"):
-        status(tmp_path / ".skill-connect")
+        status()
 
 
-def test_status_reads_entrypoint_config_and_links(tmp_path: Path) -> None:
+def test_status_reads_entrypoint_config_and_links(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     prefix = tmp_path / ".skill-connect"
+    monkeypatch.setattr(install_module, "_install_prefix", lambda: prefix)
     server = prefix / "server"
     server.mkdir(parents=True)
     (server / "run-python.sh").write_text(
@@ -192,19 +237,22 @@ def test_status_reads_entrypoint_config_and_links(tmp_path: Path) -> None:
         '[server]\nlog_level = "debug"\n',
         encoding="utf-8",
     )
-    (server / "bash").mkdir()
-    info = status(prefix)
+    info = status()
     assert info["interpreter"] == "/opt/python3.12"
     # 旧版入口没有禁用语句，状态应如实报告为“允许缓存”。
     assert info["bytecode_cache"] is True
     assert info["config"] == {"log_level": "debug"}
-    assert info["links"]["bash"].endswith("(not a symlink)")
+    assert set(info["links"]) == {"skill"}
     assert info["links"]["skill"] == "missing"
     assert info["load"] == install_module.load_line(prefix)
 
 
-def test_status_reports_disabled_bytecode_cache(tmp_path: Path) -> None:
+def test_status_reports_disabled_bytecode_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     prefix = tmp_path / ".skill-connect"
+    monkeypatch.setattr(install_module, "_install_prefix", lambda: prefix)
     server = prefix / "server"
     server.mkdir(parents=True)
     (server / "run-python.sh").write_text(
@@ -215,47 +263,81 @@ def test_status_reports_disabled_bytecode_cache(tmp_path: Path) -> None:
         'exec /opt/python3.12 "$@"\n',
         encoding="utf-8",
     )
-    assert status(prefix)["bytecode_cache"] is False
+    assert status()["bytecode_cache"] is False
 
 
 @pytest.mark.skipif(os.name == "nt", reason="server-side symlinks are Linux-only")
-def test_install_creates_entrypoint_links_and_config(tmp_path: Path) -> None:
+def test_install_creates_entrypoint_links_and_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     prefix = tmp_path / ".skill-connect"
-    result = install_module.install(
-        prefix=prefix,
-        python=sys.executable,
-        group_read=True,
-    )
+    monkeypatch.setattr(install_module, "_install_prefix", lambda: prefix)
+    result = install_module.install(group_read=True)
     server = prefix / "server"
     entrypoint = server / "run-python.sh"
     assert entrypoint.is_file()
     text = entrypoint.read_text(encoding="utf-8")
-    assert "exec " in text
+    assert f'exec {sys.executable} "$@"' in text
     assert "export PYTHONDONTWRITEBYTECODE=1" in text
+    assert "export PYTHONPATH" in text
     assert (server / "config.toml").is_file()
     toml_text = (server / "config.toml").read_text(encoding="utf-8")
     assert str(prefix / "logs") in toml_text
     assert "runtime_dir =" in toml_text
-    for name in ("bash", "skill"):
-        link = server / name
-        assert link.is_symlink()
-        assert Path(os.readlink(link)) == (ASSETS / name).resolve()
+    link = server / "skill"
+    assert link.is_symlink()
+    assert Path(os.readlink(link)) == (ASSETS / "skill").resolve()
+    assert not (server / "bash").exists()
     assert result["toml_created"] is True
     assert result["load"] == install_module.load_line(prefix)
     assert entrypoint.stat().st_mode & 0o777 == 0o750
 
 
-@pytest.mark.skipif(os.name == "nt", reason="server-side symlinks are Linux-only")
-def test_install_keeps_existing_config(tmp_path: Path) -> None:
+@pytest.mark.skipif(os.name == "nt", reason="shell launchers are POSIX-only")
+def test_generated_entrypoint_imports_skill_connect_and_snapshot_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    (extra / "snapshot_probe.py").write_text("VALUE = 42\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(extra))
     prefix = tmp_path / ".skill-connect"
+    monkeypatch.setattr(install_module, "_install_prefix", lambda: prefix)
+    install_module.install(group_read=True)
+    entrypoint = prefix / "server" / "run-python.sh"
+    completed = subprocess.run(
+        [
+            str(entrypoint),
+            "-c",
+            (
+                "import json, skill_connect, snapshot_probe; "
+                "print(json.dumps({'module': skill_connect.__file__, "
+                "'value': snapshot_probe.VALUE}))"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        env={"PATH": os.environ.get("PATH", "")},
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert '"value": 42' in completed.stdout
+    assert "skill_connect" in completed.stdout
+
+
+@pytest.mark.skipif(os.name == "nt", reason="server-side symlinks are Linux-only")
+def test_install_keeps_existing_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prefix = tmp_path / ".skill-connect"
+    monkeypatch.setattr(install_module, "_install_prefix", lambda: prefix)
     server = prefix / "server"
     server.mkdir(parents=True)
     toml_path = server / "config.toml"
     toml_path.write_text('[server]\nlog_level = "warning"\n', encoding="utf-8")
-    result = install_module.install(
-        prefix=prefix,
-        python=sys.executable,
-        group_read=False,
-    )
+    result = install_module.install(group_read=False)
     assert result["toml_created"] is False
     assert toml_path.read_text(encoding="utf-8") == '[server]\nlog_level = "warning"\n'

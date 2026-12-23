@@ -113,21 +113,17 @@ procedure(_SetChunk(t_session t_value "tt")  ; -> t
 
 
 procedure(_OfficialFunctionConfigPath()  ; -> str
-    ; 返回服务端 config.toml 的路径，解析规则与 Python 侧保持一致。
+    ; 返回服务端固定安装路径下的 config.toml 路径。
     ;
     ; **返回**
     ;   (str) - 配置文件路径
-    let((t_path t_home)
+    let((t_path)
         t_path = getShellEnvVar("SKILL_CONNECT_SERVER_TOML")
         if(stringp(t_path) && t_path != ""
         then
             ycPathLib::Path(t_path)->expandUser()->str()
         else
-            t_home = getShellEnvVar("SKILL_CONNECT_HOME")
-            unless(stringp(t_home) && t_home != ""
-                t_home = "~/.skill-connect"
-            )
-            ycPathLib::Path(t_home)->expandUser()->join(
+            ycPathLib::Path("~/.skill-connect")->expandUser()->join(
                 "server"
                 "config.toml"
             )->str()

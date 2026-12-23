@@ -2,9 +2,6 @@ useNamespace("ycSkillConnect")
 unwindProtect(
     progn(
 
-; CurrentFile 只在加载期间可用；在文件最前面取一次，供默认脚本路径推断。
-_ycSkillConnectFile = ycPathLib::CurrentFile()->absolute()
-
 ; 重新加载时保留旧 Agent 的句柄，避免同一 CIW 里留下无法管理的孤儿进程。
 unless(boundp('_ycSkillConnectJob)
     _ycSkillConnectJob = nil
@@ -21,7 +18,6 @@ unless(boundp('_ycSkillConnectStatusId)
 unless(boundp('_ycSkillConnectStatusReply)
     _ycSkillConnectStatusReply = nil
 )
-_ycSkillConnectScript = nil
 
 
 procedure(_SendLine(t_line "t")  ; -> t
@@ -221,8 +217,7 @@ procedure(_AbsPath(t_path "t")  ; -> str
     ;
     ; **返回**
     ;   (str) - 可直接传给 subprocess 的绝对路径
-    ; absolute 而不是 resolve：保留用户给出的符号链接路径（例如
-    ; ~/.skill-connect/server/bash/run-agent.sh 需要让脚本自己看到这一层链接）。
+    ; absolute 而不是 resolve：保留用户给出的符号链接路径。
     ycPathLib::Path(t_path)->expandUser()->absolute()->str()
 )
 
@@ -273,12 +268,11 @@ procedure(_Start(l_args "l")  ; -> AsyncJob
 )
 
 
-procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runtime nil) (logDir nil) (logLevel nil) (logMaxBytes nil) (logCode t) "ggggggggg")  ; -> AsyncJob
+procedure(Start(\@key (label nil) (code nil) (transport nil) (runtime nil) (logDir nil) (logLevel nil) (logMaxBytes nil) (logCode t) "gggggggg")  ; -> AsyncJob
     ; 显式启动当前 CIW 的 Agent。
     ; 重复调用不会自动重启；需要换参数时先调用 Stop()。
     ;
     ; **参数**
-    ;   ?script     (str|nil) - run-agent.sh 路径；默认取 SKILL_CONNECT_AGENT_SCRIPT 或源码目录
     ;   ?label      (str|nil) - 实例标签；默认 <cwd>#<ciw-pid>
     ;   ?code       (str|nil) - 实例 code；省略时由 Agent 生成并随 HELLO 返回
     ;   ?transport  (str|nil) - 只接受 unix；默认 unix
@@ -290,20 +284,9 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
     ;
     ; **返回**
     ;   (AsyncJob) - 已启动的 Agent 任务
-    let((script_path bare args)
+    let((bare args)
         when(_ycSkillConnectJob && _ycSkillConnectJob->state() == 'active
             error("ycSkillConnect::Start: agent is already running; call ycSkillConnect::Stop() first")
-        )
-        script_path = if(script script _ycSkillConnectScript)
-        ; 多参数 subprocess 会给 "~" 加引号导致 shell 不展开，必须提前转成绝对路径。
-        when(script_path && script_path != ""
-            script_path = _AbsPath(script_path)
-        )
-        unless(script_path && script_path != "" && ycPathLib::Path(script_path)->isFile()
-            error(
-                "ycSkillConnect::Start: run-agent.sh not found at %A; run skill-connect-server install or set SKILL_CONNECT_AGENT_SCRIPT"
-                script_path
-            )
         )
         when(transport && transport != "unix"
             error("ycSkillConnect::Start: transport must be \"unix\"")
@@ -314,8 +297,12 @@ procedure(Start(\@key (script nil) (label nil) (code nil) (transport nil) (runti
                 error("ycSkillConnect::Start: code must be 4-16 letters or digits (hyphens allowed)")
             )
         )
-        args = tconc(nil "sh")
-        args = tconc(args script_path)
+        args = tconc(nil "env")
+        args = tconc(args "PYTHONSAFEPATH=1")
+        args = tconc(args "sh")
+        args = tconc(args Executable())
+        args = tconc(args "-m")
+        args = tconc(args "skill_connect.agent")
         args = tconc(args "--ciw-pid")
         args = tconc(args _CiwPid())
         when(transport
@@ -498,17 +485,6 @@ procedure(LogFile()  ; -> str
 )
 
 
-let((script_path)
-    script_path = getShellEnvVar("SKILL_CONNECT_AGENT_SCRIPT")
-    if(script_path && script_path != ""
-    then
-        script_path = _AbsPath(script_path)
-    else
-        ; src/bootstrap.il -> src -> skill -> assets，默认脚本位于 bash/run-agent.sh。
-        script_path = _ycSkillConnectFile->parent()->parent()->parent()->join("bash")->join("run-agent.sh")->str()
-    )
-    _ycSkillConnectScript = script_path
-)
 printf("[skill-connect] loaded; run ycSkillConnect::Start() to start the agent\n")
     )
     unuseNamespace("ycSkillConnect")
