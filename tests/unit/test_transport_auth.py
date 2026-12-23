@@ -48,6 +48,23 @@ def test_paramiko_rejects_proxyjump_before_connecting(monkeypatch: pytest.Monkey
         paramiko_transport.ParamikoTransport("lab", password="secret")
 
 
+def test_paramiko_missing_dependency_mentions_full_extra(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_import(name: str) -> object:
+        raise ImportError(name)
+
+    monkeypatch.setattr(paramiko_transport.importlib, "import_module", fail_import)
+
+    with pytest.raises(TransportError) as excinfo:
+        paramiko_transport.ParamikoTransport("host", password="secret")
+
+    message = str(excinfo.value)
+    assert "full" in message
+    assert "pip install 'skill-connect[full]'" in message
+    assert "uv sync --extra full" in message
+
+
 def test_paramiko_authentication_failure_mentions_mfa(monkeypatch: pytest.MonkeyPatch) -> None:
     class AuthenticationException(Exception):
         allowed_types = ("keyboard-interactive",)

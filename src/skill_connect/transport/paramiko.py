@@ -144,8 +144,10 @@ class ParamikoTransport:
             paramiko = importlib.import_module("paramiko")
         except ImportError as exc:
             raise TransportError(
-                "password authentication requires the full extra: "
-                "uv tool install 'skill-connect[full]'"
+                "password authentication requires the 'full' extra: "
+                "install with `pip install 'skill-connect[full]'`, "
+                "`uv sync --extra full` in a source checkout, or "
+                "`uv tool install 'skill-connect[full]'`"
             ) from exc
 
         destination = validate_destination(destination)

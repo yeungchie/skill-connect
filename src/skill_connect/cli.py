@@ -70,8 +70,10 @@ def _tomlkit() -> _TomlkitModule:
         import tomlkit
     except ImportError as exc:
         raise SkillConnectError(
-            "editing skill-connect.toml requires the full extra: "
-            "uv tool install 'skill-connect[full]'"
+            "editing skill-connect.toml requires the 'full' extra: "
+            "install with `pip install 'skill-connect[full]'`, "
+            "`uv sync --extra full` in a source checkout, or "
+            "`uv tool install 'skill-connect[full]'`"
         ) from exc
     return tomlkit
 

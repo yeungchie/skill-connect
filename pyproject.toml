@@ -29,6 +29,7 @@ dev = [
     "ty>=0.0.1a2",
     "tomlkit>=0.13",
     "ipython>=8.12.3",
+    "paramiko>=3.5",
 ]
 
 [tool.setuptools]
