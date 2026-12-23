@@ -55,4 +55,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM"]
 testpaths = ["tests"]
 pythonpath = ["tests"]
 addopts = "-q"
+markers = [
+    "e2e: requires an external Virtuoso/SSH environment and --run-e2e",
+]
 

@@ -280,7 +280,10 @@ JSON。`--host` 与 `--local` 互斥，`--local` 不使用 SSH/Bridge 且不能�
 
 `docs/deployment.md`（部署、日志与运行参数）、`docs/object-model.md`（类型映射）、
 `docs/protocol.md`（协议）、`docs/lifecycle.md`（生命周期）、
-`docs/leftovers.md`（已知限制）。
+`docs/leftovers.md`（已知限制）、`docs/e2e.md`（真实端到端测试）。
+
+真实端到端测试依赖外部 SSH/CIW 环境，默认跳过；复制 `.env.example` 为 `.env` 并配置后，
+用 `uv run pytest --run-e2e` 触发。密码认证与 GUI 附加脚本的用法见 `docs/e2e.md`。
 
 ## License
 

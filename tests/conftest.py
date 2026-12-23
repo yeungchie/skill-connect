@@ -9,6 +9,17 @@ from fakes.fake_ciw import FakeCiw
 from skill_connect.agent import Agent
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--run-e2e",
+        action="store_true",
+        default=False,
+        help=(
+            "run real end-to-end tests using the external configuration in .env or the environment"
+        ),
+    )
+
+
 def _wait_for_registry(runtime: Path, timeout: float = 5.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

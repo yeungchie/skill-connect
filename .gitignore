@@ -8,3 +8,6 @@ __pycache__/
 tmp/
 dist/
 build/
+.env
+.env.*
+!.env.example
