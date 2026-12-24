@@ -4,7 +4,7 @@
 
 - 服务端运行 Linux，服务端用户（运行 Virtuoso 的账号）拥有可用的 Python 3.8+。
 - Python 3.8–3.10 额外需要纯 Python 依赖 `tomli`（由包依赖自动安装）；Python 3.11+ 只使用标准库。内网无法解析构建依赖时，建议在外部构建 `py3-none-any` wheel 后离线安装。
-- CIW 中已加载 `skill-oo`，且 `ycPathLib` / `ycIO` / `ycLang` / `ycJson` / `ycCodec` / `ycSubProcess` / `ycDateTime` / `ycException` / `ycUtf8` / `ycString` / `ycToml` 可用。
+- CIW 中已加载 `skill-oo`（随 `skill-connect` 依赖安装，可用 `python -m skill_oo` 输出 `load()` 行），且 `ycPathLib` / `ycIO` / `ycLang` / `ycJson` / `ycCodec` / `ycSubProcess` / `ycDateTime` / `ycException` / `ycUtf8` / `ycString` / `ycToml` 可用。
 - 服务端代码由服务端自己安装或检出；客户端不上传代码、不修改服务端配置。
 
 ## 安装
@@ -13,6 +13,7 @@
 
 ```bash
 python -m pip install --user skill-connect
+python -m skill_oo >> ~/.cdsinit
 python -m skill_connect.server install
 ```
 

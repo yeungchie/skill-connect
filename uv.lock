@@ -1238,6 +1238,7 @@ name = "skill-connect"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "skill-oo" },
     { name = "tomli", marker = "python_full_version < '3.11'" },
 ]
 
@@ -1269,6 +1270,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "paramiko", marker = "extra == 'full'", specifier = ">=3.5" },
+    { name = "skill-oo", specifier = ">=0.1.0" },
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2.0" },
     { name = "tomlkit", marker = "extra == 'full'", specifier = ">=0.13" },
 ]
@@ -1282,6 +1284,14 @@ dev = [
     { name = "ruff", specifier = ">=0.9" },
     { name = "tomlkit", specifier = ">=0.13" },
     { name = "ty", specifier = ">=0.0.1a2" },
+]
+
+[[package]]
+name = "skill-oo"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/40/c4/8e6a1c0b4f9a952397c4227ef62f5bd02c67443d4cdcf2749a3c6fcf90b4/skill_oo-0.1.0-py2.py3-none-any.whl", hash = "sha256:b625871dd46ebccfca4c8b3eb2a219e9059fbe8e316ce500116066f6f2f2c030", size = 318294, upload-time = "2026-12-24T16:52:31.363Z" },
 ]
 
 [[package]]

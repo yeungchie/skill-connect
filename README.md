@@ -8,7 +8,8 @@ CIW 里的 Agent，由 SKILL 执行并返回活引用。
 
 服务端运行期要求 Python 3.8+；Python 3.8–3.10 通过 `tomli` 读取 TOML，3.11+ 只依赖标准库。
 客户端第三方依赖在 `full` extra 中。
-服务端要求 Virtuoso 侧已加载 `skill-oo`，请确保使用最新版（`yeungchie/skill-oo`）；`load.il` 会检查它提供的依赖模块，缺少时直接报错。
+服务端要求 Virtuoso 侧已加载 `skill-oo`；`skill-oo` 随 `skill-connect` 一起安装，可用
+`python -m skill_oo` 输出对应的 `load()` 行。`load.il` 会检查它提供的依赖模块，缺少时直接报错。
 
 ![skill-connect 架构图](docs/img/architecture.svg)
 
@@ -18,8 +19,12 @@ CIW 里的 Agent，由 SKILL 执行并返回活引用。
 
 ```bash
 python -m pip install --user skill-connect
+python -m skill_oo >> ~/.cdsinit
 python -m skill_connect.server install
 ```
+
+`skill-oo` 已作为 Python 依赖安装；将 `python -m skill_oo` 的输出追加到 `.cdsinit`，即可在
+每个 CIW 中自动加载它。
 
 `install` 会把执行 install 的当前 Python 解释器与 `sys.path` 固化到
 `server/run-python.sh`，因此请在希望服务端长期使用的环境（venv、uv tool 或系统
