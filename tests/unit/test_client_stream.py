@@ -105,7 +105,7 @@ def test_client_requires_exactly_one_target_kind() -> None:
     with pytest.raises(TypeError):
         Client()
     with pytest.raises(TypeError):
-        Client(host="eda7")
+        Client(host="eda-01")
     with pytest.raises(TypeError):
         Client.host("")
 
@@ -119,7 +119,7 @@ def test_client_host_stores_destination() -> None:
 
 def test_client_factories_return_concrete_classes() -> None:
     assert isinstance(Client.local(), LocalClient)
-    assert isinstance(Client.host("eda7"), RemoteClient)
+    assert isinstance(Client.host("eda-01"), RemoteClient)
     assert isinstance(Client.host("192.0.2.10"), RemoteClient)
     assert LocalClient.allow_multiple_instances is True
     assert RemoteClient.allow_multiple_instances is False
@@ -218,10 +218,10 @@ def test_instance_context_manager_closes_instance() -> None:
 
 
 def test_client_host_passes_options() -> None:
-    client = Client.host("eda7", user="B", inline=8192, chunk=32768)
+    client = Client.host("eda-01", user="virtuoso-user", inline=8192, chunk=32768)
 
-    assert client.destination == "eda7"
-    assert client.user == "B"
+    assert client.destination == "eda-01"
+    assert client.user == "virtuoso-user"
     assert client.inline == 8192
     assert client.chunk == 32768
     assert client.is_local is False

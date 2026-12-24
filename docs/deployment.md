@@ -75,7 +75,7 @@ checkout，Agent 就来自哪份 checkout；切换版本就是切换 checkout �
 
 ```toml
 [server]
-log_dir = "/home/yeung/.skill-connect/logs"
+log_dir = "/home/virtuoso-user/.skill-connect/logs"
 # log_level = "info"
 # log_max_bytes = 52428800
 # log_code = true

@@ -24,7 +24,7 @@ from skill_connect.values.table import SkillTable
 
 
 def test_cli_config_flow(tmp_path: Path) -> None:
-    assert main(["init", str(tmp_path), "--host", "eda-01", "--user", "B"]) == 0
+    assert main(["init", str(tmp_path), "--host", "eda-01", "--user", "virtuoso-user"]) == 0
     path = tmp_path / CONFIG_NAME
     assert path.is_file()
     assert 'host = "eda-01"' in path.read_text(encoding="utf-8")
@@ -42,7 +42,7 @@ def test_cli_config_flow(tmp_path: Path) -> None:
                 "--host",
                 "192.0.2.10",
                 "--user",
-                "C",
+                "virtuoso-user-2",
                 "--inline",
                 "8192",
                 "--chunk",
@@ -140,13 +140,13 @@ def test_cli_profile_passes_host(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(client_module.Client, "host", staticmethod(fake_host))
     config = {
         "current": {"profile": "lab"},
-        "profiles": {"lab": {"host": "192.0.2.10", "user": "B"}},
+        "profiles": {"lab": {"host": "192.0.2.10", "user": "virtuoso-user"}},
     }
 
     _make_client(config, None)
 
     assert seen["host"] == "192.0.2.10"
-    assert seen["user"] == "B"
+    assert seen["user"] == "virtuoso-user"
 
 
 def test_cli_profile_rejects_removed_ssh_alias() -> None:
@@ -581,9 +581,9 @@ def test_cli_exec_without_config_uses_host_and_code(
             [
                 "exec",
                 "--host",
-                "eda7",
+                "eda-01",
                 "--user",
-                "yeung",
+                "virtuoso-user",
                 "--code",
                 "ABCD-2345",
                 "1 + 2",
@@ -594,8 +594,8 @@ def test_cli_exec_without_config_uses_host_and_code(
     captured = capsys.readouterr()
     assert captured.out == "native\n"
     assert captured.err == ""
-    assert calls["host"] == "eda7"
-    assert calls["host_kwargs"] == {"user": "yeung"}
+    assert calls["host"] == "eda-01"
+    assert calls["host_kwargs"] == {"user": "virtuoso-user"}
     assert calls["instance_code"] == "ABCD-2345"
     assert calls["instance_label"] is None
     assert calls["skill_code"] == "1 + 2"
@@ -682,11 +682,11 @@ def test_cli_sessions_without_config_uses_host(
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("config should not be read")),
     )
 
-    assert main(["sessions", "--host", "eda7", "--user", "yeung", "--json"]) == 0
+    assert main(["sessions", "--host", "eda-01", "--user", "virtuoso-user", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload[0]["code"] == "ABCD2345"
-    assert seen["host"] == "eda7"
-    assert seen["kwargs"] == {"user": "yeung"}
+    assert seen["host"] == "eda-01"
+    assert seen["kwargs"] == {"user": "virtuoso-user"}
     assert seen["closed"] is True
 
 
@@ -771,12 +771,12 @@ def test_cli_exec_without_config_uses_local_and_code(
 
 def test_cli_local_and_host_are_mutually_exclusive() -> None:
     with pytest.raises(SystemExit) as excinfo:
-        main(["sessions", "--host", "eda7", "--local"])
+        main(["sessions", "--host", "eda-01", "--local"])
     assert excinfo.value.code == 2
 
 
 def test_cli_local_rejects_user(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["sessions", "--local", "--user", "B"]) == 2
+    assert main(["sessions", "--local", "--user", "virtuoso-user"]) == 2
     assert "--user cannot be used with --local" in capsys.readouterr().err
 
 
@@ -835,7 +835,7 @@ def test_cli_status_shows_local_config_without_network(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert main(["init", str(tmp_path), "--host", "eda-01", "--user", "B"]) == 0
+    assert main(["init", str(tmp_path), "--host", "eda-01", "--user", "virtuoso-user"]) == 0
     path = tmp_path / CONFIG_NAME
     assert main(["--config", str(path), "config", "instance", "use", "ABCD-2345"]) == 0
     monkeypatch.setattr(
@@ -850,7 +850,7 @@ def test_cli_status_shows_local_config_without_network(
         f"config: {path}",
         "profile: default",
         "host: eda-01",
-        "user: B",
+        "user: virtuoso-user",
         "instance: ABCD-2345",
     ]
 
@@ -859,7 +859,7 @@ def test_cli_status_json_uses_profile_override(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert main(["init", str(tmp_path), "--host", "eda-01", "--user", "B"]) == 0
+    assert main(["init", str(tmp_path), "--host", "eda-01", "--user", "virtuoso-user"]) == 0
     path = tmp_path / CONFIG_NAME
     assert (
         main(
@@ -873,7 +873,7 @@ def test_cli_status_json_uses_profile_override(
                 "--host",
                 "192.0.2.10",
                 "--user",
-                "C",
+                "virtuoso-user-2",
             ]
         )
         == 0
@@ -887,7 +887,7 @@ def test_cli_status_json_uses_profile_override(
         "config": str(path),
         "profile": "other",
         "host": "192.0.2.10",
-        "user": "C",
+        "user": "virtuoso-user-2",
         "instance": "ABCD-2345",
     }
 
@@ -906,7 +906,7 @@ def test_cli_user_without_explicit_target_is_rejected(
         "_config_path",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("config should not be read")),
     )
-    assert main(["exec", "--user", "yeung", "--code", "ABCD2345", "x"]) == 2
+    assert main(["exec", "--user", "virtuoso-user", "--code", "ABCD2345", "x"]) == 2
     assert "--user requires --host" in capsys.readouterr().err
 
 

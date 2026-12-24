@@ -13,7 +13,7 @@ def test_resolve_target_reports_proxyjump(monkeypatch: pytest.MonkeyPatch) -> No
     completed = subprocess.CompletedProcess(
         args=["ssh", "-G", "lab"],
         returncode=0,
-        stdout="hostname 127.0.0.1\nuser B\nproxyjump jump.example\n",
+        stdout="hostname 127.0.0.1\nuser virtuoso-user\nproxyjump jump.example\n",
         stderr="",
     )
     monkeypatch.setattr(
@@ -25,7 +25,7 @@ def test_resolve_target_reports_proxyjump(monkeypatch: pytest.MonkeyPatch) -> No
     target = paramiko_transport._resolve_target("lab")
 
     assert target.hostname == "127.0.0.1"
-    assert target.user == "B"
+    assert target.user == "virtuoso-user"
     assert target.proxy == "proxyjump jump.example"
 
 
@@ -108,7 +108,7 @@ def test_paramiko_authentication_failure_mentions_mfa(monkeypatch: pytest.Monkey
 def test_ssh_args_include_batchmode_and_proxyjump() -> None:
     args = ssh_transport._build_args(
         "lab",
-        user="B",
+        user="virtuoso-user",
         port=2222,
         key=None,
         ssh_options=["-o", "ProxyJump=jump.example"],
@@ -245,12 +245,12 @@ def test_client_password_uses_paramiko_with_same_destination(
             seen.update(kwargs)
 
     monkeypatch.setattr(client_module, "ParamikoTransport", FakeTransport)
-    client = Client.host("eda-01", user="B", password="secret")
+    client = Client.host("eda-01", user="virtuoso-user", password="secret")
 
     client._make_remote_transport()
 
     assert seen["destination"] == "eda-01"
-    assert seen["user"] == "B"
+    assert seen["user"] == "virtuoso-user"
     assert seen["password"] == "secret"
     assert "ssh_alias" not in seen
 

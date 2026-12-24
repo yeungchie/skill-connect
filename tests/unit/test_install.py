@@ -141,28 +141,28 @@ def test_install_output_shows_entrypoint_and_load_line(
         install_module,
         "install",
         lambda **kwargs: {
-            "prefix": "/home/B/.skill-connect",
-            "server_dir": "/home/B/.skill-connect/server",
+            "prefix": "/home/virtuoso-user/.skill-connect",
+            "server_dir": "/home/virtuoso-user/.skill-connect/server",
             "version": "0.1.0",
             "protocol": 1,
-            "entrypoint": "/home/B/.skill-connect/server/run-python.sh",
+            "entrypoint": "/home/virtuoso-user/.skill-connect/server/run-python.sh",
             "interpreter": "/opt/python3.12",
-            "toml": "/home/B/.skill-connect/server/config.toml",
+            "toml": "/home/virtuoso-user/.skill-connect/server/config.toml",
             "toml_created": False,
             "links": {
                 "skill": "/checkout/assets/skill",
             },
-            "load": 'SKILL: load("/home/B/.skill-connect/server/skill/load.il")',
+            "load": 'SKILL: load("/home/virtuoso-user/.skill-connect/server/skill/load.il")',
         },
     )
     assert install_module.main(["install"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "installed skill-connect 0.1.0 at /home/B/.skill-connect/server"
+    assert lines[0] == "installed skill-connect 0.1.0 at /home/virtuoso-user/.skill-connect/server"
     assert lines[1] == (
-        "entrypoint: /home/B/.skill-connect/server/run-python.sh -> /opt/python3.12"
+        "entrypoint: /home/virtuoso-user/.skill-connect/server/run-python.sh -> /opt/python3.12"
     )
     assert lines[2] == "skill: /checkout/assets/skill"
-    assert lines[3] == 'SKILL: load("/home/B/.skill-connect/server/skill/load.il")'
+    assert lines[3] == 'SKILL: load("/home/virtuoso-user/.skill-connect/server/skill/load.il")'
 
 
 def test_install_ssh_hardening_hint_uses_run_python(
@@ -173,22 +173,22 @@ def test_install_ssh_hardening_hint_uses_run_python(
         install_module,
         "install",
         lambda **kwargs: {
-            "prefix": "/home/B/.skill-connect",
-            "server_dir": "/home/B/.skill-connect/server",
+            "prefix": "/home/virtuoso-user/.skill-connect",
+            "server_dir": "/home/virtuoso-user/.skill-connect/server",
             "version": "0.1.0",
             "protocol": 1,
-            "entrypoint": "/home/B/.skill-connect/server/run-python.sh",
+            "entrypoint": "/home/virtuoso-user/.skill-connect/server/run-python.sh",
             "interpreter": "/opt/python3.12",
-            "toml": "/home/B/.skill-connect/server/config.toml",
+            "toml": "/home/virtuoso-user/.skill-connect/server/config.toml",
             "toml_created": False,
             "links": {"skill": "/checkout/assets/skill"},
-            "load": 'SKILL: load("/home/B/.skill-connect/server/skill/load.il")',
+            "load": 'SKILL: load("/home/virtuoso-user/.skill-connect/server/skill/load.il")',
         },
     )
     assert install_module.main(["install", "--print-ssh-hardening"]) == 0
     output = capsys.readouterr().out
     assert (
-        'command="PYTHONSAFEPATH=1 sh /home/B/.skill-connect/server/run-python.sh '
+        'command="PYTHONSAFEPATH=1 sh /home/virtuoso-user/.skill-connect/server/run-python.sh '
         '-m skill_connect.bridge"' in output
     )
     assert "run-bridge.sh" not in output
