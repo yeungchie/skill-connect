@@ -2,7 +2,7 @@
 
 This command no longer copies code or manages versions.  It writes one
 generated ``run-python.sh`` entrypoint, creates ``config.toml`` on first use,
-and generates ``skill/load.il`` which loads ``skill-oo`` and the SKILL assets
+and generates ``server/skill/load.il`` which loads ``skill-oo`` and the SKILL assets
 from the current checkout.
 """
 
@@ -218,7 +218,7 @@ def _ensure_server_toml(path: Path, text: str, mode: int) -> bool:
 
 
 def load_line(prefix: Path) -> str:
-    path = prefix.expanduser().resolve() / SKILL_DIR_NAME / SKILL_LOAD_NAME
+    path = prefix.expanduser().resolve() / SERVER_DIR_NAME / SKILL_DIR_NAME / SKILL_LOAD_NAME
     return f'SKILL: load("{_skill_escape(str(path))}")'
 
 
@@ -242,17 +242,15 @@ def install(
     _chmod(prefix, dir_mode)
     _chmod(server_dir, dir_mode)
 
-    skill_dir = prefix / SKILL_DIR_NAME
+    # 旧布局在 server/ 下维护 skill 软链接；升级时替换为生成的目录。
+    skill_dir = server_dir / SKILL_DIR_NAME
+    if skill_dir.is_symlink():
+        skill_dir.unlink()
     skill_dir.mkdir(parents=True, exist_ok=True)
     _chmod(skill_dir, dir_mode)
     skill_load = skill_dir / SKILL_LOAD_NAME
     write_text_lf(skill_load, _skill_loader_text(skill_oo_dir))
     _chmod(skill_load, file_mode)
-
-    # 旧布局在 server/ 下维护 skill 软链接；升级后清掉这个失效入口。
-    legacy_skill_link = server_dir / SKILL_DIR_NAME
-    if legacy_skill_link.is_symlink():
-        legacy_skill_link.unlink()
 
     entrypoint = server_dir / ENTRYPOINT_NAME
     _write_entrypoint(
@@ -300,7 +298,7 @@ def status() -> dict[str, Any]:
     server_dir = prefix / SERVER_DIR_NAME
     entrypoint = server_dir / ENTRYPOINT_NAME
     toml_path = server_dir / TOML_NAME
-    skill_load = prefix / SKILL_DIR_NAME / SKILL_LOAD_NAME
+    skill_load = server_dir / SKILL_DIR_NAME / SKILL_LOAD_NAME
     if not entrypoint.is_file():
         raise SystemExit(f"no server entrypoint at {entrypoint}; run install first")
     text = entrypoint.read_text(encoding="utf-8")

@@ -720,7 +720,7 @@ for path in sys.argv[1:]:
         return process
 
     def server_load_line(self) -> str:
-        return 'load(ycPathLib::Path("~/.skill-connect/skill/load.il")->expandUser()->str())'
+        return 'load(ycPathLib::Path("~/.skill-connect/server/skill/load.il")->expandUser()->str())'
 
     def agent_script(
         self,

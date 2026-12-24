@@ -9,7 +9,7 @@ CIW 里的 Agent，由 SKILL 执行并返回活引用。
 服务端运行期要求 Python 3.8+；Python 3.8–3.10 通过 `tomli` 读取 TOML，3.11+ 不再需要它。
 客户端第三方依赖在 `full` extra 中。
 服务端要求 Virtuoso 侧加载 `skill-oo` 与 `skill-connect`；`skill-oo` 随 `skill-connect` 一起安装，
-安装器生成的 `~/.skill-connect/skill/load.il` 会依次加载两者。
+安装器生成的 `~/.skill-connect/server/skill/load.il` 会依次加载两者。
 
 ![skill-connect 架构图](docs/img/architecture.svg)
 
@@ -31,12 +31,12 @@ Python）中运行；`run-python.sh` 选定的环境可以直接 `import skill_c
 在目标 CIW 中加载并启动：
 
 ```lisp
-load("/home/you/.skill-connect/skill/load.il")
+load("/home/you/.skill-connect/server/skill/load.il")
 ycSkillConnect::Start()
 ```
 
 `skill-connect-server path` 打印可直接复制的 `load()` 行。安装器会在
-`~/.skill-connect/skill/` 下生成 `load.il`，依次加载随依赖安装的 `skill-oo` 与当前源码的
+`~/.skill-connect/server/skill/` 下生成 `load.il`，依次加载随依赖安装的 `skill-oo` 与当前源码的
 `assets/skill/load.il`，因此 `load()` 不需要写出源码路径，也无需单独加载 `skill-oo`。
 `load.il` 只加载定义，不会自动启动 Agent。交互式 CIW 由事件循环自动泵 IPC 回调；
 `dbAccess` 等无头解释器需要显式调用 `Serve`：
