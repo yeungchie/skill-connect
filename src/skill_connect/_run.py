@@ -213,16 +213,3 @@ def wire_env(env: Any) -> dict[str, str] | None:
             raise TypeError("env must be a mapping of str to str")
         result[key] = value
     return result
-
-
-def encode_bytes(data: bytes) -> str:
-    return base64.b64encode(data).decode("ascii")
-
-
-def decode_bytes(value: Any) -> bytes:
-    if not isinstance(value, str):
-        raise ValueError("byte payload must be base64 text")
-    try:
-        return base64.b64decode(value.encode("ascii"), validate=True)
-    except (UnicodeEncodeError, ValueError, binascii.Error) as exc:
-        raise ValueError("invalid base64 byte payload") from exc

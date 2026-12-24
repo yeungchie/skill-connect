@@ -241,13 +241,13 @@ class ParamikoTransport:
             if line:
                 self._stderr.append(line)
 
-    def send(self, message: dict[str, Any]) -> None:
+    def send(self, message: dict[str, Any] | protocol.BinaryFrame) -> None:
         try:
             self._writer.write(message)
         except (BrokenPipeError, OSError) as exc:
             raise ConnectionClosed(self._error_text()) from exc
 
-    def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
+    def recv(self, timeout: float | None = None) -> dict[str, Any] | protocol.BinaryFrame | None:
         try:
             return self._pump.recv(timeout)
         except TransportError as exc:

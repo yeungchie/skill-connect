@@ -173,6 +173,36 @@ with Client.host("eda-01", user="virtuoso-user") as client:
   两者都不经过 Agent 或 CIW，不会占用 Virtuoso 的请求队列。
 - 每次调用都是独立进程，`cd`、环境变量等状态不会跨调用保留。
 
+## 文件读写
+
+`client.open()` 和 `inst.open()` 对齐内置 `open` 的参数与文件对象行为：
+
+```python
+with Client.host("eda-01", user="virtuoso-user") as client:
+    with client.open("/home/virtuoso-user/data.bin", "rb") as handle:
+        header = handle.read(16)
+
+    with client.instance("7K4M-2XQ9") as inst:
+        with inst.open("result.txt", "w", encoding="utf-8") as handle:
+            handle.write("hello\n")
+```
+
+- 保留参数：`file`（路径类，支持 `str`/`bytes`，不接受整数 fd）、`mode`、`buffering`、
+  `encoding`、`errors`、`newline`；不提供 `opener` / `closefd`。
+- `Client.open` 的相对路径按目标账号 HOME 解析；`Instance.open` 的相对路径每次实时
+  获取 Virtuoso 当前工作目录 `getWorkingDir()`，绝对路径直接透传。路径拼接在服务端
+  完成，不做 `~` 展开。
+- 本地模式直接调用内置 `open()`；远程模式通过 Bridge 文件服务和标准库 `io` 包装层
+  返回相同文件接口（`read` / `write` / `readline` / 迭代 / `seek` / `tell` /
+  `truncate` / `flush` / `with` 等）。
+- 远程文件对象没有本地 fd，打开状态下调用 `fileno()` 抛 `io.UnsupportedOperation`
+  （本地模式沿用内置 `open`，`fileno()` 可用）；远程 `isatty()` 返回 `False`。
+- 文件数据使用二进制数据帧按块传输，内存占用与单块大小相关；`read()` 不传大小会
+  读取到内存，超大文件请分块读取或使用 `shutil.copyfileobj` 配合文件对象。
+- 文件错误按内置 `open` 习惯抛出对应的 `OSError` 子类；文本编码/换行转换在客户端
+  完成，远程模式未指定 `encoding` 时使用服务端握手报告默认编码，服务端文件始终
+  按原始字节处理。
+
 ## 访问 SKILL
 
 `inst.namespace` 是访问器的唯一入口：`inst.namespace()` 是默认命名空间 `IL`，

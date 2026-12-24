@@ -15,7 +15,7 @@ class ReaderPump:
     def __init__(self, stream: IO[bytes], *, magic: bool = False) -> None:
         self.reader = protocol.FrameReader(stream)
         self.magic = magic
-        self.queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
+        self.queue: queue.Queue[dict[str, Any] | protocol.BinaryFrame | None] = queue.Queue()
         # 按 request_id / arg_id 注册的回复队列；同一条连接上的多个请求各自收帧，
         # 避免一个等待方把另一个请求的应答取走丢弃。
         self.routes: dict[str, queue.Queue[Any]] = {}
@@ -63,8 +63,9 @@ class ReaderPump:
         with self._routes_lock:
             self.routes.pop(key, None)
 
-    def _route(self, message: dict[str, Any]) -> bool:
-        key = message.get("request_id") or message.get("arg_id")
+    def _route(self, message: dict[str, Any] | protocol.BinaryFrame) -> bool:
+        meta = message.meta if isinstance(message, protocol.BinaryFrame) else message
+        key = meta.get("request_id") or meta.get("arg_id")
         if not key:
             return False
         with self._routes_lock:
@@ -80,7 +81,7 @@ class ReaderPump:
                 self.queue.get_nowait()
         self.queue.put(item)
 
-    def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
+    def recv(self, timeout: float | None = None) -> dict[str, Any] | protocol.BinaryFrame | None:
         try:
             item = self.queue.get(timeout=timeout)
         except queue.Empty as exc:

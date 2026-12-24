@@ -1,5 +1,6 @@
 import contextlib
 import json
+import posixpath
 import re
 import secrets
 import subprocess
@@ -719,6 +720,54 @@ def test_remote_client_run(
             client.run(["sleep", "5"], timeout=0.5)
         assert timeout_info.value.timeout == 0.5
         assert client.run(["printf", "after"], text=True).stdout == "after"
+
+
+def test_remote_file_open_and_instance_workdir(
+    e2e_config: E2EConfig,
+    e2e_harness: Harness,
+    primary_agent,
+):
+    suffix = secrets.token_hex(4)
+    root_file = posixpath.join(e2e_harness.root, f"open-{suffix}.bin")
+    text_file = posixpath.join(e2e_harness.root, f"open-{suffix}.txt")
+    relative_name = f"skill-connect-open-{suffix}.txt"
+    workdir_file = posixpath.join(e2e_config.remote_workdir, relative_name)
+    client = e2e_config.make_client(
+        runtime=e2e_harness.runtime,
+        log_dir=e2e_harness.logs,
+    )
+    try:
+        payload = b"\x00\xffopen-e2e"
+        with client.open(root_file, "wb") as handle:
+            handle.write(payload)
+        with client.open(root_file, "rb") as handle:
+            assert handle.read() == payload
+
+        with client.open(root_file, "w+b") as handle:
+            handle.write(b"0123456789")
+            handle.seek(3)
+            assert handle.truncate(4) == 4
+        with client.open(root_file, "rb") as handle:
+            assert handle.read() == b"0123"
+
+        with client.open(text_file, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("中文\n")
+        with client.open(text_file, "r", encoding="utf-8") as handle:
+            assert handle.read() == "中文\n"
+        with pytest.raises(FileNotFoundError):
+            client.open(root_file + ".missing", "rb")
+
+        with client.instance(primary_agent.code) as instance:
+            with instance.open(relative_name, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("instance-relative")
+            with client.open(workdir_file, "r", encoding="utf-8") as handle:
+                assert handle.read() == "instance-relative"
+            with instance.open(text_file, "r", encoding="utf-8") as handle:
+                assert handle.read() == "中文\n"
+    finally:
+        with contextlib.suppress(Exception):
+            client.run(["rm", "-f", root_file, text_file, workdir_file])
+        client.close()
 
 
 def _write_cli_config(

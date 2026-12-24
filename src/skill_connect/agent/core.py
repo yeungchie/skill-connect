@@ -478,6 +478,8 @@ class Session:
     def run(self) -> None:
         try:
             hello = self.reader.read()
+            if hello is not None and not isinstance(hello, dict):
+                return
             if hello is not None and hello.get("type") == protocol.HELLO:
                 if hello.get("protocol") != protocol.PROTOCOL_VERSION:
                     self.send(
@@ -512,10 +514,12 @@ class Session:
                 message = self.reader.read()
                 if message is None:
                     break
+                if not isinstance(message, dict):
+                    break
                 try:
                     self.agent.handle(self, message)
                 except (AttributeError, KeyError, TypeError, ValueError) as exc:
-                    request_id = message.get("request_id") if isinstance(message, dict) else None
+                    request_id = message.get("request_id")
                     self.send(
                         {
                             "type": protocol.ERROR,

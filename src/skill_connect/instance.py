@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 import json
 import keyword
+import os
+import posixpath
 import queue
 import secrets
 import threading
@@ -12,7 +14,7 @@ import time
 from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING, Any
 
-from . import protocol
+from . import _file, protocol
 from ._runtime import normalize_code
 from .convert import from_wire, to_wire
 from .errors import (
@@ -229,6 +231,35 @@ class Instance:
             },
             timeout=15.0,
         )
+
+    def open(
+        self,
+        file: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        mode: str = "r",
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> Any:
+        """Open a file with relative paths resolved against Virtuoso's current workdir."""
+
+        self._ensure_open()
+        prepared = _file.prepare_open(file, mode, buffering, encoding, errors, newline)
+        if self.client.is_local:
+            is_absolute = os.path.isabs(prepared.file)
+        else:
+            # 服务端固定部署在 Linux，远程路径按 POSIX 语义判断，不能用客户端 OS 规则。
+            is_absolute = posixpath.isabs(prepared.file)
+        base = None if is_absolute else self._current_workdir()
+        return self.client._open_prepared(prepared, base=base)
+
+    def _current_workdir(self) -> str:
+        result = self.exec("getWorkingDir()")
+        result.raise_for_status()
+        value = result.value
+        if not isinstance(value, str) or not value:
+            raise ProtocolError("getWorkingDir() returned an invalid working directory")
+        return value
 
     # ---------- streaming and structured operations ----------
 

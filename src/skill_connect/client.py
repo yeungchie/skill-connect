@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from . import _run, protocol
+from . import _file, _run, protocol
 from ._runtime import normalize_code, process_alive
 from .errors import (
     AmbiguousInstance,
@@ -24,6 +24,7 @@ from .errors import (
     InstanceNotFound,
     ProtocolError,
     SessionGone,
+    SkillConnectError,
     TransportError,
     WireError,
     exception_for,
@@ -34,6 +35,8 @@ from .transport import LocalTransport, ParamikoTransport, SSHTransport, Transpor
 from .transport._target import validate_destination
 from .transport.local import default_runtime_dir, list_instances
 from .transport.ssh import _validate_server_alive
+
+_FILE_IO_TIMEOUT = 60.0
 
 if TYPE_CHECKING:
     from .local_client import LocalClient
@@ -295,6 +298,8 @@ class Client:
         if reply is None:
             raise SessionGone("server closed during handshake")
         self._trace(reply)
+        if not isinstance(reply, dict):
+            raise TransportError("unexpected non-JSON handshake reply")
         if reply.get("type") != protocol.HELLO_ACK:
             raise TransportError(f"unexpected handshake reply: {reply.get('type')}")
         if int(reply.get("protocol", 0)) != protocol.PROTOCOL_VERSION:
@@ -329,9 +334,15 @@ class Client:
             return self._injected
         return None
 
-    def _trace(self, frame: dict[str, Any]) -> None:
-        if self.trace is not None:
-            self.trace(frame)
+    def _trace(self, frame: dict[str, Any] | protocol.BinaryFrame) -> None:
+        if self.trace is None:
+            return
+        if isinstance(frame, protocol.BinaryFrame):
+            summary = dict(frame.meta)
+            summary["data_size"] = len(frame.data)
+            self.trace(summary)
+            return
+        self.trace(frame)
 
     def _transport_for(self, code: str) -> Transport:
         """返回指定实例使用的 transport。"""
@@ -670,6 +681,171 @@ class Client:
             stderr_value,
         )
 
+    # ---------- file access ----------
+
+    def open(
+        self,
+        file: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        mode: str = "r",
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> Any:
+        """Open a file on the target machine, following built-in ``open`` semantics."""
+
+        if self._closed:
+            raise ClientClosed("client is closed")
+        prepared = _file.prepare_open(file, mode, buffering, encoding, errors, newline)
+        return self._open_prepared(prepared, base=None)
+
+    def _open_prepared(
+        self,
+        prepared: _file.PreparedOpen,
+        *,
+        base: str | bytes | None,
+    ) -> Any:
+        if self.is_local:
+            return _file.open_local(prepared, base)
+        return _file.open_remote(self, prepared, base)
+
+    def _file_control(
+        self,
+        transport: Transport,
+        message: dict[str, Any] | protocol.BinaryFrame,
+        *,
+        expected: str,
+    ) -> dict[str, Any]:
+        try:
+            return self._roundtrip(
+                transport,
+                message,
+                {expected},
+                timeout=_FILE_IO_TIMEOUT,
+            )
+        except SkillConnectError as exc:
+            if exc.code == "OS_ERROR":
+                raise _file.os_error_from_details(str(exc), exc.details) from exc
+            raise
+
+    @staticmethod
+    def _file_int(message: dict[str, Any], key: str, kind: str) -> int:
+        value = message.get(key)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ProtocolError(f"{kind} has invalid {key}")
+        return value
+
+    def _file_open(
+        self,
+        prepared: _file.PreparedOpen,
+        base: str | bytes | None,
+    ) -> tuple[str, int, str | bytes]:
+        transport = self._ensure_connected()
+        request_id = protocol.new_request_id()
+        message = {
+            "type": protocol.FILE_OPEN,
+            "request_id": request_id,
+            "path": _run.wire_value(prepared.file),
+            "base": None if base is None else _run.wire_value(base),
+            "mode": prepared.mode,
+        }
+        reply = self._file_control(transport, message, expected=protocol.FILE_OK)
+        handle = reply.get("handle")
+        if not isinstance(handle, str) or not handle:
+            raise ProtocolError("FILE_OK has invalid handle")
+        raw_path = reply.get("path")
+        try:
+            resolved = _run.unwire_value(raw_path)
+        except ValueError as exc:
+            raise ProtocolError("FILE_OK has invalid path") from exc
+        return handle, self._file_int(reply, "position", protocol.FILE_OK), resolved
+
+    def _file_read(self, handle: str, size: int) -> tuple[bytes, int]:
+        transport = self._ensure_connected()
+        request_id = protocol.new_request_id()
+        message = {
+            "type": protocol.FILE_READ,
+            "request_id": request_id,
+            "handle": handle,
+            "size": size,
+        }
+        replies = transport.expect(request_id)
+        try:
+            self._trace(message)
+            try:
+                transport.send(message)
+            except (TransportError, WireError):
+                self._on_transport_failure()
+                raise
+            reply = self._next_reply(replies, _FILE_IO_TIMEOUT)
+            self._trace(reply)
+            meta = protocol.frame_meta(reply)
+            kind = meta.get("type")
+            if kind == protocol.ERROR:
+                if not isinstance(reply, dict):
+                    raise ProtocolError("ERROR must be a JSON frame")
+                _file.raise_wire_error(reply.get("error"), request_id)
+            if kind == protocol.FILE_DATA and isinstance(reply, protocol.BinaryFrame):
+                return reply.data, self._file_int(meta, "position", protocol.FILE_DATA)
+            raise ProtocolError(f"unexpected FILE_READ reply: {kind}")
+        finally:
+            transport.release(request_id)
+
+    def _file_write(self, handle: str, data: bytes) -> tuple[int, int]:
+        transport = self._ensure_connected()
+        request_id = protocol.new_request_id()
+        frame = protocol.BinaryFrame(
+            {
+                "type": protocol.FILE_WRITE,
+                "request_id": request_id,
+                "handle": handle,
+            },
+            data,
+        )
+        reply = self._file_control(transport, frame, expected=protocol.FILE_OK)
+        return (
+            self._file_int(reply, "written", protocol.FILE_OK),
+            self._file_int(reply, "position", protocol.FILE_OK),
+        )
+
+    def _file_seek(self, handle: str, offset: int, whence: int) -> int:
+        transport = self._ensure_connected()
+        request_id = protocol.new_request_id()
+        message = {
+            "type": protocol.FILE_SEEK,
+            "request_id": request_id,
+            "handle": handle,
+            "offset": offset,
+            "whence": whence,
+        }
+        reply = self._file_control(transport, message, expected=protocol.FILE_OK)
+        return self._file_int(reply, "position", protocol.FILE_OK)
+
+    def _file_truncate(self, handle: str, size: int | None) -> tuple[int, int]:
+        transport = self._ensure_connected()
+        request_id = protocol.new_request_id()
+        message = {
+            "type": protocol.FILE_TRUNCATE,
+            "request_id": request_id,
+            "handle": handle,
+            "size": size,
+        }
+        reply = self._file_control(transport, message, expected=protocol.FILE_OK)
+        return (
+            self._file_int(reply, "size", protocol.FILE_OK),
+            self._file_int(reply, "position", protocol.FILE_OK),
+        )
+
+    def _file_close(self, handle: str) -> None:
+        transport = self._ensure_connected()
+        request_id = protocol.new_request_id()
+        message = {
+            "type": protocol.FILE_CLOSE,
+            "request_id": request_id,
+            "handle": handle,
+        }
+        self._file_control(transport, message, expected=protocol.FILE_OK)
+
     def _send_run_input(
         self,
         transport: Transport,
@@ -679,15 +855,21 @@ class Client:
         chunk_size = max(protocol.MIN_CHUNK_SIZE, min(self.chunk, protocol.MAX_CHUNK_SIZE))
         for seq, offset in enumerate(range(0, len(data), chunk_size)):
             piece = data[offset : offset + chunk_size]
-            frame = {
-                "type": protocol.RUN_INPUT,
-                "request_id": request_id,
-                "seq": seq,
-                "data": _run.encode_bytes(piece),
-            }
+            frame = protocol.BinaryFrame(
+                {
+                    "type": protocol.RUN_INPUT,
+                    "request_id": request_id,
+                    "seq": seq,
+                },
+                piece,
+            )
             self._send_run_frame(transport, frame)
 
-    def _send_run_frame(self, transport: Transport, message: dict[str, Any]) -> None:
+    def _send_run_frame(
+        self,
+        transport: Transport,
+        message: dict[str, Any] | protocol.BinaryFrame,
+    ) -> None:
         self._trace(message)
         try:
             transport.send(message)
@@ -713,10 +895,13 @@ class Client:
                     raise TransportError(f"timed out waiting for RUN_READY {request_id}")
             message = self._next_reply(replies, wait)
             self._trace(message)
-            kind = message.get("type")
+            meta = protocol.frame_meta(message)
+            kind = meta.get("type")
             if kind == protocol.RUN_READY:
                 return
             if kind == protocol.ERROR:
+                if not isinstance(message, dict):
+                    raise ProtocolError("ERROR must be a JSON frame")
                 self._raise_run_error(message, request_id=request_id)
             raise ProtocolError(f"unexpected reply before RUN_INPUT: {kind}")
 
@@ -746,43 +931,48 @@ class Client:
             if deadline is not None:
                 # 命令一旦完成，后续分块可能很长；按帧续期，避免大输出传输被总时限截断。
                 deadline = time.monotonic() + 60.0
-            kind = message.get("type")
+            meta = protocol.frame_meta(message)
+            kind = meta.get("type")
             if kind == protocol.ERROR:
+                if not isinstance(message, dict):
+                    raise ProtocolError("ERROR must be a JSON frame")
                 self._raise_run_error(message, request_id=request_id)
             if kind == protocol.RUN_RESULT:
-                meta = self._parse_run_metadata(message, kind)
-                try:
-                    stdout = _run.decode_bytes(message.get("stdout"))
-                    stderr = _run.decode_bytes(message.get("stderr"))
-                except ValueError as exc:
-                    raise ProtocolError(str(exc)) from exc
+                if not isinstance(message, protocol.BinaryFrame):
+                    raise ProtocolError("RUN_RESULT must be a binary frame")
+                metadata = self._parse_run_metadata(meta, kind)
+                stdout_size = int(metadata["stdout_size"])
+                stderr_size = int(metadata["stderr_size"])
+                if len(message.data) != stdout_size + stderr_size:
+                    raise ProtocolError("RUN_RESULT size mismatch")
                 return (
-                    stdout,
-                    stderr,
+                    message.data[:stdout_size],
+                    message.data[stdout_size:],
                     int(meta["returncode"]),
                     bool(meta["timed_out"]),
                     meta.get("encoding"),
                 )
             if kind == protocol.RUN_BEGIN:
-                metadata = self._parse_run_metadata(message, kind)
+                if not isinstance(message, dict):
+                    raise ProtocolError("RUN_BEGIN must be a JSON frame")
+                metadata = self._parse_run_metadata(meta, kind)
                 out_chunks.clear()
                 err_chunks.clear()
                 next_seq = {"stdout": 0, "stderr": 0}
                 chunk_count = 0
                 continue
             if kind == protocol.RUN_CHUNK:
+                if not isinstance(message, protocol.BinaryFrame):
+                    raise ProtocolError("RUN_CHUNK must be a binary frame")
                 if metadata is None:
                     raise ProtocolError("RUN_CHUNK received before RUN_BEGIN")
-                stream = message.get("stream")
+                stream = meta.get("stream")
                 if stream not in ("stdout", "stderr"):
                     raise ProtocolError(f"invalid RUN_CHUNK stream: {stream!r}")
-                seq = message.get("seq")
+                seq = meta.get("seq")
                 if isinstance(seq, bool) or not isinstance(seq, int) or seq != next_seq[stream]:
                     raise ProtocolError(f"RUN_CHUNK sequence mismatch for {stream}")
-                try:
-                    piece = _run.decode_bytes(message.get("data"))
-                except ValueError as exc:
-                    raise ProtocolError(str(exc)) from exc
+                piece = message.data
                 if stream == "stdout":
                     out_chunks.append(piece)
                 else:
@@ -791,6 +981,8 @@ class Client:
                 chunk_count += 1
                 continue
             if kind == protocol.RUN_END:
+                if not isinstance(message, dict):
+                    raise ProtocolError("RUN_END must be a JSON frame")
                 if metadata is None:
                     raise ProtocolError("RUN_END received before RUN_BEGIN")
                 raw_chunks = message.get("chunks")
@@ -833,11 +1025,11 @@ class Client:
             "timed_out": timed_out,
             "encoding": raw_encoding,
         }
-        if kind == protocol.RUN_BEGIN:
+        if kind in {protocol.RUN_RESULT, protocol.RUN_BEGIN}:
             for key in ("stdout_size", "stderr_size"):
                 value = message.get(key)
                 if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                    raise ProtocolError(f"RUN_BEGIN has invalid {key}")
+                    raise ProtocolError(f"{kind} has invalid {key}")
                 metadata[key] = value
         return metadata
 
@@ -988,7 +1180,7 @@ class Client:
     def _roundtrip(
         self,
         transport: Transport,
-        message: dict[str, Any],
+        message: dict[str, Any] | protocol.BinaryFrame,
         types: set[str],
         *,
         timeout: float,
@@ -996,7 +1188,7 @@ class Client:
     ) -> dict[str, Any]:
         """发送一条请求并等待指定回复；先注册路由，避免应答早到被投进默认队列。"""
 
-        request_id = str(message["request_id"])
+        request_id = str(protocol.frame_meta(message)["request_id"])
         replies = transport.expect(request_id)
         try:
             self._trace(message)
@@ -1033,7 +1225,10 @@ class Client:
             if remaining <= 0:
                 raise TransportError(f"timed out waiting for {sorted(types)}")
             message = self._next_reply(replies, remaining, instance=instance)
-            if message.get("type") == protocol.ERROR:
+            kind = protocol.frame_meta(message).get("type")
+            if kind == protocol.ERROR:
+                if not isinstance(message, dict):
+                    raise ProtocolError("ERROR must be a JSON frame")
                 error = message.get("error") or {}
                 raise exception_for(
                     str(error.get("code", "SKILL_ERROR")),
@@ -1042,7 +1237,9 @@ class Client:
                     request_id=request_id,
                     retryable=bool(error.get("retryable", False)),
                 )
-            if message.get("type") in types:
+            if kind in types:
+                if not isinstance(message, dict):
+                    raise ProtocolError(f"expected JSON reply for {kind}")
                 return message
 
     def _next_reply(

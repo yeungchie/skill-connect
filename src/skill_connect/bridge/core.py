@@ -29,6 +29,7 @@ from ..i18n import (
     resolve_language,
     strings_for,
 )
+from .files import FileService
 from .run import RunService
 
 VERSION = "0.1.0"
@@ -135,7 +136,7 @@ class AgentLink:
             }
         )
         reply = self.reader.read()
-        if reply is None or reply.get("type") != protocol.HELLO_ACK:
+        if not isinstance(reply, dict) or reply.get("type") != protocol.HELLO_ACK:
             raise OSError(f"agent {self.code} refused the handshake")
         self.agent_log = str(reply.get("agent_log") or "")
         self.agent_log_dir = str(reply.get("agent_log_dir") or "")
@@ -151,6 +152,8 @@ class AgentLink:
                 message = self.reader.read()
                 if message is None:
                     break
+                if not isinstance(message, dict):
+                    raise protocol.WireError("binary frame is not allowed on agent link")
                 self._forget_pending(message)
                 self.emit(message)
         except (OSError, protocol.WireError, protocol.FrameTooLarge):
@@ -309,6 +312,7 @@ class Bridge:
             logger=self.log,
             log_code=log_code,
         )
+        self.files = FileService(self.out.write)
 
     def run(self) -> None:
         self.log.event(
@@ -334,6 +338,7 @@ class Bridge:
             self._watchdog_stop.set()
             self._watchdog.join(timeout=2.0)
             self.runs.close()
+            self.files.close()
             self._close_links()
             self.log.event(
                 "event_bridge_stop",
@@ -342,7 +347,20 @@ class Bridge:
             )
             self.log.close()
 
-    def _handle(self, message: dict[str, Any]) -> bool:
+    def _handle(self, message: dict[str, Any] | protocol.BinaryFrame) -> bool:
+        if isinstance(message, protocol.BinaryFrame):
+            kind = message.meta.get("type")
+            if kind == protocol.RUN_INPUT:
+                self.runs.handle(message)
+            elif kind == protocol.FILE_WRITE:
+                self.files.handle(message)
+            else:
+                self._error(
+                    message.meta.get("request_id"),
+                    "PROTOCOL_ERROR",
+                    f"unsupported binary frame: {kind}",
+                )
+            return True
         kind = message.get("type")
         if kind == protocol.HELLO:
             if message.get("protocol") != protocol.PROTOCOL_VERSION:
@@ -396,6 +414,15 @@ class Bridge:
             return True
         if kind in {protocol.RUN, protocol.RUN_INPUT}:
             self.runs.handle(message)
+            return True
+        if kind in {
+            protocol.FILE_OPEN,
+            protocol.FILE_READ,
+            protocol.FILE_SEEK,
+            protocol.FILE_TRUNCATE,
+            protocol.FILE_CLOSE,
+        }:
+            self.files.handle(message)
             return True
         code = normalize_code(str(message.get("instance") or ""))
         link = self._link(code, request_id=message.get("request_id"))

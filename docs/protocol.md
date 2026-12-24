@@ -5,10 +5,18 @@
 Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
 
 ```text
-4 字节大端长度 | UTF-8 JSON 对象
+4 字节大端 body 长度 | 1 字节 kind | payload
 ```
 
-- 单帧上限默认 4 MiB；内联预算默认 256 KiB。
+- `body 长度` 包含 kind 字节和 payload；单帧上限默认 4 MiB；内联预算默认 256 KiB。
+- `kind = 0x01`：JSON 控制帧，payload 是 UTF-8 JSON 对象。
+- `kind = 0x02`：二进制数据帧，payload 为：
+  ```text
+  4 字节大端 meta 长度 | UTF-8 JSON 元数据 | 原始二进制字节
+  ```
+  元数据包含 `type`、`request_id`、`seq` 或句柄信息；原始字节不做 Base64 转换。
+- 未知 kind、空 body、元数据长度越界、非法 JSON 或超过单帧上限都直接报协议错误。
+- Agent 链路只传输 JSON 控制帧；二进制数据帧仅用于 Client ↔ Bridge。
 - Bridge 在 stdout 上先写一行 `SKILL-CONNECT/1\n`，客户端跳过 SSH banner 后按 magic 对齐。
 - Agent 的 unix socket 不写 magic，连接后直接发帧。
 
@@ -22,6 +30,9 @@ Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
 | `RUN` / `RUN_INPUT` | Client → Bridge | 执行服务端命令与分块上传 stdin |
 | `RUN_READY` | Bridge → Client | 确认可以开始上传 stdin |
 | `RUN_RESULT` / `RUN_BEGIN` / `RUN_CHUNK` / `RUN_END` | Bridge → Client | 服务端命令结果 |
+| `FILE_OPEN` / `FILE_READ` / `FILE_WRITE` / `FILE_SEEK` / `FILE_TRUNCATE` / `FILE_CLOSE` | Client → Bridge | 服务端文件操作 |
+| `FILE_DATA` | Bridge → Client | 文件读取的二进制数据帧 |
+| `FILE_OK` | Bridge → Client | 文件控制操作成功 |
 | `EXEC` | Client → Agent | 提交 SKILL 代码 |
 | `OP` | Client → Agent | 结构化对象操作（函数、变量、属性、方法、`~>`） |
 | `ARG_BEGIN` / `ARG_CHUNK` / `ARG_END` | Client → Agent | 大参数上传 |
@@ -216,19 +227,20 @@ ARG_ACK   {"arg_id":"a_...","seq":-1}
 - `args` 可以是字符串、二进制参数或序列；二进制参数用 `{"$bytes":"<base64>"}` 表示。
   `shell=True` 时字符串按 shell 命令执行，`shell=False` 时序列按 argv 执行。
 - `input_size` 为 null 表示没有 stdin；大于 0 时 Bridge 先回 `RUN_READY`，客户端收到后
-  按 `seq` 顺序发送 `RUN_INPUT` 帧，`data` 为原始字节的 base64，总长度必须等于
+  按 `seq` 顺序发送二进制 `RUN_INPUT` 帧，元数据为 `{"type":"RUN_INPUT","request_id":"...","seq":0}`，
+  原始字节直接作为二进制 payload，总长度必须等于
   `input_size`；`input_size=0` 直接按空 stdin 启动。请求被拒绝或清理后到达的残留
   `RUN_INPUT` 会被忽略。
 - stdin 必须完整上传后 Bridge 才启动进程；`timeout` 从子进程启动后开始计时，不包含
   输入上传耗时。
-- 小结果用单个 `RUN_RESULT` 返回，包含 `returncode`、`timed_out`、`encoding` 以及
-  base64 编码的 `stdout` / `stderr`。
+- 小结果用单个二进制 `RUN_RESULT` 返回，元数据包含 `returncode`、`timed_out`、
+  `encoding`、`stdout_size`、`stderr_size`，原始 payload 为 stdout 与 stderr 顺序拼接的字节。
 - 大结果（stdout 与 stderr 总字节数超过内联预算或单帧安全上限）改用：
 
 ```text
 RUN_BEGIN {"returncode":0,"timed_out":false,"encoding":"UTF-8",
            "stdout_size":100000,"stderr_size":0}
-RUN_CHUNK {"stream":"stdout","seq":0,"data":"<base64>"}
+RUN_CHUNK {"type":"RUN_CHUNK","request_id":"r_...","stream":"stdout","seq":0} + raw bytes
 ...
 RUN_END   {"chunks":2}
 ```
@@ -242,8 +254,36 @@ RUN_END   {"chunks":2}
 - 启动失败（如可执行文件或 cwd 不存在）返回 `ERROR` 且 `code="RUN_START_FAILED"`，
   `details` 带 `errno` / `filename` / `strerror` 等信息；客户端还原为对应 `OSError`
   子类。执行阶段内部错误返回 `RUN_FAILED`。
-- 命令输出的原始字节始终以 base64 在协议中传输；文本解码在客户端按 `text` /
-  `encoding` / `errors` 进行，未指定编码时使用服务端 `HELLO_ACK.encoding`。
+- 命令输入输出的大块原始字节通过二进制数据帧传输；`args` 等小元数据中的二进制仍用
+  `$bytes` Base64 包装。文本解码在客户端按 `text` / `encoding` / `errors` 进行，未指定
+  编码时使用服务端 `HELLO_ACK.encoding`。
+
+## 文件访问
+
+`Client.open()` 与 `Instance.open()` 由 Bridge 的 `FileService` 直接处理，不经过
+AgentLink，也不占用 Virtuoso 队列。控制请求是 JSON 帧，文件数据是二进制数据帧：
+
+```text
+FILE_OPEN      {"type":"FILE_OPEN","request_id":"r_...","path":...,"base":null,"mode":"rb"}
+FILE_OK        {"type":"FILE_OK","request_id":"r_...","handle":"f_...","path":...,"position":0}
+FILE_READ      {"type":"FILE_READ","request_id":"r_...","handle":"f_...","size":65536}
+FILE_DATA      {"type":"FILE_DATA","request_id":"r_...","position":65536} + raw bytes
+FILE_WRITE     {"type":"FILE_WRITE","request_id":"r_...","handle":"f_..."} + raw bytes
+FILE_OK        {"type":"FILE_OK","request_id":"r_...","written":65536,"position":131072}
+FILE_SEEK      {"type":"FILE_SEEK","request_id":"r_...","handle":"f_...","offset":0,"whence":0}
+FILE_TRUNCATE  {"type":"FILE_TRUNCATE","request_id":"r_...","handle":"f_...","size":null}
+FILE_CLOSE     {"type":"FILE_CLOSE","request_id":"r_...","handle":"f_..."}
+```
+
+- `path` 为 `str` 或 `bytes`；`base` 为 null 时按服务端账号 HOME 解析相对路径，
+  `Instance.open` 传入实时 `getWorkingDir()` 结果作为 base，绝对路径忽略 base。
+- 文件句柄 `f_...` 由 Bridge 持有，绑定当前 Bridge/SSH 会话；连接关闭或 Bridge 退出时
+  自动关闭全部 fd。`FILE_DATA` 是二进制帧；`FILE_WRITE` 直接在二进制 payload 中携带
+  上传字节，不经 Base64。
+- 文本编码、换行和缓冲在客户端标准库 `io` 包装层完成；未指定编码时使用
+  `HELLO_ACK.encoding`；Bridge 只按原始字节读写文件。
+- 文件系统错误返回 `ERROR` 且 `code="OS_ERROR"`，`details` 带 `errno` / `filename` /
+  `strerror`，客户端还原为对应的 `OSError` 子类；非法请求参数返回 `PROTOCOL_ERROR`。
 
 ## 引用
 

@@ -59,6 +59,7 @@ sh "$HOME/work/dbAccess.sh" {script}
 - namespace 访问器、函数实例复用、官方函数补全缓存、函数文档缓存、真实 IPython 补全；
 - live 列表、表、plist、DPL、SkillObject 的读写与释放、列表别名身份；
 - 大参数上传、大结果读取、真实官方大列表分块、`Client.run` 文本/二进制/stdin/env/cwd/超时；
+- `Client.open` / `Instance.open` 的二进制与文本文件读写、分块、seek/truncate 和错误映射；
 - CLI `sessions` / `exec` / `busy` / `run`、`Start/Stop` 重启恢复、配置回退与实例失联恢复；
 - 通过服务端 `run-python.sh` 执行的 `Client.local` 本地模式检查与本地 CLI。
 

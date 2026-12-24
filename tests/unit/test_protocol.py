@@ -6,8 +6,11 @@ from skill_connect import PROTOCOL_VERSION as PUBLIC_PROTOCOL_VERSION
 from skill_connect.errors import FrameTooLarge, WireError
 from skill_connect.protocol import (
     DETACH,
+    FRAME_BINARY,
+    FRAME_JSON,
     MAGIC,
     PROTOCOL_VERSION,
+    BinaryFrame,
     FrameReader,
     FrameWriter,
     decode_frame,
@@ -44,9 +47,79 @@ def test_session_registry_prefers_last_seen() -> None:
 def test_frame_roundtrip() -> None:
     message = {"type": "EXEC", "request_id": "r_1", "code": "1 + 2", "note": "中文"}
     data = encode_frame(message)
+    assert data[4] == FRAME_JSON
     reader = FrameReader(io.BytesIO(data))
     assert reader.read() == message
     assert reader.read() is None
+
+
+def test_binary_frame_roundtrip_preserves_raw_bytes() -> None:
+    frame = BinaryFrame(
+        {"type": "FILE_DATA", "request_id": "r_1", "seq": 0},
+        b"\x00\xff\x80\r\n" + "中文".encode(),
+    )
+    data = encode_frame(frame)
+    assert data[4] == FRAME_BINARY
+    reader = FrameReader(io.BytesIO(data))
+    assert reader.read() == frame
+    assert reader.read() is None
+
+
+def test_binary_frame_roundtrip_allows_empty_data() -> None:
+    frame = BinaryFrame({"type": "FILE_DATA", "request_id": "r_1"}, b"")
+    assert FrameReader(io.BytesIO(encode_frame(frame))).read() == frame
+
+
+def test_mixed_json_and_binary_frames_keep_stream_order() -> None:
+    frames = [
+        {"type": "FILE_OPEN", "request_id": "r_1"},
+        BinaryFrame({"type": "FILE_DATA", "request_id": "r_2"}, b"abc\x00"),
+        {"type": "ACK", "request_id": "r_1"},
+    ]
+    stream = io.BytesIO(b"".join(encode_frame(frame) for frame in frames))
+    reader = FrameReader(stream)
+    assert [reader.read(), reader.read(), reader.read(), reader.read()] == [*frames, None]
+
+
+def test_reader_pump_routes_binary_frame_by_request_id() -> None:
+    from skill_connect.transport._pump import ReaderPump
+
+    frame = BinaryFrame({"type": "FILE_DATA", "request_id": "r_bin"}, b"payload")
+    pump = ReaderPump(io.BytesIO(encode_frame(frame)))
+    replies = pump.expect("r_bin")
+    pump.start()
+    try:
+        assert replies.get(timeout=1.0) == frame
+    finally:
+        pump.close()
+        pump.join()
+
+
+def test_decode_frame_rejects_unknown_kind() -> None:
+    body = b"\x7f{}"
+    header = len(body).to_bytes(4, "big")
+    with pytest.raises(WireError, match="kind"):
+        decode_frame(header, body)
+
+
+def test_decode_frame_rejects_empty_body() -> None:
+    with pytest.raises(WireError, match="empty"):
+        decode_frame(b"\x00\x00\x00\x00", b"")
+
+
+@pytest.mark.parametrize(
+    ("body", "match"),
+    [
+        (bytes([FRAME_BINARY]) + b"\x00\x00", "metadata length"),
+        (bytes([FRAME_BINARY]) + (10).to_bytes(4, "big") + b"{}", "metadata"),
+        (bytes([FRAME_BINARY]) + (2).to_bytes(4, "big") + b"[]", "JSON object"),
+        (bytes([FRAME_BINARY]) + (1).to_bytes(4, "big") + b"{", "JSON"),
+    ],
+)
+def test_decode_frame_rejects_invalid_binary_frame(body: bytes, match: str) -> None:
+    header = len(body).to_bytes(4, "big")
+    with pytest.raises(WireError, match=match):
+        decode_frame(header, body)
 
 
 def test_frame_roundtrip_lone_surrogate() -> None:

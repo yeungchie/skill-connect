@@ -2,7 +2,10 @@
 
 The transport is a stream of frames:
 
-    4-byte big-endian payload length | UTF-8 JSON object
+    4-byte big-endian body length | 1-byte frame kind | payload
+
+JSON frames carry a UTF-8 JSON object; binary frames carry a JSON metadata
+object followed by raw bytes.
 
 Bridge writes ``MAGIC`` once before its first frame so an SSH banner or MOTD
 cannot be mistaken for a frame header.
@@ -14,6 +17,7 @@ import json
 import secrets
 import socket
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from typing import IO, Any
 
 try:  # package import
@@ -26,6 +30,8 @@ except ImportError:  # pragma: no cover - installed script mode
     WireError = _errors.WireError
 
 PROTOCOL_VERSION = 1
+FRAME_JSON = 1
+FRAME_BINARY = 2
 DEFAULT_MAX_FRAME = 4 * 1024 * 1024
 DEFAULT_INLINE_BUDGET = 256 * 1024
 MIN_INLINE_BUDGET = 4 * 1024
@@ -33,7 +39,7 @@ MIN_INLINE_BUDGET = 4 * 1024
 MAX_INLINE_BUDGET = DEFAULT_MAX_FRAME - 64 * 1024
 DEFAULT_CHUNK_SIZE = 64 * 1024
 MIN_CHUNK_SIZE = 4 * 1024
-# 512 KiB 为 JSON 最坏转义（约 6 倍）和帧头留出余量，避免单块超过 4 MiB 帧上限。
+# 单块保持有界，给元数据和帧头留出余量，避免单帧超过 4 MiB 上限。
 MAX_CHUNK_SIZE = 512 * 1024
 MAX_MAGIC_SCAN = 64 * 1024
 MAGIC = b"SKILL-CONNECT/1\n"
@@ -52,6 +58,14 @@ RUN_RESULT = "RUN_RESULT"
 RUN_BEGIN = "RUN_BEGIN"
 RUN_CHUNK = "RUN_CHUNK"
 RUN_END = "RUN_END"
+FILE_OPEN = "FILE_OPEN"
+FILE_READ = "FILE_READ"
+FILE_WRITE = "FILE_WRITE"
+FILE_SEEK = "FILE_SEEK"
+FILE_TRUNCATE = "FILE_TRUNCATE"
+FILE_CLOSE = "FILE_CLOSE"
+FILE_DATA = "FILE_DATA"
+FILE_OK = "FILE_OK"
 ARG_BEGIN = "ARG_BEGIN"
 ARG_CHUNK = "ARG_CHUNK"
 ARG_END = "ARG_END"
@@ -140,14 +154,42 @@ def loads(payload: bytes) -> dict[str, Any]:
     return value
 
 
-def encode_frame(message: dict[str, Any], *, max_frame: int = DEFAULT_MAX_FRAME) -> bytes:
-    payload = dumps(message)
-    if len(payload) > max_frame:
+@dataclass(frozen=True, repr=False)
+class BinaryFrame:
+    """A frame whose payload is raw bytes with a JSON metadata header."""
+
+    meta: dict[str, Any]
+    data: bytes
+
+    def __repr__(self) -> str:
+        return f"BinaryFrame(meta={self.meta!r}, data_size={len(self.data)})"
+
+
+def frame_meta(frame: dict[str, Any] | BinaryFrame) -> dict[str, Any]:
+    return frame.meta if isinstance(frame, BinaryFrame) else frame
+
+
+def encode_frame(
+    message: dict[str, Any] | BinaryFrame,
+    *,
+    max_frame: int = DEFAULT_MAX_FRAME,
+) -> bytes:
+    if isinstance(message, BinaryFrame):
+        if not isinstance(message.meta, dict):
+            raise TypeError("binary frame metadata must be a dict")
+        meta = dumps(message.meta)
+        data = bytes(message.data)
+        body = bytes([FRAME_BINARY]) + len(meta).to_bytes(4, "big") + meta + data
+    else:
+        if not isinstance(message, dict):
+            raise TypeError("frame message must be a dict or BinaryFrame")
+        body = bytes([FRAME_JSON]) + dumps(message)
+    if len(body) > max_frame:
         raise FrameTooLarge(
-            f"frame payload is {len(payload)} bytes; limit is {max_frame}",
-            details={"size": len(payload), "limit": max_frame},
+            f"frame body is {len(body)} bytes; limit is {max_frame}",
+            details={"size": len(body), "limit": max_frame},
         )
-    return len(payload).to_bytes(4, "big") + payload
+    return len(body).to_bytes(4, "big") + body
 
 
 def _read_exact(stream: IO[bytes], size: int) -> bytes:
@@ -163,19 +205,36 @@ def _read_exact(stream: IO[bytes], size: int) -> bytes:
 
 
 def decode_frame(
-    header: bytes, payload: bytes, *, max_frame: int = DEFAULT_MAX_FRAME
-) -> dict[str, Any]:
+    header: bytes,
+    body: bytes,
+    *,
+    max_frame: int = DEFAULT_MAX_FRAME,
+) -> dict[str, Any] | BinaryFrame:
     if len(header) != 4:
         raise WireError("frame header must be 4 bytes")
     length = int.from_bytes(header, "big")
     if length > max_frame:
         raise FrameTooLarge(
-            f"frame payload is {length} bytes; limit is {max_frame}",
+            f"frame body is {length} bytes; limit is {max_frame}",
             details={"size": length, "limit": max_frame},
         )
-    if len(payload) != length:
-        raise WireError(f"frame payload is {len(payload)} bytes; header says {length}")
-    return loads(payload)
+    if len(body) != length:
+        raise WireError(f"frame body is {len(body)} bytes; header says {length}")
+    if not body:
+        raise WireError("frame body is empty")
+    kind = body[0]
+    payload = body[1:]
+    if kind == FRAME_JSON:
+        return loads(payload)
+    if kind == FRAME_BINARY:
+        if len(payload) < 4:
+            raise WireError("binary frame has incomplete metadata length")
+        meta_len = int.from_bytes(payload[:4], "big")
+        if meta_len > len(payload) - 4:
+            raise WireError("binary frame metadata exceeds payload")
+        meta = loads(payload[4 : 4 + meta_len])
+        return BinaryFrame(meta, payload[4 + meta_len :])
+    raise WireError(f"unknown frame kind: {kind:#x}")
 
 
 class FrameReader:
@@ -185,7 +244,7 @@ class FrameReader:
         self.stream = stream
         self.max_frame = max_frame
 
-    def read(self) -> dict[str, Any] | None:
+    def read(self) -> dict[str, Any] | BinaryFrame | None:
         header = self.stream.read(4)
         if not header:
             return None
@@ -194,10 +253,10 @@ class FrameReader:
         length = int.from_bytes(header, "big")
         if length > self.max_frame:
             raise FrameTooLarge(
-                f"frame payload is {length} bytes; limit is {self.max_frame}",
+                f"frame body is {length} bytes; limit is {self.max_frame}",
                 details={"size": length, "limit": self.max_frame},
             )
-        return loads(_read_exact(self.stream, length))
+        return decode_frame(header, _read_exact(self.stream, length), max_frame=self.max_frame)
 
     def read_magic(self, magic: bytes = MAGIC) -> None:
         """Skip an SSH banner/preamble until ``magic`` is found."""
@@ -227,7 +286,7 @@ class FrameWriter:
         self.max_frame = max_frame
         self._lock = lock
 
-    def write(self, message: dict[str, Any]) -> None:
+    def write(self, message: dict[str, Any] | BinaryFrame) -> None:
         data = encode_frame(message, max_frame=self.max_frame)
         if self._lock is None:
             self.stream.write(data)

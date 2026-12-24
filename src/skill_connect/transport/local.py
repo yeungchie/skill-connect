@@ -54,13 +54,13 @@ class LocalTransport:
         self._pump = ReaderPump(self.sock.makefile("rb"))
         self._pump.start()
 
-    def send(self, message: dict[str, Any]) -> None:
+    def send(self, message: dict[str, Any] | protocol.BinaryFrame) -> None:
         try:
             self._writer.write(message)
         except OSError as exc:
             raise SessionGone(f"agent connection closed: {self.code}") from exc
 
-    def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
+    def recv(self, timeout: float | None = None) -> dict[str, Any] | protocol.BinaryFrame | None:
         return self._pump.recv(timeout)
 
     def expect(self, key: str) -> queue.Queue[Any]:

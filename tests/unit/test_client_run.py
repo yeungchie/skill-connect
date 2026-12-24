@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import os
 import queue
 import subprocess
@@ -39,10 +38,11 @@ class _RunTransport:
             }
         )
 
-    def send(self, message: dict[str, Any]) -> None:
+    def send(self, message: dict[str, Any] | protocol.BinaryFrame) -> None:
         self.sent.append(message)
-        if message.get("type") == protocol.RUN:
-            request_id = str(message["request_id"])
+        meta = protocol.frame_meta(message)
+        if meta.get("type") == protocol.RUN:
+            request_id = str(meta["request_id"])
             if self.reject_run:
                 self.routes[request_id].put(
                     {
@@ -62,7 +62,7 @@ class _RunTransport:
                     }
                 )
                 return
-            input_size = message.get("input_size")
+            input_size = meta.get("input_size")
             if isinstance(input_size, int) and input_size > 0:
                 self.routes[request_id].put(
                     {
@@ -70,16 +70,20 @@ class _RunTransport:
                         "request_id": request_id,
                     }
                 )
+            stdout = "ok".encode(self.encoding)
             self.routes[request_id].put(
-                {
-                    "type": protocol.RUN_RESULT,
-                    "request_id": request_id,
-                    "returncode": 0,
-                    "timed_out": False,
-                    "encoding": self.encoding,
-                    "stdout": base64.b64encode("ok".encode(self.encoding)).decode("ascii"),
-                    "stderr": "",
-                }
+                protocol.BinaryFrame(
+                    {
+                        "type": protocol.RUN_RESULT,
+                        "request_id": request_id,
+                        "returncode": 0,
+                        "timed_out": False,
+                        "encoding": self.encoding,
+                        "stdout_size": len(stdout),
+                        "stderr_size": 0,
+                    },
+                    stdout,
+                )
             )
 
     def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
@@ -104,12 +108,22 @@ def test_remote_run_encodes_text_input_with_handshake_server_encoding() -> None:
     client.close()
 
     input_frames = [
-        message for message in transport.sent if message.get("type") == protocol.RUN_INPUT
+        message
+        for message in transport.sent
+        if protocol.frame_meta(message).get("type") == protocol.RUN_INPUT
     ]
-    encoded = b"".join(base64.b64decode(message["data"]) for message in input_frames)
+    assert all(isinstance(message, protocol.BinaryFrame) for message in input_frames)
+    encoded = b"".join(
+        message.data for message in input_frames if isinstance(message, protocol.BinaryFrame)
+    )
     assert result.stdout == "ok"
     assert encoded == "中文".encode("utf-16-le")
-    run_frame = next(message for message in transport.sent if message.get("type") == protocol.RUN)
+    run_frame = next(
+        message
+        for message in transport.sent
+        if protocol.frame_meta(message).get("type") == protocol.RUN
+    )
+    assert isinstance(run_frame, dict)
     assert run_frame["input_size"] == len(encoded)
 
 
@@ -121,9 +135,16 @@ def test_remote_run_empty_text_input_skips_bom() -> None:
     finally:
         client.close()
 
-    run_frame = next(message for message in transport.sent if message.get("type") == protocol.RUN)
+    run_frame = next(
+        message
+        for message in transport.sent
+        if protocol.frame_meta(message).get("type") == protocol.RUN
+    )
+    assert isinstance(run_frame, dict)
     assert run_frame["input_size"] == 0
-    assert not any(message.get("type") == protocol.RUN_INPUT for message in transport.sent)
+    assert not any(
+        protocol.frame_meta(message).get("type") == protocol.RUN_INPUT for message in transport.sent
+    )
     assert result.stdout == "ok"
 
 
@@ -142,13 +163,15 @@ def test_remote_run_rejects_run_end_chunk_count_mismatch() -> None:
         }
     )
     replies.put(
-        {
-            "type": protocol.RUN_CHUNK,
-            "request_id": "r_test",
-            "stream": "stdout",
-            "seq": 0,
-            "data": base64.b64encode(b"x").decode("ascii"),
-        }
+        protocol.BinaryFrame(
+            {
+                "type": protocol.RUN_CHUNK,
+                "request_id": "r_test",
+                "stream": "stdout",
+                "seq": 0,
+            },
+            b"x",
+        )
     )
     replies.put(
         {
@@ -171,7 +194,9 @@ def test_remote_run_does_not_upload_input_after_run_is_rejected() -> None:
         client.run(["echo"], input="x", text=True)
     client.close()
 
-    assert not any(message.get("type") == protocol.RUN_INPUT for message in transport.sent)
+    assert not any(
+        protocol.frame_meta(message).get("type") == protocol.RUN_INPUT for message in transport.sent
+    )
 
 
 def test_remote_run_validates_text_options_before_connecting() -> None:

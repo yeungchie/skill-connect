@@ -128,7 +128,7 @@ class RunService:
 
     def __init__(
         self,
-        emit: Callable[[dict[str, Any]], None],
+        emit: Callable[[dict[str, Any] | protocol.BinaryFrame], None],
         *,
         logger: server_log.Logger | None = None,
         log_code: bool | None = None,
@@ -149,11 +149,26 @@ class RunService:
         self.inline = protocol.clamp_inline_budget(inline)
         self.chunk = protocol.clamp_chunk_size(chunk)
 
-    def handle(self, message: dict[str, Any]) -> None:
-        kind = message.get("type")
+    def handle(self, message: dict[str, Any] | protocol.BinaryFrame) -> None:
+        meta = protocol.frame_meta(message)
+        kind = meta.get("type")
         if kind == protocol.RUN:
+            if not isinstance(message, dict):
+                self._error(
+                    meta.get("request_id"),
+                    "PROTOCOL_ERROR",
+                    "RUN must be a JSON frame",
+                )
+                return
             self._accept_run(message)
         elif kind == protocol.RUN_INPUT:
+            if not isinstance(message, protocol.BinaryFrame):
+                self._error(
+                    meta.get("request_id"),
+                    "PROTOCOL_ERROR",
+                    "RUN_INPUT must be a binary frame",
+                )
+                return
             self._accept_input(message)
 
     def close(self) -> None:
@@ -183,7 +198,7 @@ class RunService:
                 break
             thread.join(remaining)
 
-    def _emit(self, frame: dict[str, Any]) -> bool:
+    def _emit(self, frame: dict[str, Any] | protocol.BinaryFrame) -> bool:
         if self._closed:
             return False
         try:
@@ -329,8 +344,8 @@ class RunService:
                 }
             )
 
-    def _accept_input(self, message: dict[str, Any]) -> None:
-        raw_id = message.get("request_id")
+    def _accept_input(self, message: protocol.BinaryFrame) -> None:
+        raw_id = message.meta.get("request_id")
         request_id = raw_id if isinstance(raw_id, str) and raw_id else None
         if request_id is None:
             self._error(None, "PROTOCOL_ERROR", "RUN_INPUT frame has no request_id")
@@ -341,10 +356,10 @@ class RunService:
             # 请求已被拒绝、超时或清理时，忽略仍在途的输入块，避免逐块刷错误响应。
             return
         try:
-            seq = message.get("seq")
+            seq = message.meta.get("seq")
             if isinstance(seq, bool) or not isinstance(seq, int) or seq != pending.seq:
                 raise ValueError("RUN_INPUT sequence mismatch")
-            data = _run.decode_bytes(message.get("data"))
+            data = message.data
             if pending.received + len(data) > pending.expected:
                 raise ValueError("RUN_INPUT exceeds declared input_size")
             pending.file.write(data)
@@ -585,13 +600,16 @@ class RunService:
             out_data = _read_at(out_file, 0, out_size)
             err_data = _read_at(err_file, 0, err_size)
             self._emit(
-                {
-                    "type": protocol.RUN_RESULT,
-                    "request_id": request_id,
-                    **metadata,
-                    "stdout": _run.encode_bytes(out_data),
-                    "stderr": _run.encode_bytes(err_data),
-                }
+                protocol.BinaryFrame(
+                    {
+                        "type": protocol.RUN_RESULT,
+                        "request_id": request_id,
+                        **metadata,
+                        "stdout_size": out_size,
+                        "stderr_size": err_size,
+                    },
+                    out_data + err_data,
+                )
             )
             return
         begin = {
@@ -623,13 +641,15 @@ class RunService:
                     break
                 offset += len(piece)
                 remaining -= len(piece)
-                frame = {
-                    "type": protocol.RUN_CHUNK,
-                    "request_id": request_id,
-                    "stream": stream_name,
-                    "seq": seq,
-                    "data": _run.encode_bytes(piece),
-                }
+                frame = protocol.BinaryFrame(
+                    {
+                        "type": protocol.RUN_CHUNK,
+                        "request_id": request_id,
+                        "stream": stream_name,
+                        "seq": seq,
+                    },
+                    piece,
+                )
                 if not self._emit(frame):
                     return
                 seq += 1
