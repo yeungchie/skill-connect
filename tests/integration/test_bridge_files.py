@@ -172,6 +172,7 @@ def test_bridge_open_text_mode_encoding_newline_and_buffering(tmp_path: Path) ->
             newline="\n",
         ) as handle:
             assert handle.mode == "w"
+            assert handle.buffer.mode == "wb"
             assert handle.encoding == "utf-8"
             handle.write("中文\n")
         assert path.read_bytes() == "中文\n".encode()
@@ -218,6 +219,33 @@ def test_bridge_open_text_uses_server_default_encoding(tmp_path: Path) -> None:
     assert transport.stderr == []
 
 
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("br", "rb"),
+        ("r+b", "rb+"),
+        ("w+b", "rb+"),
+        ("bw", "wb"),
+        ("a+b", "ab+"),
+    ],
+)
+def test_bridge_open_binary_mode_attribute_matches_builtin(
+    tmp_path: Path,
+    mode: str,
+    expected: str,
+) -> None:
+    client, transport = _bridge_client(tmp_path)
+    path = tmp_path / "mode.bin"
+    path.write_bytes(b"abc")
+    try:
+        with client.open(path, mode) as handle:
+            assert handle.mode == expected
+    finally:
+        client.close()
+
+    assert transport.stderr == []
+
+
 def test_bridge_open_errors_directory_and_closed_file(tmp_path: Path) -> None:
     client, transport = _bridge_client(tmp_path)
     missing = tmp_path / "missing.bin"
@@ -236,6 +264,7 @@ def test_bridge_open_errors_directory_and_closed_file(tmp_path: Path) -> None:
             handle.writable()
         with client.open(path, "rb", buffering=0) as raw:
             assert raw.read() == b"abc"
+            assert raw.closefd is True
             assert raw.isatty() is False
             with pytest.raises(io.UnsupportedOperation):
                 raw.fileno()
@@ -255,6 +284,26 @@ def test_bridge_open_errors_directory_and_closed_file(tmp_path: Path) -> None:
             raw.fileno()
         with pytest.raises(OSError):
             client.open(tmp_path, "rb")
+        raw = client.open(path, "rb", buffering=0)
+        try:
+            with pytest.raises(io.UnsupportedOperation, match="File not open for writing"):
+                raw.write(b"x")
+            with pytest.raises(io.UnsupportedOperation, match="File not open for writing"):
+                raw.truncate()
+        finally:
+            raw.close()
+        handle = client.open(path, "rb")
+        try:
+            with pytest.raises(io.UnsupportedOperation, match="File not open for writing"):
+                handle.truncate()
+        finally:
+            handle.close()
+        raw = client.open(path, "wb", buffering=0)
+        try:
+            with pytest.raises(io.UnsupportedOperation, match="File not open for reading"):
+                raw.read()
+        finally:
+            raw.close()
         with pytest.raises(FileNotFoundError):
             client.open("", "rb")
         with pytest.raises(ValueError, match="embedded null"):

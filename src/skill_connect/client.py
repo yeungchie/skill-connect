@@ -898,6 +898,8 @@ class Client:
             meta = protocol.frame_meta(message)
             kind = meta.get("type")
             if kind == protocol.RUN_READY:
+                if not isinstance(message, dict):
+                    raise ProtocolError("RUN_READY must be a JSON frame")
                 return
             if kind == protocol.ERROR:
                 if not isinstance(message, dict):

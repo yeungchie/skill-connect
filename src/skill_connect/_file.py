@@ -64,7 +64,9 @@ def parse_mode(mode: Any) -> ModeInfo:
         if len(set(bases)) == 1:
             raise ValueError(f"invalid mode: {mode!r}")
         raise ValueError("must have exactly one of create/read/write/append mode")
-    if len(bases) != 1 or mode.count("+") > 1:
+    if mode.count("+") > 1:
+        raise ValueError(f"invalid mode: {mode!r}")
+    if len(bases) != 1:
         raise ValueError(
             "Must have exactly one of create/read/write/append mode and at most one plus"
         )
@@ -81,6 +83,14 @@ def parse_mode(mode: Any) -> ModeInfo:
         updating="+" in mode,
         text=not binary,
     )
+
+
+def buffer_mode(info: ModeInfo) -> str:
+    """返回与内置文件对象底层 buffer 一致的二进制 ``mode`` 属性。"""
+
+    if info.base == "w" and info.updating:
+        return "rb+"
+    return f"{info.base}b{'+' if info.updating else ''}"
 
 
 def normalize_buffering(info: ModeInfo, buffering: Any) -> tuple[int, bool]:
@@ -279,6 +289,10 @@ class RemoteRawIO(io.RawIOBase):
     def mode(self) -> str:
         return self._mode
 
+    @property
+    def closefd(self) -> bool:
+        return True
+
     def readable(self) -> bool:
         self._check_open()
         return self._readable
@@ -307,7 +321,7 @@ class RemoteRawIO(io.RawIOBase):
     def readinto(self, b: Any) -> int:
         self._check_open()
         if not self._readable:
-            raise io.UnsupportedOperation("read")
+            raise io.UnsupportedOperation("File not open for reading")
         view = memoryview(b).cast("B")
         if view.readonly:
             raise TypeError(
@@ -329,7 +343,7 @@ class RemoteRawIO(io.RawIOBase):
     def write(self, b: Any) -> int:
         self._check_open()
         if not self._writable:
-            raise io.UnsupportedOperation("write")
+            raise io.UnsupportedOperation("File not open for writing")
         view = memoryview(b).cast("B")
         total = 0
         while total < len(view):
@@ -360,6 +374,8 @@ class RemoteRawIO(io.RawIOBase):
 
     def truncate(self, size: Any = None) -> int:
         self._check_open()
+        if not self._writable:
+            raise io.UnsupportedOperation("File not open for writing")
         if size is not None:
             try:
                 size = operator.index(size)
@@ -390,7 +406,7 @@ def open_remote(client: Any, prepared: PreparedOpen, base: str | bytes | None = 
             "line buffering (buffering=1) isn't supported in binary mode, "
             "the default buffer size will be used",
             RuntimeWarning,
-            stacklevel=2,
+            stacklevel=4,
         )
     handle, position, resolved = client._file_open(prepared, base)
     info = prepared.info
@@ -400,7 +416,7 @@ def open_remote(client: Any, prepared: PreparedOpen, base: str | bytes | None = 
         client,
         handle,
         name=resolved,
-        mode=prepared.mode,
+        mode=buffer_mode(info),
         readable=readable,
         writable=writable,
         position=position,

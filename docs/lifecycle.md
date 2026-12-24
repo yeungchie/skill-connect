@@ -64,6 +64,16 @@
 - 同一个 Client 上多个线程可以并发调用 `run()`，请求按 `request_id` 独立路由；
   shell 命令之间没有共享状态。
 
+## 文件访问
+
+- `Client.open()` / `Instance.open()` 是 Client 级能力，不依赖活跃 Instance；远程模式
+  由 Bridge 的 `FileService` 直接处理文件操作，不经过 Agent/CIW，也不占用 Virtuoso
+  请求队列。
+- 文件句柄由当前 Bridge 持有；文件对象 `close()` 发送 `FILE_CLOSE` 释放 fd，Bridge 收到
+  `BYE`、SSH 断开或进程退出时关闭全部未释放句柄。
+- 文本编码、换行与缓冲在客户端标准库 `io` 包装层完成；未指定 `encoding` 时使用
+  `HELLO_ACK.encoding`，服务端始终按原始字节读写文件。
+
 ## 无头解释器的 IPC 泵
 
 - `AsyncJob.start()` 只做 `ipcBeginProcess` 与 `ipcWaitForProcess`；stdout/stderr/post

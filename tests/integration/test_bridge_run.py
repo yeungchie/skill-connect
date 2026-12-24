@@ -33,10 +33,10 @@ class PipeTransport:
         for raw in self.proc.stderr:
             self.stderr.append(raw.decode("utf-8", "replace").rstrip())
 
-    def send(self, message: dict[str, Any]) -> None:
+    def send(self, message: dict[str, Any] | protocol.BinaryFrame) -> None:
         self.writer.write(message)
 
-    def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
+    def recv(self, timeout: float | None = None) -> dict[str, Any] | protocol.BinaryFrame | None:
         return self.pump.recv(timeout)
 
     def expect(self, key: str) -> Any:
