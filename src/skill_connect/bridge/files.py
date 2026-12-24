@@ -179,7 +179,7 @@ class FileService:
             raise
         handle = "f_" + secrets.token_hex(12)
         self._handles[handle] = _OpenFile(fd=fd, path=resolved)
-        self._emit(
+        if not self._emit(
             {
                 "type": protocol.FILE_OK,
                 "request_id": request_id,
@@ -187,7 +187,10 @@ class FileService:
                 "path": _run.wire_value(resolved),
                 "position": position,
             }
-        )
+        ):
+            self._handles.pop(handle, None)
+            with contextlib.suppress(OSError):
+                os.close(fd)
 
     def _read(
         self,
@@ -248,8 +251,6 @@ class FileService:
         _handle, entry = self._lookup(meta)
         offset = self._require_int(meta.get("offset"), "offset")
         whence = self._require_int(meta.get("whence"), "whence")
-        if whence not in (os.SEEK_SET, os.SEEK_CUR, os.SEEK_END):
-            raise ValueError("invalid whence")
         position = os.lseek(entry.fd, offset, whence)
         self._emit(
             {
@@ -270,7 +271,7 @@ class FileService:
         if raw_size is None:
             size = os.lseek(entry.fd, 0, os.SEEK_CUR)
         else:
-            size = self._require_int(raw_size, "size", minimum=0)
+            size = self._require_int(raw_size, "size")
         os.ftruncate(entry.fd, size)
         position = os.lseek(entry.fd, 0, os.SEEK_CUR)
         self._emit(

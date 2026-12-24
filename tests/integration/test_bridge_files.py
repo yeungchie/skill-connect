@@ -128,6 +128,19 @@ def test_bridge_open_seek_tell_truncate_append_and_exclusive(tmp_path: Path) -> 
             handle.seek(0)
             assert handle.read() == b"0123++"
 
+        with client.open(path, "r+b") as handle:
+            with pytest.raises(ValueError):
+                handle.seek(0, 3)
+            with pytest.raises(OSError):
+                handle.truncate(-1)
+        with client.open(path, "r+b", buffering=0) as raw:
+            with pytest.raises(TypeError):
+                raw.seek(0, None)
+            with pytest.raises(OSError):
+                raw.seek(0, 3)
+            with pytest.raises(OSError):
+                raw.truncate(-1)
+
         truncate_path = tmp_path / "truncate.bin"
         with client.open(truncate_path, "w+b") as handle:
             handle.write(b"0123456789")
@@ -226,6 +239,10 @@ def test_bridge_open_errors_directory_and_closed_file(tmp_path: Path) -> None:
             assert raw.isatty() is False
             with pytest.raises(io.UnsupportedOperation):
                 raw.fileno()
+            position = raw.tell()
+            with pytest.raises(TypeError):
+                raw.readinto(memoryview(b"x"))
+            assert raw.tell() == position
         with pytest.raises(ValueError):
             raw.read()
         with pytest.raises(ValueError):
@@ -246,6 +263,46 @@ def test_bridge_open_errors_directory_and_closed_file(tmp_path: Path) -> None:
         with pytest.raises(LookupError):
             client.open(invalid_encoding_path, "w", encoding="no-such-codec")
         assert not invalid_encoding_path.exists()
+    finally:
+        client.close()
+
+    assert transport.stderr == []
+
+
+def test_bridge_rejects_mismatched_file_frame_kinds(tmp_path: Path) -> None:
+    client, transport = _bridge_client(tmp_path)
+    client.check_connection()
+    try:
+        json_id = "r_bad_json"
+        replies = transport.expect(json_id)
+        transport.send(
+            {
+                "type": protocol.FILE_WRITE,
+                "request_id": json_id,
+                "handle": "f_missing",
+            }
+        )
+        reply = replies.get(timeout=2.0)
+        transport.release(json_id)
+        assert isinstance(reply, dict)
+        assert reply["type"] == protocol.ERROR
+        assert reply["error"]["code"] == "PROTOCOL_ERROR"
+        assert "binary frame" in reply["error"]["message"]
+
+        binary_id = "r_bad_binary"
+        replies = transport.expect(binary_id)
+        transport.send(
+            protocol.BinaryFrame(
+                {"type": protocol.FILE_OPEN, "request_id": binary_id},
+                b"",
+            )
+        )
+        reply = replies.get(timeout=2.0)
+        transport.release(binary_id)
+        assert isinstance(reply, dict)
+        assert reply["type"] == protocol.ERROR
+        assert reply["error"]["code"] == "PROTOCOL_ERROR"
+        assert "JSON frame" in reply["error"]["message"]
     finally:
         client.close()
 

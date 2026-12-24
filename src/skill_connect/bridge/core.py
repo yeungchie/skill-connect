@@ -33,6 +33,16 @@ from .files import FileService
 from .run import RunService
 
 VERSION = "0.1.0"
+_FILE_KINDS = frozenset(
+    {
+        protocol.FILE_OPEN,
+        protocol.FILE_READ,
+        protocol.FILE_WRITE,
+        protocol.FILE_SEEK,
+        protocol.FILE_TRUNCATE,
+        protocol.FILE_CLOSE,
+    }
+)
 WATCHDOG_INTERVAL = 1.0
 PENDING_REQUEST_KINDS = {
     protocol.EXEC,
@@ -350,9 +360,9 @@ class Bridge:
     def _handle(self, message: dict[str, Any] | protocol.BinaryFrame) -> bool:
         if isinstance(message, protocol.BinaryFrame):
             kind = message.meta.get("type")
-            if kind == protocol.RUN_INPUT:
+            if kind in {protocol.RUN, protocol.RUN_INPUT}:
                 self.runs.handle(message)
-            elif kind == protocol.FILE_WRITE:
+            elif kind in _FILE_KINDS:
                 self.files.handle(message)
             else:
                 self._error(
@@ -415,13 +425,7 @@ class Bridge:
         if kind in {protocol.RUN, protocol.RUN_INPUT}:
             self.runs.handle(message)
             return True
-        if kind in {
-            protocol.FILE_OPEN,
-            protocol.FILE_READ,
-            protocol.FILE_SEEK,
-            protocol.FILE_TRUNCATE,
-            protocol.FILE_CLOSE,
-        }:
+        if kind in _FILE_KINDS:
             self.files.handle(message)
             return True
         code = normalize_code(str(message.get("instance") or ""))

@@ -188,7 +188,7 @@ with Client.host("eda-01", user="virtuoso-user") as client:
 ```
 
 - 保留参数：`file`（路径类，支持 `str`/`bytes`，不接受整数 fd）、`mode`、`buffering`、
-  `encoding`、`errors`、`newline`；不提供 `opener` / `closefd`。
+  `encoding`、`errors`、`newline`；不提供 `opener` / `closefd` / 旧式 `U` 模式。
 - `Client.open` 的相对路径按目标账号 HOME 解析；`Instance.open` 的相对路径每次实时
   获取 Virtuoso 当前工作目录 `getWorkingDir()`，绝对路径直接透传。路径拼接在服务端
   完成，不做 `~` 展开。

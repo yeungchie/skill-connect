@@ -63,3 +63,5 @@
   执行时间；需要严格总时限的场景应限制输入大小或在调用侧另设超时。
 - 本地 `Client.run()` 阻塞在本机 `subprocess.run`，`Client.close()` 不会中断已经开始
   的本地命令；远程模式由 Bridge 断开时终止子进程。
+- 远程 `Client.open()` / `Instance.open()` 按可 `seek` 的普通文件实现，文件位置由
+  服务端 `lseek` 跟踪；管道、字符设备等不可 `seek` 的文件暂不支持。

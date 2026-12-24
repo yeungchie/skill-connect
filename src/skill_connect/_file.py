@@ -309,6 +309,10 @@ class RemoteRawIO(io.RawIOBase):
         if not self._readable:
             raise io.UnsupportedOperation("read")
         view = memoryview(b).cast("B")
+        if view.readonly:
+            raise TypeError(
+                f"readinto() argument must be read-write bytes-like object, not {type(b).__name__}"
+            )
         total = 0
         while total < len(view):
             piece, position = self._client._file_read(
@@ -343,9 +347,11 @@ class RemoteRawIO(io.RawIOBase):
             offset_value = operator.index(offset)
         except TypeError as exc:
             raise TypeError("an integer is required") from exc
-        if whence not in (io.SEEK_SET, io.SEEK_CUR, io.SEEK_END):
-            raise ValueError(f"invalid whence ({whence}, should be 0, 1 or 2)")
-        self._position = self._client._file_seek(self._handle, offset_value, whence)
+        try:
+            whence_value = operator.index(whence)
+        except TypeError as exc:
+            raise TypeError("an integer is required") from exc
+        self._position = self._client._file_seek(self._handle, offset_value, whence_value)
         return self._position
 
     def tell(self) -> int:
@@ -359,8 +365,6 @@ class RemoteRawIO(io.RawIOBase):
                 size = operator.index(size)
             except TypeError as exc:
                 raise TypeError("an integer is required") from exc
-            if size < 0:
-                raise ValueError("negative size value")
         new_size, position = self._client._file_truncate(self._handle, size)
         self._position = position
         return new_size
