@@ -6,10 +6,10 @@
 客户端通过 SSH 或本机直连访问服务端用户，Bridge 把 SKILL 请求转发到该用户某个
 CIW 里的 Agent，由 SKILL 执行并返回活引用。
 
-服务端运行期要求 Python 3.8+；Python 3.8–3.10 通过 `tomli` 读取 TOML，3.11+ 只依赖标准库。
+服务端运行期要求 Python 3.8+；Python 3.8–3.10 通过 `tomli` 读取 TOML，3.11+ 不再需要它。
 客户端第三方依赖在 `full` extra 中。
-服务端要求 Virtuoso 侧已加载 `skill-oo`；`skill-oo` 随 `skill-connect` 一起安装，可用
-`python -m skill_oo` 输出对应的 `load()` 行。`load.il` 会检查它提供的依赖模块，缺少时直接报错。
+服务端要求 Virtuoso 侧加载 `skill-oo` 与 `skill-connect`；`skill-oo` 随 `skill-connect` 一起安装，
+安装器生成的 `~/.skill-connect/skill/load.il` 会依次加载两者。
 
 ![skill-connect 架构图](docs/img/architecture.svg)
 
@@ -19,12 +19,8 @@ CIW 里的 Agent，由 SKILL 执行并返回活引用。
 
 ```bash
 python -m pip install --user skill-connect
-python -m skill_oo >> ~/.cdsinit
 python -m skill_connect.server install
 ```
-
-`skill-oo` 已作为 Python 依赖安装；将 `python -m skill_oo` 的输出追加到 `.cdsinit`，即可在
-每个 CIW 中自动加载它。
 
 `install` 会把执行 install 的当前 Python 解释器与 `sys.path` 固化到
 `server/run-python.sh`，因此请在希望服务端长期使用的环境（venv、uv tool 或系统
@@ -35,13 +31,13 @@ Python）中运行；`run-python.sh` 选定的环境可以直接 `import skill_c
 在目标 CIW 中加载并启动：
 
 ```lisp
-load("/home/you/.skill-connect/server/skill/load.il")
+load("/home/you/.skill-connect/skill/load.il")
 ycSkillConnect::Start()
 ```
 
 `skill-connect-server path` 打印可直接复制的 `load()` 行。安装器会在
-`~/.skill-connect/server/` 下创建 `skill` 软链接指向当前源码的
-`assets/skill`，因此 `load()` 不需要写出源码路径。
+`~/.skill-connect/skill/` 下生成 `load.il`，依次加载随依赖安装的 `skill-oo` 与当前源码的
+`assets/skill/load.il`，因此 `load()` 不需要写出源码路径，也无需单独加载 `skill-oo`。
 `load.il` 只加载定义，不会自动启动 Agent。交互式 CIW 由事件循环自动泵 IPC 回调；
 `dbAccess` 等无头解释器需要显式调用 `Serve`：
 

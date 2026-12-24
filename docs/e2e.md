@@ -80,7 +80,7 @@ uv run python tests/e2e/password_check.py
 无头测试不能覆盖编辑态 cellview、窗口属性写回和数据库对象创建。用户先在 GUI CIW 中执行：
 
 ```lisp
-load("/home/you/.skill-connect/server/skill/load.il")
+load("/home/you/.skill-connect/skill/load.il")
 ycSkillConnect::Start()
 ```
 

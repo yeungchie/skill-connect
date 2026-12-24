@@ -112,11 +112,11 @@ TEXTS: dict[str, dict[str, str]] = {
         # skill-connect-server
         "server_description": "Install or inspect the skill-connect server runtime.",
         "server_install_help": (
-            "capture the current Python environment in run-python.sh and link SKILL assets"
+            "capture the current Python environment in run-python.sh and generate the SKILL loader"
         ),
         "server_install_description": (
             "Write run-python.sh using the current interpreter and sys.path, "
-            "create config.toml, and link the SKILL assets."
+            "create config.toml, and generate the SKILL loader."
         ),
         "server_print_ssh_hardening": (
             "print an optional authorized_keys forced-command example (disabled by default)"
@@ -127,8 +127,10 @@ TEXTS: dict[str, dict[str, str]] = {
         "server_allow_bytecode_cache": (
             "allow Python to write __pycache__ next to server sources (disabled by default)"
         ),
-        "server_status_help": "show the configured entrypoint and links",
-        "server_status_description": "Show the configured entrypoint, links, and server config.",
+        "server_status_help": "show the configured entrypoint and SKILL loader",
+        "server_status_description": (
+            "Show the configured entrypoint, SKILL loader, and server config."
+        ),
         "server_path_help": "print the installed load() line",
         "server_path_description": "Print the SKILL load() line for the installed server.",
         # agent / bridge shared options
@@ -239,15 +241,15 @@ TEXTS: dict[str, dict[str, str]] = {
         "client_target_label": "目标实例 label（覆盖配置）",
         # skill-connect-server
         "server_description": "安装或检查 skill-connect 服务端运行时。",
-        "server_install_help": "把当前 Python 环境固化到 run-python.sh 并链接 SKILL 资产",
+        "server_install_help": "把当前 Python 环境固化到 run-python.sh 并生成 SKILL 加载入口",
         "server_install_description": (
-            "使用当前解释器与 sys.path 生成 run-python.sh、创建 config.toml 并链接 SKILL 资产。"
+            "使用当前解释器与 sys.path 生成 run-python.sh、创建 config.toml 并生成 SKILL 加载入口。"
         ),
         "server_print_ssh_hardening": "输出可选的 authorized_keys 强制命令示例（默认关闭）",
         "server_no_group_read": "服务端文件仅所有者可读，不启用同组可读",
         "server_allow_bytecode_cache": "允许 Python 在服务端源码旁写入 __pycache__（默认关闭）",
-        "server_status_help": "显示配置的入口与链接",
-        "server_status_description": "显示配置的入口、链接与服务端配置。",
+        "server_status_help": "显示配置的入口与 SKILL 加载入口",
+        "server_status_description": "显示配置的入口、SKILL 加载入口与服务端配置。",
         "server_path_help": "输出安装后的 load() 行",
         "server_path_description": "输出安装后的 SKILL load() 行。",
         # agent / bridge shared options

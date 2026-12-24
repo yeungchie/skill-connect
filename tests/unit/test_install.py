@@ -149,10 +149,8 @@ def test_install_output_shows_entrypoint_and_load_line(
             "interpreter": "/opt/python3.12",
             "toml": "/home/virtuoso-user/.skill-connect/server/config.toml",
             "toml_created": False,
-            "links": {
-                "skill": "/checkout/assets/skill",
-            },
-            "load": 'SKILL: load("/home/virtuoso-user/.skill-connect/server/skill/load.il")',
+            "skill": "/home/virtuoso-user/.skill-connect/skill/load.il",
+            "load": 'SKILL: load("/home/virtuoso-user/.skill-connect/skill/load.il")',
         },
     )
     assert install_module.main(["install"]) == 0
@@ -161,8 +159,8 @@ def test_install_output_shows_entrypoint_and_load_line(
     assert lines[1] == (
         "entrypoint: /home/virtuoso-user/.skill-connect/server/run-python.sh -> /opt/python3.12"
     )
-    assert lines[2] == "skill: /checkout/assets/skill"
-    assert lines[3] == 'SKILL: load("/home/virtuoso-user/.skill-connect/server/skill/load.il")'
+    assert lines[2] == "skill: /home/virtuoso-user/.skill-connect/skill/load.il"
+    assert lines[3] == 'SKILL: load("/home/virtuoso-user/.skill-connect/skill/load.il")'
 
 
 def test_install_ssh_hardening_hint_uses_run_python(
@@ -181,8 +179,8 @@ def test_install_ssh_hardening_hint_uses_run_python(
             "interpreter": "/opt/python3.12",
             "toml": "/home/virtuoso-user/.skill-connect/server/config.toml",
             "toml_created": False,
-            "links": {"skill": "/checkout/assets/skill"},
-            "load": 'SKILL: load("/home/virtuoso-user/.skill-connect/server/skill/load.il")',
+            "skill": "/home/virtuoso-user/.skill-connect/skill/load.il",
+            "load": 'SKILL: load("/home/virtuoso-user/.skill-connect/skill/load.il")',
         },
     )
     assert install_module.main(["install", "--print-ssh-hardening"]) == 0
@@ -204,8 +202,8 @@ def test_path_command_prints_load_line(
     assert install_module.main(["path"]) == 0
     line = capsys.readouterr().out.strip()
     assert line == install_module.load_line(prefix)
-    assert "server" in line
-    assert "skill" in line
+    expected = prefix.resolve() / "skill" / "load.il"
+    assert install_module._skill_escape(str(expected)) in line
 
 
 def test_status_reports_missing_entrypoint(
@@ -217,7 +215,7 @@ def test_status_reports_missing_entrypoint(
         status()
 
 
-def test_status_reads_entrypoint_config_and_links(
+def test_status_reads_entrypoint_config_and_skill_loader(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -242,8 +240,7 @@ def test_status_reads_entrypoint_config_and_links(
     # 旧版入口没有禁用语句，状态应如实报告为“允许缓存”。
     assert info["bytecode_cache"] is True
     assert info["config"] == {"log_level": "debug"}
-    assert set(info["links"]) == {"skill"}
-    assert info["links"]["skill"] == "missing"
+    assert info["skill"] == f"{prefix / 'skill' / 'load.il'} (missing)"
     assert info["load"] == install_module.load_line(prefix)
 
 
@@ -266,8 +263,8 @@ def test_status_reports_disabled_bytecode_cache(
     assert status()["bytecode_cache"] is False
 
 
-@pytest.mark.skipif(os.name == "nt", reason="server-side symlinks are Linux-only")
-def test_install_creates_entrypoint_links_and_config(
+@pytest.mark.skipif(os.name == "nt", reason="server-side file modes are POSIX-only")
+def test_install_creates_entrypoint_skill_loader_and_config(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -285,13 +282,58 @@ def test_install_creates_entrypoint_links_and_config(
     toml_text = (server / "config.toml").read_text(encoding="utf-8")
     assert str(prefix / "logs") in toml_text
     assert "runtime_dir =" in toml_text
-    link = server / "skill"
-    assert link.is_symlink()
-    assert Path(os.readlink(link)) == (ASSETS / "skill").resolve()
+    skill_dir = prefix / "skill"
+    assert skill_dir.is_dir()
+    assert not skill_dir.is_symlink()
+    load_file = skill_dir / "load.il"
+    assert load_file.is_file()
+    assert not load_file.is_symlink()
+    loader_text = load_file.read_text(encoding="utf-8")
+    assert f'load("{install_module._skill_oo_dir() / "load.il"}")' in loader_text
+    assert f'load("{(ASSETS / "skill" / "load.il").resolve()}")' in loader_text
+    assert not (server / "skill").exists()
+    assert not (server / "skill").is_symlink()
+    assert result["skill"] == str(load_file)
     assert not (server / "bash").exists()
     assert result["toml_created"] is True
     assert result["load"] == install_module.load_line(prefix)
     assert entrypoint.stat().st_mode & 0o777 == 0o750
+
+
+@pytest.mark.skipif(os.name == "nt", reason="server-side symlinks are POSIX-only")
+def test_install_removes_legacy_server_skill_link(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prefix = tmp_path / ".skill-connect"
+    monkeypatch.setattr(install_module, "_install_prefix", lambda: prefix)
+    storage = prefix / "server"
+    storage.mkdir(parents=True)
+    legacy = storage / "skill"
+    legacy.symlink_to(ASSETS / "skill")
+    install_module.install(group_read=True)
+    assert not legacy.is_symlink()
+    assert not legacy.exists()
+
+
+def test_skill_oo_dir_requires_package(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(name: str) -> object:
+        raise ModuleNotFoundError("not installed", name=name)
+
+    monkeypatch.setattr(install_module.importlib, "import_module", missing)
+    with pytest.raises(SystemExit, match="skill-oo package is not installed"):
+        install_module._skill_oo_dir()
+
+
+def test_skill_loader_text_loads_skill_oo_then_skill_connect() -> None:
+    text = install_module._skill_loader_text(install_module._skill_oo_dir())
+    lines = text.strip().splitlines()
+    assert lines[0] == "; Generated by skill-connect-server install; re-run install to change."
+    assert lines[1] == (
+        f'load("{install_module._skill_escape(str(install_module._skill_oo_dir() / "load.il"))}")'
+    )
+    skill_connect_load = (ASSETS / "skill" / "load.il").resolve()
+    assert lines[2] == (f'load("{install_module._skill_escape(str(skill_connect_load))}")')
 
 
 @pytest.mark.skipif(os.name == "nt", reason="shell launchers are POSIX-only")

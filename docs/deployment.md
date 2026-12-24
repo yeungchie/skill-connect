@@ -3,8 +3,8 @@
 ## 前置条件
 
 - 服务端运行 Linux，服务端用户（运行 Virtuoso 的账号）拥有可用的 Python 3.8+。
-- Python 3.8–3.10 额外需要纯 Python 依赖 `tomli`（由包依赖自动安装）；Python 3.11+ 只使用标准库。内网无法解析构建依赖时，建议在外部构建 `py3-none-any` wheel 后离线安装。
-- CIW 中已加载 `skill-oo`（随 `skill-connect` 依赖安装，可用 `python -m skill_oo` 输出 `load()` 行），且 `ycPathLib` / `ycIO` / `ycLang` / `ycJson` / `ycCodec` / `ycSubProcess` / `ycDateTime` / `ycException` / `ycUtf8` / `ycString` / `ycToml` 可用。
+- Python 3.8–3.10 额外需要纯 Python 依赖 `tomli`（由包依赖自动安装）；Python 3.11+ 不再需要 `tomli`。内网无法解析构建依赖时，建议在外部构建 `py3-none-any` wheel 后离线安装。
+- `install` 生成 `~/.skill-connect/skill/load.il`，加载时会自动加载随依赖安装的 `skill-oo` 与 `skill-connect`，因此 `ycPathLib` / `ycIO` / `ycLang` / `ycJson` / `ycCodec` / `ycSubProcess` / `ycDateTime` / `ycException` / `ycUtf8` / `ycString` / `ycToml` 可用。
 - 服务端代码由服务端自己安装或检出；客户端不上传代码、不修改服务端配置。
 
 ## 安装
@@ -13,7 +13,6 @@
 
 ```bash
 python -m pip install --user skill-connect
-python -m skill_oo >> ~/.cdsinit
 python -m skill_connect.server install
 ```
 
@@ -23,7 +22,8 @@ python -m skill_connect.server install
 
 1. 写 `~/.skill-connect/server/run-python.sh`，固化当前解释器与 `sys.path`；
 2. 首次运行时写 `~/.skill-connect/server/config.toml`；
-3. 把 `skill` 链接到当前这份源码的 `assets/skill`，并打印对应的 `load()` 行。
+3. 生成 `~/.skill-connect/skill/load.il`，依次加载 `skill-oo` 与当前这份源码的
+   `assets/skill/load.il`，并打印对应的 `load()` 行。
 
 安装目录固定为 `~/.skill-connect/server`，不提供自定义安装路径的选项或环境变量。
 
@@ -58,16 +58,18 @@ exec /path/to/python "$@"
   server/
     config.toml
     run-python.sh
-    skill         -> <checkout>/src/skill_connect/assets/skill
+  skill/
+    load.il       ; 依次加载 skill-oo 与当前 checkout 的 assets/skill/load.il
   logs/
 ```
 
 `server/` 是服务端本机状态的唯一目录；`logs/` 由 Agent/Bridge 按需创建。
-旧布局的 `runtime/` 不再使用，升级后可以手动删除。
+旧布局的 `runtime/` 与 `server/skill` 不再使用：`install` 会清理旧的 `server/skill` 软链接，
+`runtime/` 可手动删除。
 
-`skill` 是源码里静态资产目录的链接，`install` 只建立链接。因此 `load()` 哪份
-checkout，Agent 就来自哪份 checkout；切换版本就是切换 checkout 并重新执行它的
-`install`。
+`skill/load.il` 由 `install` 生成，写入当前 Python 环境下 `skill_oo/load.il` 与当前
+checkout `assets/skill/load.il` 的绝对路径。因此 `load()` 哪份 checkout，Agent 就来自
+哪份 checkout；切换版本或 Python 环境后重新执行 `install` 即可更新。
 
 ## config.toml
 
@@ -102,7 +104,7 @@ runtime_dir = "/run/user/1001/skill-connect"
 ## CIW 引导
 
 ```lisp
-load("/home/you/.skill-connect/server/skill/load.il")
+load("/home/you/.skill-connect/skill/load.il")
 ycSkillConnect::Start()
 ```
 
@@ -240,8 +242,8 @@ Agent 的 socket 与实例注册表放在：
 `install` 默认创建：
 
 - `install` 生成的目录 `0750`；
-- `config.toml` 与 `run-python.sh` 等生成文件 `0640`、脚本 `0750`；
-- `skill` 是源码 checkout 资产目录的链接，目标权限由 checkout 决定，`install` 不修改源文件权限。
+- `config.toml`、`run-python.sh`、`skill/load.il` 等生成文件 `0640`、脚本 `0750`；
+- 源码 checkout 内资产的权限由 checkout 决定，`install` 不修改源文件权限。
 
 传 `--no-group-read` 时改为 `0700` / `0600` / `0700`。日志目录与文件沿用同一策略。
 这不是安全边界；如果 `$HOME` 本身不允许同组进入，组员仍然读不到这些文件，
@@ -257,7 +259,7 @@ Agent 的 socket 与实例注册表放在：
 - pip 模式：`pip install -U skill-connect` 后重新执行 `install`，重启 Virtuoso。
 
 安装地点固定，不能并存两个版本；切换版本就是重新执行目标 checkout 的 `install`，
-让 `~/.skill-connect/server/skill` 链接切到目标 checkout。skill-connect 不提供
+更新 `~/.skill-connect/skill/load.il` 中指向目标 checkout 的路径。skill-connect 不提供
 `versions/`、`current` 或回滚命令，也不做热重载。
 
 客户端与服务端资产按同一发布版本配套使用。新版客户端读取 live table 时使用
