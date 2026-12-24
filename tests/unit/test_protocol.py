@@ -2,6 +2,7 @@ import io
 
 import pytest
 
+from skill_connect import PROTOCOL_VERSION as PUBLIC_PROTOCOL_VERSION
 from skill_connect.errors import FrameTooLarge, WireError
 from skill_connect.protocol import (
     DETACH,
@@ -17,6 +18,7 @@ from skill_connect.result import _session_from_registry
 
 
 def test_protocol_version_exposes_detach() -> None:
+    assert PUBLIC_PROTOCOL_VERSION == PROTOCOL_VERSION
     assert PROTOCOL_VERSION == 1
     assert MAGIC == b"SKILL-CONNECT/1\n"
     assert DETACH == "DETACH"

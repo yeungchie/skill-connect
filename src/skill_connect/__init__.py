@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib
 from typing import TYPE_CHECKING, Any
 
+from .protocol import PROTOCOL_VERSION
+
 if TYPE_CHECKING:
     from .client import Client
     from .instance import Instance
@@ -25,7 +27,6 @@ if TYPE_CHECKING:
     )
 
 __version__ = "0.1.0"
-PROTOCOL_VERSION = 1
 
 __all__ = [
     "__version__",
