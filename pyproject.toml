@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=61", "wheel"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling>=1.27,<1.28"]
+build-backend = "hatchling.build"
 
 [project]
 name = "skill-connect"
@@ -32,18 +32,8 @@ dev = [
     "paramiko>=3.5",
 ]
 
-[tool.setuptools]
-package-dir = { "" = "src" }
-
-[tool.setuptools.packages.find]
-where = ["src"]
-include = ["skill_connect*"]
-
-[tool.setuptools.package-data]
-skill_connect = [
-    "assets/skill/*.il",
-    "assets/skill/src/*.il",
-]
+[tool.hatch.build.targets.wheel]
+packages = ["src/skill_connect"]
 
 [tool.ruff]
 line-length = 100
