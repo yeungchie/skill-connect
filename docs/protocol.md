@@ -9,7 +9,7 @@ Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
 ```
 
 - 单帧上限默认 4 MiB；内联预算默认 256 KiB。
-- Bridge 在 stdout 上先写一行 `SKILL-CONNECT/2\n`，客户端跳过 SSH banner 后按 magic 对齐。
+- Bridge 在 stdout 上先写一行 `SKILL-CONNECT/1\n`，客户端跳过 SSH banner 后按 magic 对齐。
 - Agent 的 unix socket 不写 magic，连接后直接发帧。
 
 ## 消息

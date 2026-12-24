@@ -16,8 +16,9 @@ from skill_connect.protocol import (
 from skill_connect.result import _session_from_registry
 
 
-def test_protocol_v2_exposes_detach() -> None:
-    assert PROTOCOL_VERSION == 2
+def test_protocol_version_exposes_detach() -> None:
+    assert PROTOCOL_VERSION == 1
+    assert MAGIC == b"SKILL-CONNECT/1\n"
     assert DETACH == "DETACH"
 
 

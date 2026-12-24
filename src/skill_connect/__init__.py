@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     )
 
 __version__ = "0.1.0"
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 1
 
 __all__ = [
     "__version__",
