@@ -1161,6 +1161,92 @@ def test_remote_start_stop_restart(
         e2e_harness.terminate(process)
 
 
+def test_remote_stop_cleans_runtime_files(
+    e2e_config: E2EConfig,
+    e2e_harness: Harness,
+):
+    code = _unique_code("E2Q")
+    label = "stop-cleanup-" + code.lower()
+    process = e2e_harness.start_agent(code, label)
+    client = e2e_config.make_client(
+        runtime=e2e_harness.runtime,
+        log_dir=e2e_harness.logs,
+    )
+    try:
+        session = e2e_harness.wait_for_session(client, process)
+        instance = client.instance(session.code)
+        assert instance.exec("1 + 1").value == 2
+        try:
+            result = instance.exec("ycSkillConnect::Stop()", timeout=5.0)
+            assert not result.ok or result.value is not False
+        except (InstanceGone, SessionGone):
+            pass
+
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline and e2e_harness.pid_alive(process.pid):
+            time.sleep(0.05)
+        assert not e2e_harness.pid_alive(process.pid)
+
+        instance_json = f"{e2e_harness.runtime}/instances/{code}.json"
+        socket_file = f"{e2e_harness.runtime}/sockets/{code}.sock"
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if not _remote_glob(e2e_harness, instance_json) and not _remote_glob(
+                e2e_harness, socket_file
+            ):
+                break
+            time.sleep(0.05)
+        assert _remote_glob(e2e_harness, instance_json) == []
+        assert _remote_glob(e2e_harness, socket_file) == []
+    finally:
+        client.close()
+        e2e_harness.terminate(process)
+
+
+def test_remote_immediate_stop_and_exit_cleans_runtime_files(
+    e2e_harness: Harness,
+):
+    code = _unique_code("E2R")
+    label = "stop-exit-cleanup-" + code.lower()
+    script = (
+        "\n".join(
+            [
+                f"load({_skill_string(e2e_harness.skill_oo_path)})",
+                e2e_harness.server_load_line(),
+                (
+                    f"ycSkillConnect::Start(?code {_skill_string(code)} "
+                    f"?label {_skill_string(label)} "
+                    f"?runtime {_skill_string(e2e_harness.runtime)} "
+                    f"?logDir {_skill_string(e2e_harness.logs)})"
+                ),
+                "ycSkillConnect::Stop()",
+                "exit()",
+            ]
+        )
+        + "\n"
+    )
+    process = e2e_harness.start_script(script, code=code, label=label)
+    try:
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline and e2e_harness.pid_alive(process.pid):
+            time.sleep(0.05)
+        assert not e2e_harness.pid_alive(process.pid), e2e_harness.log_tail(process)
+
+        instance_json = f"{e2e_harness.runtime}/instances/{code}.json"
+        socket_file = f"{e2e_harness.runtime}/sockets/{code}.sock"
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if not _remote_glob(e2e_harness, instance_json) and not _remote_glob(
+                e2e_harness, socket_file
+            ):
+                break
+            time.sleep(0.05)
+        assert _remote_glob(e2e_harness, instance_json) == []
+        assert _remote_glob(e2e_harness, socket_file) == []
+    finally:
+        e2e_harness.terminate(process)
+
+
 def test_remote_server_config_fallback(
     e2e_config: E2EConfig,
     e2e_harness: Harness,

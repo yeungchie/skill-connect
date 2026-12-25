@@ -638,6 +638,7 @@ class Agent:
         self.running: Job | None = None
         self.lock = threading.Lock()
         self._state_lock = threading.Lock()
+        self._cleanup_lock = threading.Lock()
         self.stopping = threading.Event()
         # EXIT_GO 已发出后，CIW 退出信号不能打断 Agent 的收尾流程。
         self._exit_go_sent = threading.Event()
@@ -923,23 +924,26 @@ class Agent:
                 Path(self.socket_path).unlink()
 
     def _cleanup(self, *, reason: str = "shutdown") -> None:
-        if self.stopping.is_set():
-            return
-        self.stopping.set()
-        # 先摘掉实例注册，Bridge/CLI 之后就不会再发现这个 Agent。
-        self._remove_runtime_files()
-        if self.server is not None:
-            with contextlib.suppress(OSError):
-                self.server.close()
-        if self.log is not None:
-            self.log.event(
-                "event_agent_stop",
-                code=self.code,
-                display=self.display,
-                reason=reason,
-            )
-            self.log.close()
-            self.log = None
+        # 并发退出路径（SHUTDOWN 线程、主线程 accept 收尾、信号）必须等
+        # 首个清理完整执行完，否则先置 stopping 会让其它线程提前结束进程。
+        with self._cleanup_lock:
+            if self.stopping.is_set():
+                return
+            self.stopping.set()
+            # 先摘掉实例注册，Bridge/CLI 之后就不会再发现这个 Agent。
+            self._remove_runtime_files()
+            if self.server is not None:
+                with contextlib.suppress(OSError):
+                    self.server.close()
+            if self.log is not None:
+                self.log.event(
+                    "event_agent_stop",
+                    code=self.code,
+                    display=self.display,
+                    reason=reason,
+                )
+                self.log.close()
+                self.log = None
 
     def _owns_registry(self) -> bool:
         assert self._instance_file is not None
@@ -1476,23 +1480,24 @@ class Agent:
         job.session.drain(2.0)
 
     def _finish_exit_shutdown(self) -> None:
-        if self.stopping.is_set():
-            return
-        self.stopping.set()
-        if self.log is not None:
-            self.log.event(
-                "event_agent_stop",
-                code=self.code,
-                display=self.display,
-                reason="instance_exit",
-            )
-            self.log.close()
-            self.log = None
-        if self.server is not None:
-            with contextlib.suppress(OSError):
-                self.server.shutdown(socket.SHUT_RDWR)
-            with contextlib.suppress(OSError):
-                self.server.close()
+        with self._cleanup_lock:
+            if self.stopping.is_set():
+                return
+            self.stopping.set()
+            if self.log is not None:
+                self.log.event(
+                    "event_agent_stop",
+                    code=self.code,
+                    display=self.display,
+                    reason="instance_exit",
+                )
+                self.log.close()
+                self.log = None
+            if self.server is not None:
+                with contextlib.suppress(OSError):
+                    self.server.shutdown(socket.SHUT_RDWR)
+                with contextlib.suppress(OSError):
+                    self.server.close()
 
     def _response_frame(
         self,
