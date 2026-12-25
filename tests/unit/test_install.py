@@ -183,6 +183,7 @@ def test_install_output_shows_entrypoint_and_load_line(
             "toml": "/home/virtuoso-user/.skill-connect/server/config.toml",
             "toml_created": False,
             "skill": "/home/virtuoso-user/.skill-connect/server/skill/load.il",
+            "headless": "/home/virtuoso-user/.skill-connect/server/skill/headless.il",
             "load": 'SKILL: load("/home/virtuoso-user/.skill-connect/server/skill/load.il")',
         },
     )
@@ -193,7 +194,8 @@ def test_install_output_shows_entrypoint_and_load_line(
         "entrypoint: /home/virtuoso-user/.skill-connect/server/run-python.sh -> /opt/python3.12"
     )
     assert lines[2] == "skill: /home/virtuoso-user/.skill-connect/server/skill/load.il"
-    assert lines[3] == ('SKILL: load("/home/virtuoso-user/.skill-connect/server/skill/load.il")')
+    assert lines[3] == "headless: /home/virtuoso-user/.skill-connect/server/skill/headless.il"
+    assert lines[4] == ('SKILL: load("/home/virtuoso-user/.skill-connect/server/skill/load.il")')
 
 
 def test_install_ssh_hardening_hint_uses_run_python(
@@ -213,6 +215,7 @@ def test_install_ssh_hardening_hint_uses_run_python(
             "toml": "/home/virtuoso-user/.skill-connect/server/config.toml",
             "toml_created": False,
             "skill": "/home/virtuoso-user/.skill-connect/server/skill/load.il",
+            "headless": "/home/virtuoso-user/.skill-connect/server/skill/headless.il",
             "load": 'SKILL: load("/home/virtuoso-user/.skill-connect/server/skill/load.il")',
         },
     )
@@ -274,6 +277,7 @@ def test_status_reads_entrypoint_config_and_skill_loader(
     assert info["bytecode_cache"] is True
     assert info["config"] == {"log_level": "debug"}
     assert info["skill"] == f"{prefix / 'server' / 'skill' / 'load.il'} (missing)"
+    assert info["headless"] == f"{prefix / 'server' / 'skill' / 'headless.il'} (missing)"
     assert info["load"] == install_module.load_line(prefix)
 
 
@@ -326,6 +330,16 @@ def test_install_creates_entrypoint_skill_loader_and_config(
     assert f'load("{install_module._skill_oo_dir() / "load.il"}")' in loader_text
     assert f'load("{(ASSETS / "skill" / "load.il").resolve()}")' in loader_text
     assert result["skill"] == str(load_file)
+    headless_file = skill_dir / "headless.il"
+    assert headless_file.is_file()
+    assert not headless_file.is_symlink()
+    assert result["headless"] == str(headless_file)
+    headless_text = headless_file.read_text(encoding="utf-8")
+    assert 'unless(findNamespace("ycSkillConnect")' in headless_text
+    assert f'load("{install_module._skill_escape(str(load_file))}")' in headless_text
+    assert "SKILL_CONNECT_HEADLESS_CODE" in headless_text
+    assert "ycSkillConnect::Serve()" in headless_text
+    assert headless_file.stat().st_mode & 0o777 == 0o640
     assert not (server / "bash").exists()
     assert result["toml_created"] is True
     assert result["load"] == install_module.load_line(prefix)
@@ -347,6 +361,7 @@ def test_install_replaces_legacy_server_skill_link(
     assert not legacy.is_symlink()
     assert legacy.is_dir()
     assert (legacy / "load.il").is_file()
+    assert (legacy / "headless.il").is_file()
 
 
 def test_skill_oo_dir_requires_package(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -380,6 +395,28 @@ def test_skill_loader_text_marks_custom_server_home(tmp_path: Path) -> None:
     )
     assert lines[2].startswith('load("')
     assert lines[3].startswith('load("')
+
+
+def test_headless_text_escapes_load_path_and_uses_fixed_env_contract() -> None:
+    load_path = Path('/home/a "b"/.skill-connect/server/skill/load.il')
+    text = install_module._headless_text(load_path)
+    assert 'unless(findNamespace("ycSkillConnect")' in text
+    escaped = install_module._skill_escape(str(load_path))
+    assert '\\"' in escaped or "\\\\" in escaped
+    assert f'load("{escaped}")' in text
+    for env_name in (
+        "SKILL_CONNECT_HEADLESS_CODE",
+        "SKILL_CONNECT_HEADLESS_LABEL",
+        "SKILL_CONNECT_HEADLESS_RUNTIME",
+        "SKILL_CONNECT_HEADLESS_LOG_DIR",
+        "SKILL_CONNECT_HEADLESS_LOG_LEVEL",
+        "SKILL_CONNECT_HEADLESS_LOG_MAX_BYTES",
+        "SKILL_CONNECT_HEADLESS_LOG_CODE",
+    ):
+        assert env_name in text
+    assert "atoi(logMaxBytes)" in text
+    assert "?logCode logCode" in text
+    assert "ycSkillConnect::Serve()" in text
 
 
 def test_install_prefix_uses_test_marker_and_ignores_skill_connect_home(

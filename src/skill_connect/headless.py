@@ -1,0 +1,701 @@
+"""无头 CIW 的固定脚本注入、进程启动、就绪等待与清理。"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+import os
+import posixpath
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from . import server_config
+from ._runtime import normalize_code
+from .errors import ClientClosed, SkillConnectError, SkillTimeout
+
+if TYPE_CHECKING:
+    from .client import Client
+    from .instance import Instance
+    from .result import SessionInfo
+
+HEADLESS_SCRIPT_NAME = "headless.il"
+ENV_CODE = "SKILL_CONNECT_HEADLESS_CODE"
+ENV_LABEL = "SKILL_CONNECT_HEADLESS_LABEL"
+ENV_RUNTIME = "SKILL_CONNECT_HEADLESS_RUNTIME"
+ENV_LOG_DIR = "SKILL_CONNECT_HEADLESS_LOG_DIR"
+ENV_LOG_LEVEL = "SKILL_CONNECT_HEADLESS_LOG_LEVEL"
+ENV_LOG_MAX_BYTES = "SKILL_CONNECT_HEADLESS_LOG_MAX_BYTES"
+ENV_LOG_CODE = "SKILL_CONNECT_HEADLESS_LOG_CODE"
+
+_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+_CODE_PATTERN = re.compile(r"^[A-Za-z0-9]{4,16}$")
+_LOG_LEVELS = ("debug", "info", "warning", "error", "off")
+_POLL_INTERVAL = 0.1
+_LIVENESS_INTERVAL = 1.0
+_LOG_TAIL_LIMIT = 8192
+
+_REMOTE_LAUNCH_SCRIPT = r"""
+import json, os, shlex, shutil, subprocess, sys, tempfile
+
+template = sys.argv[1]
+extra_env = json.loads(sys.argv[2])
+cwd = sys.argv[3] or None
+server_home = sys.argv[4] or os.environ.get("SKILL_CONNECT_TEST_SERVER_HOME") or ""
+if server_home:
+    script_path = os.path.join(server_home, "server", "skill", "headless.il")
+else:
+    script_path = os.path.expanduser("~/.skill-connect/server/skill/headless.il")
+if not os.path.isfile(script_path):
+    raise SystemExit(
+        "headless script not found: %s (re-run skill-connect-server install)" % script_path
+    )
+rendered = template.replace("{script}", shlex.quote(script_path))
+env = os.environ.copy()
+for key, value in extra_env.items():
+    env[str(key)] = str(value)
+log_dir = tempfile.mkdtemp(prefix="skill-connect-headless-")
+os.chmod(log_dir, 0o700)
+log_path = os.path.join(log_dir, "headless.log")
+fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+try:
+    log = os.fdopen(fd, "ab", buffering=0)
+    try:
+        proc = subprocess.Popen(
+            ["/bin/sh", "-c", rendered],
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            close_fds=True,
+        )
+    finally:
+        log.close()
+except BaseException:
+    shutil.rmtree(log_dir, ignore_errors=True)
+    raise
+try:
+    text = open("/proc/%d/stat" % proc.pid, encoding="ascii").read()
+    ticks = int(text.rsplit(")", 1)[1].split()[19])
+except Exception:
+    ticks = None
+print(
+    json.dumps(
+        {
+            "pid": proc.pid,
+            "pgid": proc.pid,
+            "start_ticks": ticks,
+            "log_path": log_path,
+            "log_dir": log_dir,
+        }
+    ),
+    flush=True,
+)
+"""
+
+_REMOTE_TERMINATE_SCRIPT = r"""
+import os, signal, sys, time
+
+pid = int(sys.argv[1])
+pgid = int(sys.argv[2])
+grace = float(sys.argv[3])
+expected = sys.argv[4]
+expected = int(expected) if expected else None
+
+def leader_state():
+    try:
+        text = open("/proc/%d/stat" % pid, encoding="ascii").read()
+    except OSError:
+        return None
+    tail = text.rsplit(")", 1)[1].split()
+    return tail[0], int(tail[19])
+
+def target_alive():
+    info = leader_state()
+    if info is not None:
+        state, ticks = info
+        if state == "Z":
+            return False
+        if expected is not None and ticks != expected:
+            return False
+        return True
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+if target_alive():
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline and target_alive():
+        time.sleep(0.05)
+if target_alive():
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline and target_alive():
+        time.sleep(0.05)
+"""
+
+_REMOTE_CLEANUP_SCRIPT = r"""
+import os, sys
+
+log_dir = sys.argv[1]
+if not os.path.basename(log_dir).startswith("skill-connect-headless-"):
+    raise SystemExit(0)
+try:
+    os.remove(os.path.join(log_dir, "headless.log"))
+except OSError:
+    pass
+try:
+    os.rmdir(log_dir)
+except OSError:
+    pass
+"""
+
+
+@dataclass
+class _LocalHeadlessProcess:
+    proc: subprocess.Popen[Any]
+    pid: int
+    pgid: int
+    log_path: Path
+    log_dir: Path
+
+    def alive(self, client: Client) -> bool:
+        return self.proc.poll() is None
+
+    def terminate(self, client: Client, *, grace: float = 3.0) -> None:
+        if os.name != "posix":
+            if self.proc.poll() is None:
+                with contextlib.suppress(OSError):
+                    self.proc.terminate()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    self.proc.wait(timeout=grace)
+            if self.proc.poll() is None:
+                with contextlib.suppress(OSError):
+                    self.proc.kill()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    self.proc.wait(timeout=1.0)
+            return
+        if self.proc.poll() is None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(self.pgid, signal.SIGTERM)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self.proc.wait(timeout=grace)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(self.pgid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self.proc.wait(timeout=1.0)
+
+    def read_log_tail(self, client: Client, limit: int = _LOG_TAIL_LIMIT) -> str:
+        try:
+            with self.log_path.open("rb") as handle:
+                handle.seek(0, os.SEEK_END)
+                size = handle.tell()
+                handle.seek(max(0, size - limit))
+                data = handle.read()
+        except OSError:
+            return ""
+        return data.decode("utf-8", "replace").rstrip()
+
+    def cleanup(self, client: Client) -> None:
+        shutil.rmtree(self.log_dir, ignore_errors=True)
+
+
+@dataclass
+class _RemoteHeadlessProcess:
+    pid: int
+    pgid: int
+    start_ticks: int | None
+    log_path: str
+    log_dir: str
+
+    def alive(self, client: Client) -> bool:
+        result = client.run(
+            [
+                "sh",
+                "-c",
+                'if [ -r "/proc/$1/stat" ]; then cat "/proc/$1/stat"; fi',
+                "skill-connect-headless",
+                str(self.pid),
+            ],
+            text=True,
+            timeout=5.0,
+        )
+        if result.returncode != 0 or not result.stdout.strip():
+            return False
+        text = result.stdout.strip()
+        try:
+            tail = text.rsplit(")", 1)[1].split()
+            state = tail[0]
+            ticks = int(tail[19])
+        except (IndexError, ValueError):
+            return False
+        if state == "Z":
+            return False
+        return not (self.start_ticks is not None and ticks != self.start_ticks)
+
+    def terminate(self, client: Client, *, grace: float = 3.0) -> None:
+        expected = "" if self.start_ticks is None else str(self.start_ticks)
+        _run_remote_python(
+            client,
+            _REMOTE_TERMINATE_SCRIPT,
+            str(self.pid),
+            str(self.pgid),
+            f"{grace:g}",
+            expected,
+            timeout=grace + 5.0,
+        )
+
+    def read_log_tail(self, client: Client, limit: int = _LOG_TAIL_LIMIT) -> str:
+        try:
+            result = client.run(
+                ["tail", "-c", str(limit), "--", self.log_path],
+                text=False,
+                timeout=5.0,
+            )
+        except Exception:
+            return ""
+        if result.returncode != 0:
+            return ""
+        data = result.stdout if isinstance(result.stdout, bytes) else str(result.stdout).encode()
+        return data.decode("utf-8", "replace").rstrip()
+
+    def cleanup(self, client: Client) -> None:
+        _run_remote_python(client, _REMOTE_CLEANUP_SCRIPT, self.log_dir, timeout=5.0)
+
+
+def _remote_python_argv(client: Client) -> list[str]:
+    home = client._server_home
+    if home is not None:
+        return [posixpath.join(home, "server", "run-python.sh")]
+    return [
+        "sh",
+        "-c",
+        'home="${SKILL_CONNECT_TEST_SERVER_HOME:-$HOME/.skill-connect}"; '
+        'exec "$home/server/run-python.sh" "$@"',
+        "skill-connect-headless",
+    ]
+
+
+def _run_remote_python(
+    client: Client,
+    script: str,
+    *args: str,
+    timeout: float,
+) -> subprocess.CompletedProcess[Any]:
+    argv = _remote_python_argv(client) + ["-c", script, *args]
+    return client.run(argv, text=True, timeout=timeout)
+
+
+def _validate_startup_timeout(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError("startup_timeout must be a positive finite number")
+    result = float(value)
+    if not math.isfinite(result) or result <= 0:
+        raise ValueError("startup_timeout must be a positive finite number")
+    return result
+
+
+def _optional_str(value: Any, name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string or None")
+    return value
+
+
+def _optional_path(value: Any, name: str) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bytes):
+        raise TypeError(f"{name} must be a path or None")
+    try:
+        result = os.fspath(value)
+    except TypeError as exc:
+        raise TypeError(f"{name} must be a path or None") from exc
+    if isinstance(result, bytes):
+        raise TypeError(f"{name} must be a path or None")
+    return result
+
+
+def _resolve_command(client: Client, command: str | None) -> str:
+    chosen = command if command is not None else client._headless_command
+    if chosen is None:
+        raise SkillConnectError(
+            "no headless command configured; pass command=... or set profile 'headless_command'"
+        )
+    chosen = _optional_str(chosen, "command")
+    assert chosen is not None
+    if not chosen:
+        raise ValueError("headless command must not be empty")
+    if "{script}" not in chosen:
+        raise ValueError("headless command template must contain '{script}'")
+    return chosen
+
+
+def _validate_code(value: str) -> str:
+    if not isinstance(value, str):
+        raise TypeError("code must be a string or None")
+    bare = value.replace("-", "")
+    if not _CODE_PATTERN.fullmatch(bare):
+        raise ValueError("code must be 4-16 letters or digits (hyphens allowed)")
+    return normalize_code(value)
+
+
+def _generate_code(existing: set[str]) -> str:
+    for _ in range(32):
+        candidate = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(8))
+        if candidate not in existing:
+            return candidate
+    raise SkillConnectError("could not generate a unique headless instance code")
+
+
+def _validate_log_level(value: str | None) -> str | None:
+    value = _optional_str(value, "log_level")
+    if value is None:
+        return None
+    normalized = value.strip().lower()
+    if normalized not in _LOG_LEVELS:
+        raise ValueError("log_level must be one of: debug, info, warning, error, off")
+    return normalized
+
+
+def _validate_log_max_bytes(value: int | None) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError("log_max_bytes must be a positive integer or None")
+    if value <= 0:
+        raise ValueError("log_max_bytes must be a positive integer")
+    return value
+
+
+def _validate_log_code(value: bool | None) -> bool | None:
+    if value is not None and not isinstance(value, bool):
+        raise TypeError("log_code must be a boolean or None")
+    return value
+
+
+def _build_environment(
+    code: str,
+    *,
+    label: str | None,
+    runtime: str | None,
+    log_dir: str | None,
+    log_level: str | None,
+    log_max_bytes: int | None,
+    log_code: bool | None,
+) -> dict[str, str]:
+    env: dict[str, str] = {ENV_CODE: code}
+    if label:
+        env[ENV_LABEL] = label
+    if runtime is not None:
+        env[ENV_RUNTIME] = runtime
+    if log_dir is not None:
+        env[ENV_LOG_DIR] = log_dir
+    if log_level is not None:
+        env[ENV_LOG_LEVEL] = log_level
+    if log_max_bytes is not None:
+        env[ENV_LOG_MAX_BYTES] = str(log_max_bytes)
+    if log_code is not None:
+        env[ENV_LOG_CODE] = "1" if log_code else "0"
+    return env
+
+
+def _local_script_path() -> Path:
+    return (server_config.home() / "server" / "skill" / HEADLESS_SCRIPT_NAME).resolve()
+
+
+def _local_runtime(client: Client, runtime: str | None) -> str:
+    actual = Path(os.path.abspath(os.path.expanduser(os.fspath(client._runtime))))
+    if runtime is not None:
+        wanted = Path(os.path.abspath(os.path.expanduser(runtime)))
+        if wanted != actual:
+            raise SkillConnectError(
+                f"LocalClient runtime is {actual}; headless runtime cannot be {wanted}"
+            )
+    return str(actual)
+
+
+def _launch_local(
+    template: str,
+    script_path: Path,
+    env_vars: dict[str, str],
+    cwd: str | None,
+) -> _LocalHeadlessProcess:
+    if not script_path.is_file():
+        raise SkillConnectError(
+            f"headless script not found: {script_path}; run skill-connect-server install"
+        )
+    rendered = template.replace("{script}", shlex.quote(str(script_path)))
+    log_dir = Path(tempfile.mkdtemp(prefix="skill-connect-headless-"))
+    with contextlib.suppress(OSError):
+        log_dir.chmod(0o700)
+    log_path = log_dir / "headless.log"
+    env = os.environ.copy()
+    env.update(env_vars)
+    fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        log = os.fdopen(fd, "ab", buffering=0)
+        try:
+            proc = subprocess.Popen(
+                ["/bin/sh", "-c", rendered],
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                close_fds=True,
+            )
+        finally:
+            log.close()
+    except OSError as exc:
+        shutil.rmtree(log_dir, ignore_errors=True)
+        raise SkillConnectError(f"cannot start headless process: {exc}") from exc
+    except BaseException:
+        shutil.rmtree(log_dir, ignore_errors=True)
+        raise
+    return _LocalHeadlessProcess(
+        proc=proc,
+        pid=proc.pid,
+        pgid=proc.pid,
+        log_path=log_path,
+        log_dir=log_dir,
+    )
+
+
+def _launch_remote(
+    client: Client,
+    template: str,
+    env_vars: dict[str, str],
+    cwd: str | None,
+    *,
+    timeout: float,
+) -> _RemoteHeadlessProcess:
+    server_home = client._server_home or ""
+    args = [
+        template,
+        json.dumps(env_vars),
+        cwd or "",
+        server_home,
+    ]
+    try:
+        result = _run_remote_python(client, _REMOTE_LAUNCH_SCRIPT, *args, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise SkillTimeout(f"headless launcher timed out after {timeout:g}s") from exc
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        raise SkillConnectError(f"cannot start headless process: {detail}")
+    lines = [line for line in (result.stdout or "").splitlines() if line.strip()]
+    try:
+        payload = json.loads(lines[-1])
+        pid = int(payload["pid"])
+        pgid = int(payload["pgid"])
+        start_ticks = payload.get("start_ticks")
+        start_ticks = int(start_ticks) if start_ticks is not None else None
+        log_path = str(payload["log_path"])
+        log_dir = str(payload["log_dir"])
+    except (IndexError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise SkillConnectError(f"invalid headless launcher output: {result.stdout!r}") from exc
+    return _RemoteHeadlessProcess(
+        pid=pid,
+        pgid=pgid,
+        start_ticks=start_ticks,
+        log_path=log_path,
+        log_dir=log_dir,
+    )
+
+
+def _terminate_silently(client: Client, launch: Any, *, grace: float = 3.0) -> None:
+    with contextlib.suppress(Exception):
+        launch.terminate(client, grace=grace)
+
+
+def _format_launch_failure(
+    client: Client,
+    launch: Any,
+    message: str,
+) -> str:
+    tail = ""
+    with contextlib.suppress(Exception):
+        tail = launch.read_log_tail(client)
+    lines = [message, f"log: {launch.log_path}"]
+    if tail:
+        lines.extend(["--- log tail ---", tail])
+    return "\n".join(lines)
+
+
+def _wait_for_session(
+    client: Client,
+    launch: Any,
+    code: str,
+    deadline: float,
+    timeout: float,
+) -> SessionInfo:
+    next_liveness = 0.0
+    while True:
+        sessions = client.sessions
+        for session in sessions:
+            if session.code == code:
+                return session
+        now = time.monotonic()
+        if now >= next_liveness:
+            if not launch.alive(client):
+                message = _format_launch_failure(
+                    client,
+                    launch,
+                    f"headless process exited before instance {code} became ready",
+                )
+                _terminate_silently(client, launch)
+                raise SkillConnectError(message)
+            next_liveness = now + _LIVENESS_INTERVAL
+        remaining = deadline - now
+        if remaining <= 0:
+            message = _format_launch_failure(
+                client,
+                launch,
+                f"headless instance {code} did not become ready within {timeout:g}s",
+            )
+            _terminate_silently(client, launch)
+            raise SkillTimeout(message)
+        time.sleep(min(_POLL_INTERVAL, remaining))
+
+
+def _bind_headless(
+    client: Client,
+    session: SessionInfo,
+    launch: Any,
+) -> Instance:
+    with client._bind_lock:
+        if client._closed:
+            raise ClientClosed("client is closed")
+        existing = client._active.get(session.code)
+        if existing is not None and not existing._closed:
+            raise SkillConnectError(f"instance code {session.code!r} is already active")
+        client._reject_other_active(session.code)
+        instance = client._bind_session(session)
+        instance._headless = launch
+        with client._instances_lock:
+            client._headless_instances.add(instance)
+        return instance
+
+
+def start_headless(
+    client: Client,
+    command: str | None = None,
+    *,
+    code: str | None = None,
+    label: str | None = None,
+    runtime: str | os.PathLike[str] | None = None,
+    log_dir: str | os.PathLike[str] | None = None,
+    log_level: str | None = None,
+    log_max_bytes: int | None = None,
+    log_code: bool | None = None,
+    cwd: str | os.PathLike[str] | None = None,
+    startup_timeout: float = 60.0,
+) -> Instance:
+    timeout = _validate_startup_timeout(startup_timeout)
+    if client._closed:
+        raise ClientClosed("client is closed")
+    template = _resolve_command(client, command)
+    label_value = _optional_str(label, "label")
+    if label_value == "":
+        label_value = None
+    runtime_value = _optional_path(runtime, "runtime")
+    log_dir_value = _optional_path(log_dir, "log_dir")
+    log_level_value = _validate_log_level(log_level)
+    log_max_value = _validate_log_max_bytes(log_max_bytes)
+    log_code_value = _validate_log_code(log_code)
+    cwd_value = _optional_path(cwd, "cwd")
+
+    if client.is_local:
+        runtime_value = _local_runtime(client, runtime_value)
+
+    code_value = _validate_code(code) if code is not None else None
+    sessions = client.sessions
+    existing_codes = {session.code for session in sessions}
+    if code_value is None:
+        code_value = _generate_code(existing_codes)
+    else:
+        if code_value in existing_codes:
+            raise SkillConnectError(f"instance code {code_value!r} is already in use")
+
+    with client._bind_lock:
+        if client._closed:
+            raise ClientClosed("client is closed")
+        if not client.allow_multiple_instances:
+            client._reject_other_active(code_value)
+
+    env_vars = _build_environment(
+        code_value,
+        label=label_value,
+        runtime=runtime_value,
+        log_dir=log_dir_value,
+        log_level=log_level_value,
+        log_max_bytes=log_max_value,
+        log_code=log_code_value,
+    )
+    deadline = time.monotonic() + timeout
+    if client.is_local:
+        launch: Any = _launch_local(template, _local_script_path(), env_vars, cwd_value)
+    else:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise SkillTimeout(f"headless startup timed out after {timeout:g}s")
+        launch = _launch_remote(
+            client,
+            template,
+            env_vars,
+            cwd_value,
+            timeout=min(15.0, remaining),
+        )
+    try:
+        session = _wait_for_session(client, launch, code_value, deadline, timeout)
+        return _bind_headless(client, session, launch)
+    except BaseException:
+        _terminate_silently(client, launch)
+        raise
+
+
+def finish_headless_exit(client: Client, launch: Any) -> None:
+    """优雅退出后确保 launcher 进程组消失并清理日志。"""
+
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        with contextlib.suppress(Exception):
+            if not launch.alive(client):
+                break
+        time.sleep(0.05)
+    _terminate_silently(client, launch)
+    with contextlib.suppress(Exception):
+        launch.cleanup(client)
+
+
+def fail_headless_exit(client: Client, launch: Any) -> None:
+    """优雅退出失败时兜底杀进程组并清理临时文件。"""
+
+    _terminate_silently(client, launch)
+    with contextlib.suppress(Exception):
+        launch.cleanup(client)

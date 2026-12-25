@@ -225,6 +225,41 @@ def test_remote_instance_exit_graceful_and_cleanup(
         e2e_harness.terminate(process)
 
 
+def test_remote_headless_starts_executes_and_exits(
+    e2e_config: E2EConfig,
+    e2e_harness: Harness,
+    remote_client: Client,
+):
+    code = _unique_code("HD")
+    label = "headless-" + code.lower()
+    with remote_client.headless(
+        e2e_config.ciw_command,
+        code=code,
+        label=label,
+        runtime=e2e_harness.runtime,
+        log_dir=e2e_harness.logs,
+        startup_timeout=e2e_config.start_timeout,
+    ) as instance:
+        assert instance.code == code
+        result = instance.exec("1 + 2", timeout=e2e_config.request_timeout)
+        assert result.ok and result.value == 3
+    assert _session_for(remote_client, code) is None
+
+
+def test_remote_headless_start_failure_reports_log_tail(
+    remote_client: Client,
+):
+    with pytest.raises(SkillConnectError) as excinfo:
+        remote_client.headless(
+            "printf 'headless-boom\\n' >&2; exit 7 # {script}",
+            startup_timeout=10.0,
+        )
+    message = str(excinfo.value)
+    assert "headless process exited before" in message
+    assert "headless-boom" in message
+    assert "log:" in message
+
+
 def test_remote_instance_exit_after_external_stop(
     e2e_config: E2EConfig,
     e2e_harness: Harness,
@@ -1452,6 +1487,8 @@ def test_remote_local_transport_runner(
         primary_agent.label,
         str(e2e_config.inline),
         str(e2e_config.chunk),
+        str(e2e_config.start_timeout),
+        e2e_config.ciw_command,
         cwd=e2e_config.remote_workdir,
         timeout=max(e2e_config.request_timeout + 20, 60),
     )

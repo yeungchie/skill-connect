@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import math
 import os
@@ -117,7 +118,11 @@ class Client:
         self._local: dict[str, LocalTransport] = {}
         self._local_lock = threading.RLock()
         self._instances: weakref.WeakSet[Instance] = weakref.WeakSet()
+        self._headless_instances: weakref.WeakSet[Instance] = weakref.WeakSet()
         self._instances_lock = threading.Lock()
+        # 由 from_config() 记录实际选中的 profile 与 headless 命令；不修改 _config 快照。
+        self._profile_name: str | None = None
+        self._headless_command: str | None = None
         self._bind_lock = threading.RLock()
         # 首次建立连接的互斥：并发 _ensure_connected() 只能创建一条 SSH。
         self._remote_lock = threading.Lock()
@@ -1167,6 +1172,37 @@ class Client:
             self._reject_other_active(session.code)
             return self._bind_session(session)
 
+    def headless(
+        self,
+        command: str | None = None,
+        *,
+        code: str | None = None,
+        label: str | None = None,
+        runtime: str | os.PathLike[str] | None = None,
+        log_dir: str | os.PathLike[str] | None = None,
+        log_level: str | None = None,
+        log_max_bytes: int | None = None,
+        log_code: bool | None = None,
+        cwd: str | os.PathLike[str] | None = None,
+        startup_timeout: float = 60.0,
+    ) -> Instance:
+        """启动无头 Virtuoso/CIW 并返回绑定的 Instance。"""
+        from .headless import start_headless
+
+        return start_headless(
+            self,
+            command,
+            code=code,
+            label=label,
+            runtime=runtime,
+            log_dir=log_dir,
+            log_level=log_level,
+            log_max_bytes=log_max_bytes,
+            log_code=log_code,
+            cwd=cwd,
+            startup_timeout=startup_timeout,
+        )
+
     def _reject_other_active(self, code: str) -> None:
         if self.allow_multiple_instances or not self._active:
             return
@@ -1311,6 +1347,18 @@ class Client:
         return message
 
     def close(self) -> None:
+        if not self._closed:
+            with self._instances_lock:
+                headless = [
+                    instance
+                    for instance in self._headless_instances
+                    if not instance._closed and not instance._exited
+                ]
+            for instance in headless:
+                with contextlib.suppress(Exception):
+                    instance.exit()
+                if not instance._closed:
+                    instance._force_headless_cleanup()
         # 先在锁内封闭 Client 并摘除活跃实例，避免并发 instance() 在关闭过程中重新绑定。
         with self._bind_lock:
             first = not self._closed

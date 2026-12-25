@@ -67,6 +67,7 @@ class Instance:
         self._exited = False
         self._transport_obj: Transport | None = None
         self._session_id: str | None = None
+        self._headless: Any | None = None
         self._releases: list[str] = []
         self._release_lock = threading.Lock()
         self._official_functions: tuple[str, ...] | None = None
@@ -565,7 +566,13 @@ class Instance:
         return self
 
     def __exit__(self, *exc: object) -> None:
-        self.close()
+        if self._headless is not None and not self._closed and not self._exited:
+            try:
+                self.exit()
+            finally:
+                self.close()
+        else:
+            self.close()
 
     def exit(self, timeout: float = 30.0) -> None:
         """请求服务端 Virtuoso 优雅退出，并在确认退出后清理本地状态。
@@ -579,6 +586,7 @@ class Instance:
             if self._exited:
                 return
             self._ensure_open()
+            launch = self._headless
             deadline = time.monotonic() + limit
             message = {
                 "type": protocol.EXIT,
@@ -587,21 +595,50 @@ class Instance:
                 "timeout": limit,
             }
             try:
-                result = self._request_locked(message, timeout=limit + _EXIT_RESPONSE_GRACE)
-            except TransportError as exc:
-                if not self._closed and not self.client._closed and "timed out" in str(exc):
-                    raise SkillTimeout(
-                        f"instance {self.display} did not exit within {limit:g}s"
-                    ) from exc
+                try:
+                    result = self._request_locked(message, timeout=limit + _EXIT_RESPONSE_GRACE)
+                except TransportError as exc:
+                    if not self._closed and not self.client._closed and "timed out" in str(exc):
+                        raise SkillTimeout(
+                            f"instance {self.display} did not exit within {limit:g}s"
+                        ) from exc
+                    raise
+                result.raise_for_status()
+                ciw_pid = result.value
+                if isinstance(ciw_pid, int) and not isinstance(ciw_pid, bool) and ciw_pid > 0:
+                    self._wait_ciw_gone(ciw_pid, deadline, limit)
+                if launch is not None:
+                    from .headless import finish_headless_exit
+
+                    finish_headless_exit(self.client, launch)
+            except BaseException:
+                if launch is not None:
+                    from .headless import fail_headless_exit
+
+                    with contextlib.suppress(Exception):
+                        fail_headless_exit(self.client, launch)
+                    self._exited = True
+                    with contextlib.suppress(Exception):
+                        self.close()
                 raise
-            result.raise_for_status()
-            ciw_pid = result.value
-            if isinstance(ciw_pid, int) and not isinstance(ciw_pid, bool) and ciw_pid > 0:
-                self._wait_ciw_gone(ciw_pid, deadline, limit)
             self._exited = True
             # 实例已退出，不再尝试向对端发送积压的引用释放。
             with self._release_lock:
                 self._releases.clear()
+            self.close()
+
+    def _force_headless_cleanup(self) -> None:
+        """Client.close() 级联清理：兜底终止并解除绑定。"""
+
+        launch = self._headless
+        if launch is None:
+            return
+        from .headless import fail_headless_exit
+
+        with contextlib.suppress(Exception):
+            fail_headless_exit(self.client, launch)
+        self._exited = True
+        with contextlib.suppress(Exception):
             self.close()
 
     def _wait_ciw_gone(self, pid: int, deadline: float, timeout: float) -> None:

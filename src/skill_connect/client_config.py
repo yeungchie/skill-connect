@@ -122,13 +122,25 @@ def make_client(
             f"profile {name!r} has invalid transport {transport!r}; expected 'local' or 'ssh'"
         )
 
+    headless_command = _optional_string(raw_profile, name, "headless_command")
+    if headless_command is not None and (
+        not headless_command or "{script}" not in headless_command
+    ):
+        raise SkillConnectError(
+            f"profile {name!r} 'headless_command' must contain the '{{script}}' placeholder"
+        )
+
     inline = _optional_integer(raw_profile, name, "inline")
     chunk = _optional_integer(raw_profile, name, "chunk")
     if transport == "local":
         from .client import Client
 
         runtime = _optional_string(raw_profile, name, "runtime")
-        return Client.local(runtime=runtime, inline=inline, chunk=chunk)
+        client = Client.local(runtime=runtime, inline=inline, chunk=chunk)
+        if isinstance(client, Client):
+            client._profile_name = name
+            client._headless_command = headless_command
+        return client
 
     # ssh_alias 已移除，旧配置给出明确迁移提示。
     if raw_profile.get("ssh_alias") is not None:
@@ -174,7 +186,11 @@ def make_client(
 
     from .client import Client
 
-    return Client.host(host, **options)
+    client = Client.host(host, **options)
+    if isinstance(client, Client):
+        client._profile_name = name
+        client._headless_command = headless_command
+    return client
 
 
 def _raise_missing_config(explicit: str | os.PathLike[str] | None) -> NoReturn:

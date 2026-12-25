@@ -4,7 +4,10 @@
 
 - 服务端运行 Linux，服务端用户（运行 Virtuoso 的账号）拥有可用的 Python 3.8+。
 - Python 3.8–3.10 额外需要纯 Python 依赖 `tomli`（由包依赖自动安装）；Python 3.11+ 不再需要 `tomli`。内网无法解析构建依赖时，建议在外部构建 `py3-none-any` wheel 后离线安装。
-- `install` 生成 `~/.skill-connect/server/skill/load.il`，加载时会自动加载随依赖安装的 `skill-oo` 与 `skill-connect`，因此 `ycPathLib` / `ycIO` / `ycLang` / `ycJson` / `ycCodec` / `ycSubProcess` / `ycDateTime` / `ycException` / `ycUtf8` / `ycString` / `ycToml` 可用。
+- `install` 生成 `~/.skill-connect/server/skill/load.il` 与固定无头入口
+  `~/.skill-connect/server/skill/headless.il`；加载时会自动加载随依赖安装的 `skill-oo` 与
+  `skill-connect`，因此 `ycPathLib` / `ycIO` / `ycLang` / `ycJson` / `ycCodec` / `ycSubProcess` /
+  `ycDateTime` / `ycException` / `ycUtf8` / `ycString` / `ycToml` 可用。
 - 服务端代码由服务端自己安装或检出；客户端不上传代码、不修改服务端配置。
 
 ## 安装
@@ -18,12 +21,15 @@ python -m skill_connect.server install
 
 `skill-connect-server install ...` 与 `python -m skill_connect.server install ...` 等价。
 
-`install` **不复制代码，也不管理版本**。它只做三件事：
+`install` **不复制代码，也不管理版本**。它只做四件事：
 
 1. 写 `~/.skill-connect/server/run-python.sh`，固化当前解释器与 `sys.path`；
 2. 首次运行时写 `~/.skill-connect/server/config.toml`；
 3. 生成 `~/.skill-connect/server/skill/load.il`，依次加载 `skill-oo` 与当前这份源码的
-   `assets/skill/load.il`，并打印对应的 `load()` 行。
+   `assets/skill/load.il`，并打印对应的 `load()` 行；
+4. 生成固定 `~/.skill-connect/server/skill/headless.il`，供 `Client.headless()` 的命令模板
+   通过 `{script}` 引用；脚本按需加载 `load.il`，并从 `SKILL_CONNECT_HEADLESS_*` 环境变量
+   读取启动参数。
 
 安装目录固定为 `~/.skill-connect/server`，不提供自定义安装路径的选项或环境变量。
 
@@ -74,6 +80,7 @@ exec /path/to/python "$@"
     run-python.sh
     skill/
       load.il     ; 依次加载 skill-oo 与当前 checkout 的 assets/skill/load.il
+      headless.il ; 无头启动固定入口；按需加载 load.il 并读取 SKILL_CONNECT_HEADLESS_* 变量
   logs/
 ```
 
@@ -84,6 +91,12 @@ exec /path/to/python "$@"
 `server/skill/load.il` 由 `install` 生成，写入当前 Python 环境下 `skill_oo/load.il` 与当前
 checkout `assets/skill/load.il` 的绝对路径。因此 `load()` 哪份 checkout，Agent 就来自
 哪份 checkout；切换版本或 Python 环境后重新执行 `install` 即可更新。
+
+`server/skill/headless.il` 同样由 `install` 生成。它先检查 `ycSkillConnect` 命名空间：
+已由 `.cdsinit` 等加载时跳过 `load.il`，否则按安装路径加载 `load.il`；随后从环境变量读取
+`code`、`label`、`runtime`、`logDir`、`logLevel`、`logMaxBytes`、`logCode`，调用
+`ycSkillConnect::Start(...)` 与 `ycSkillConnect::Serve()`。`dbAccess -load` 不读
+`.cdsinit`，`virtuoso -nograph` 可能会读，因此固定脚本按命名空间按需加载，不重复加载。
 
 ## config.toml
 

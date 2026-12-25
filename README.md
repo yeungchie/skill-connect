@@ -91,6 +91,7 @@ key = "~/.ssh/id_ed25519"
 - `inline` / `chunk` 调整结果内联预算（默认 256 KiB）与分块大小（默认 64 KiB）；
 - `server_alive_interval` / `server_alive_count_max` 控制 SSH 探活，默认 15 秒 × 8 次，
   `server_alive_interval = 0` 关闭；
+- `headless_command` 可选，为 `client.headless()` 提供默认启动模板，必须包含 `{script}`；
 - 其余 OpenSSH 选项用 `ssh_options` 透传，例如
   `ssh_options = ["-o", "ProxyJump=jump.example"]`。
 
@@ -299,6 +300,50 @@ with Client.local() as client:
   `InstanceGone`；`close()` 后再调用 `exit()` 抛 `SessionGone`。
 - local 模式只关闭目标实例的数据连接和状态，不影响同一 `LocalClient` 的其他实例；
   远程模式退出后仍保留共享 SSH/Bridge，Client 可继续绑定其他实例。
+
+## 无头启动
+
+服务端没有统一的 Virtuoso 启动命令，`client.headless()` 通过命令模板启动无头 CIW：
+
+```python
+from skill_connect import Client
+
+with Client.host("eda-01", user="virtuoso-user") as client:
+    with client.headless(
+        "dbAccess -load {script}",
+        code="7K4M2XQ9",
+        label="batch-job",
+        startup_timeout=60.0,
+    ) as inst:
+        print(inst.exec("1 + 2").value)
+```
+
+也可以把模板写入 profile，然后在 `from_config()` 得到的客户端上省略 `command`：
+
+```toml
+[profiles.lab]
+transport = "ssh"
+host = "eda-01"
+user = "virtuoso-user"
+headless_command = "dbAccess -load {script}"
+```
+
+- `{script}` 会替换为服务端安装的固定脚本
+  `~/.skill-connect/server/skill/headless.il`；模板由目标机 `/bin/sh -c` 执行，`{script}`
+  应作为独立 shell 参数书写，不要放进引号内。
+- 模板必须让 CIW 进程在前台运行到退出；需要 `module load`、登录环境或内部 wrapper 时
+  必须写进模板或 wrapper。不会自动读取 `.bashrc` / `.cshrc`，命令不可用时会以日志尾部报错。
+- `headless.il` 先检查 `ycSkillConnect` 是否已存在：`virtuoso -nograph` 等通过 `.cdsinit`
+  已经加载时直接复用；`dbAccess -load` 不会读 `.cdsinit`，会自动加载服务端 `load.il`。
+- `Start` 参数由 `code`、`label`、`runtime`、`log_dir`、`log_level`、`log_max_bytes`、
+  `log_code` 控制；`code` 省略时客户端生成 8 位 code。`LocalClient` 的 runtime 必须与构造
+  Client 时的 runtime 一致；远程模式省略时使用服务端配置默认值。
+- 返回普通 `Instance`；`with` 退出时自动调用 `inst.exit()`。`Client.close()` 也会清理自己
+  启动且仍活跃的 headless 实例；`inst.exit()` 优雅退出失败或超时时按进程组兜底清理，
+  然后抛出原异常；`inst.close()` 只解除绑定，不终止服务端进程。
+- `startup_timeout` 只限制从启动到就绪的时间；超时抛 `SkillTimeout`，进程提前退出或
+  启动失败抛 `SkillConnectError`，错误包含 stdout/stderr 日志路径和尾部。启动失败保留日志，
+  正常退出后清理日志。
 
 ## 实例失联
 

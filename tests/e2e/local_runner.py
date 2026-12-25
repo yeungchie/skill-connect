@@ -22,6 +22,8 @@ def main():
     runtime, code, label = sys.argv[1:4]
     inline = int(sys.argv[4]) if len(sys.argv) > 4 else 4096
     chunk = int(sys.argv[5]) if len(sys.argv) > 5 else 8192
+    headless_timeout = float(sys.argv[6]) if len(sys.argv) > 6 else 60.0
+    ciw_command = sys.argv[7] if len(sys.argv) > 7 else ""
     client = Client.local(runtime=runtime, inline=inline, chunk=chunk)
     cleanup = []
     try:
@@ -158,6 +160,19 @@ def main():
         )
         assert cli_exec.returncode == 0, cli_exec.stderr
         assert cli_exec.stdout.strip() == "42"
+
+        if ciw_command:
+            headless_code = "HL" + code[-6:]
+            with client.headless(
+                ciw_command,
+                code=headless_code,
+                label="local-headless-" + headless_code.lower(),
+                runtime=runtime,
+                startup_timeout=headless_timeout,
+            ) as headless:
+                result = headless.exec("1 + 2", timeout=10.0)
+                assert result.ok and result.value == 3
+            assert all(item.code != headless_code for item in client.sessions)
     finally:
         client.close()
 
