@@ -5,7 +5,7 @@ import time
 import pytest
 
 from skill_connect.client import Client
-from skill_connect.errors import SkillConnectError, SkillEvalError
+from skill_connect.errors import SkillConnectError, SkillEvalError, SkillTimeout
 from skill_connect.values import SkillList, SkillListIter, SkillTable
 
 
@@ -492,3 +492,37 @@ def test_client_close_releases_session(stack) -> None:
             return
         time.sleep(0.02)
     raise AssertionError("RELEASE_SESSION was not sent on client close")
+
+
+def test_instance_exit_graceful_local(stack, monkeypatch) -> None:
+    agent, _ = stack
+    # FakeCiw 与被测 Agent 同进程，无法等待真实 CIW PID 消失；这里直接模拟已退出。
+    monkeypatch.setattr("skill_connect.instance.process_alive", lambda pid: False)
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        assert inst.exit(timeout=2.0) is None
+        assert inst._closed is True
+        assert client.active_instances == ()
+        assert client._closed is False
+        assert agent.stopping.wait(2.0)
+        assert not agent._instance_file.exists()
+        assert inst.exit(timeout=2.0) is None
+    finally:
+        client.close()
+
+
+def test_instance_exit_timeout_keeps_instance_usable(stack) -> None:
+    agent, ciw = stack
+    ciw.ignore_exit = True
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        with pytest.raises(SkillTimeout, match="did not exit"):
+            inst.exit(timeout=0.2)
+        assert inst._closed is False
+        assert client.active_instances == (inst,)
+        assert not agent.stopping.is_set()
+        assert inst.exec("1 + 1").value == 2
+    finally:
+        client.close()

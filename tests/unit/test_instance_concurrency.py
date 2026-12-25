@@ -17,6 +17,7 @@ from skill_connect.errors import (
     InstanceGone,
     InstanceNotFound,
     SessionGone,
+    SkillTimeout,
     TransportError,
 )
 from skill_connect.instance import Instance
@@ -590,5 +591,158 @@ def test_remote_instance_gone_releases_instance() -> None:
         assert instance._closed is True
         assert client.active_instances == ()
         assert client._closed is False
+    finally:
+        client.close()
+
+
+class ExitTransport(GateTransport):
+    def __init__(self, *, exit_reply: dict[str, Any] | None = None, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.exit_reply = exit_reply
+        self.exit_requests = 0
+
+    def send(self, message: dict[str, Any]) -> None:
+        if message.get("type") == protocol.EXIT:
+            self.sent.append(message)
+            self.exit_requests += 1
+            if self.exit_reply is not None:
+                reply = dict(self.exit_reply)
+                reply["request_id"] = message.get("request_id")
+                self.replies.deliver(reply)
+                return
+            self.replies.deliver(
+                {
+                    "type": protocol.RES_DATA,
+                    "request_id": message.get("request_id"),
+                    "status": protocol.STATUS_OK,
+                    "value": True,
+                }
+            )
+            return
+        super().send(message)
+
+
+class SilentExitTransport(ExitTransport):
+    def send(self, message: dict[str, Any]) -> None:
+        if message.get("type") == protocol.EXIT:
+            self.sent.append(message)
+            self.exit_requests += 1
+            return
+        super().send(message)
+
+
+def test_remote_instance_exit_cleans_instance_but_keeps_client() -> None:
+    transport = ExitTransport(value=3)
+    client = Client._for_transport(transport)
+    instance = client.instance("AAAA0001")
+    try:
+        assert instance.exec("1").value == 3
+        assert instance.exit(timeout=1.0) is None
+        assert instance._closed is True
+        assert client.active_instances == ()
+        assert client._closed is False
+        assert not transport.closed.is_set()
+        assert transport.exit_requests == 1
+
+        assert instance.exit(timeout=1.0) is None
+        assert transport.exit_requests == 1
+        assert [item["type"] for item in transport.sent] == [
+            protocol.HELLO,
+            protocol.LIST,
+            protocol.OP,
+            protocol.EXEC,
+            protocol.EXIT,
+            protocol.DETACH,
+        ]
+        with pytest.raises(SessionGone):
+            instance.exec("1")
+    finally:
+        client.close()
+
+
+def test_instance_exit_after_close_is_rejected() -> None:
+    transport = ExitTransport()
+    client = Client._for_transport(transport)
+    instance = client.instance("AAAA0001")
+    try:
+        instance.close()
+        with pytest.raises(SessionGone, match="closed"):
+            instance.exit(timeout=1.0)
+        assert transport.exit_requests == 0
+    finally:
+        client.close()
+
+
+def test_instance_exit_timeout_result_is_skill_timeout() -> None:
+    transport = ExitTransport(
+        exit_reply={
+            "type": protocol.ERROR,
+            "status": protocol.STATUS_TIMEOUT,
+            "error": {"code": "timeout", "message": "instance did not exit within 0.2s"},
+        }
+    )
+    client = Client._for_transport(transport)
+    instance = client.instance("AAAA0001")
+    try:
+        with pytest.raises(SkillTimeout, match="did not exit"):
+            instance.exit(timeout=0.2)
+        assert instance._closed is False
+        assert client.active_instances == (instance,)
+    finally:
+        client.close()
+
+
+def test_instance_exit_client_timeout_maps_to_skill_timeout(monkeypatch) -> None:
+    monkeypatch.setattr("skill_connect.instance._EXIT_RESPONSE_GRACE", 0.05)
+    transport = SilentExitTransport()
+    client = Client._for_transport(transport)
+    instance = client.instance("AAAA0001")
+    try:
+        with pytest.raises(SkillTimeout, match="did not exit within"):
+            instance.exit(timeout=0.05)
+        assert instance._closed is False
+        assert client.active_instances == (instance,)
+        assert transport.exit_requests == 1
+    finally:
+        client.close()
+
+
+def test_instance_exit_instance_gone_releases_instance() -> None:
+    transport = ExitTransport(
+        exit_reply={
+            "type": protocol.ERROR,
+            "status": protocol.STATUS_ERROR,
+            "error": {"code": "INSTANCE_GONE", "message": "instance is gone"},
+        }
+    )
+    client = Client._for_transport(transport)
+    instance = client.instance("AAAA0001")
+    try:
+        with pytest.raises(InstanceGone):
+            instance.exit(timeout=1.0)
+        assert instance._closed is True
+        assert client.active_instances == ()
+        assert client._closed is False
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("value", [0, -1, float("nan"), float("inf")])
+def test_instance_exit_rejects_invalid_timeout(value: float) -> None:
+    client = Client._for_transport(GateTransport())
+    instance = client.instance("AAAA0001")
+    try:
+        with pytest.raises(ValueError):
+            instance.exit(value)
+    finally:
+        client.close()
+
+
+def test_instance_exit_rejects_boolean_timeout() -> None:
+    client = Client._for_transport(GateTransport())
+    instance = client.instance("AAAA0001")
+    try:
+        with pytest.raises(TypeError):
+            instance.exit(True)  # type: ignore[arg-type]
     finally:
         client.close()

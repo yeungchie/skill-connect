@@ -47,6 +47,7 @@ WATCHDOG_INTERVAL = 1.0
 PENDING_REQUEST_KINDS = {
     protocol.EXEC,
     protocol.OP,
+    protocol.EXIT,
     protocol.XFER_GET,
     protocol.QUERY,
     protocol.BUSY,
@@ -212,7 +213,7 @@ class AgentLink:
         display = protocol.display_code(self.code)
         for key, kind in pending:
             is_argument = kind in PENDING_ARGUMENT_KINDS
-            executed = kind in {protocol.EXEC, protocol.OP}
+            executed = kind in {protocol.EXEC, protocol.OP, protocol.EXIT}
             message = (
                 f"argument upload interrupted: instance {display} is gone ({reason})"
                 if is_argument

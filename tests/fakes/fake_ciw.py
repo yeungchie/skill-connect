@@ -7,6 +7,7 @@ arithmetic subset; it is not a SKILL interpreter.
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 import threading
 import time
@@ -35,6 +36,8 @@ class FakeCiw:
         self.official_functions: list[str] = []
         self.slow_delay = 0.4
         self.chunk_delay = 0.0
+        self.ignore_exit = False
+        self.exit_delay = 0.0
         self._stop = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
 
@@ -95,6 +98,24 @@ class FakeCiw:
                 self._xfer_next(xfer_id)
             elif kind == "PING":
                 self._send(f"PONG {rest.strip()}")
+            elif kind == "EXIT_PREPARE":
+                if not self.ignore_exit:
+                    self._send(f"EXIT_READY {rest.strip()}")
+            elif kind == "EXIT_GO" and self._handle_exit():
+                break
+
+    def _handle_exit(self) -> bool:
+        if self.ignore_exit:
+            return False
+        if self.exit_delay:
+            time.sleep(self.exit_delay)
+        self._stop.set()
+        # 模拟 CIW 进程退出：关闭两端管道，让 Agent 看到 EOF。
+        with contextlib.suppress(OSError):
+            self.stdout.close()
+        with contextlib.suppress(OSError):
+            self.stdin.close()
+        return True
 
     def _exec(self, request_id: str, payload: dict[str, Any]) -> None:
         code = str(payload.get("code", ""))

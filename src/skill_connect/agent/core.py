@@ -234,6 +234,15 @@ class Job:
     started_mono: float = 0.0
 
 
+class _Drain:
+    """写入队列中的屏障：写线程处理到它时置位，用于冲刷退出回复。"""
+
+    __slots__ = ("done",)
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+
+
 class CiwChannel:
     """Line protocol between Agent and the SKILL bootstrap in the CIW."""
 
@@ -292,6 +301,12 @@ class CiwChannel:
                     waiter = self._probes.get(probe_id)
                 if waiter is not None:
                     waiter.put(True)
+            elif kind == "EXIT_READY":
+                request_id = rest.strip()
+                with self._lock:
+                    waiter = self._responses.get(request_id)
+                if waiter is not None:
+                    waiter.put({"exit_ready": True})
             elif kind == "CODE":
                 request_id, _, payload = rest.partition(" ")
                 self.on_code(request_id, json.loads(payload) if payload else {})
@@ -382,7 +397,7 @@ class Session:
         self.writer = protocol.FrameWriter(conn.makefile("wb"), lock=threading.Lock())
         self.closed = threading.Event()
         self.released = threading.Event()
-        self._out: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=16)
+        self._out: queue.Queue[dict[str, Any] | _Drain | None] = queue.Queue(maxsize=16)
         self._xfer_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self._writer = threading.Thread(target=self._write_loop, daemon=True)
         self._writer.start()
@@ -414,6 +429,9 @@ class Session:
                 break
             if message is None:
                 break
+            if isinstance(message, _Drain):
+                message.done.set()
+                continue
             try:
                 self.writer.write(message)
             except (OSError, protocol.WireError, protocol.FrameTooLarge):
@@ -421,6 +439,18 @@ class Session:
         self.closed.set()
         with contextlib.suppress(OSError):
             self.conn.close()
+
+    def drain(self, timeout: float = 2.0) -> bool:
+        """等待此前排队的帧真正写出，再允许调用方关闭进程。"""
+
+        if self.closed.is_set():
+            return False
+        marker = _Drain()
+        try:
+            self._out.put(marker, timeout=timeout)
+        except queue.Full:
+            return False
+        return marker.done.wait(timeout)
 
     def queue_xfer(self, item: dict[str, Any]) -> None:
         self._xfer_queue.put(item)
@@ -609,6 +639,8 @@ class Agent:
         self.lock = threading.Lock()
         self._state_lock = threading.Lock()
         self.stopping = threading.Event()
+        # EXIT_GO 已发出后，CIW 退出信号不能打断 Agent 的收尾流程。
+        self._exit_go_sent = threading.Event()
         self.receipts: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
         self._waiters: dict[str, queue.Queue[dict[str, Any]]] = {}
         self._transfers: dict[str, dict[str, Any]] = {}
@@ -881,10 +913,24 @@ class Agent:
         with contextlib.suppress(FileNotFoundError):
             (self.runtime / "sockets" / f"{code}.sock").unlink()
 
+    def _remove_runtime_files(self) -> None:
+        # 只删属于自己的条目：极端情况下同一路径可能已被新一轮启动接管。
+        if self._instance_file is not None and self._owns_registry():
+            with contextlib.suppress(FileNotFoundError):
+                self._instance_file.unlink()
+        if self.transport == "unix" and self.socket_path:
+            with contextlib.suppress(FileNotFoundError):
+                Path(self.socket_path).unlink()
+
     def _cleanup(self, *, reason: str = "shutdown") -> None:
         if self.stopping.is_set():
             return
         self.stopping.set()
+        # 先摘掉实例注册，Bridge/CLI 之后就不会再发现这个 Agent。
+        self._remove_runtime_files()
+        if self.server is not None:
+            with contextlib.suppress(OSError):
+                self.server.close()
         if self.log is not None:
             self.log.event(
                 "event_agent_stop",
@@ -894,17 +940,6 @@ class Agent:
             )
             self.log.close()
             self.log = None
-        # 先摘掉实例注册，Bridge/CLI 之后就不会再发现这个 Agent。
-        # 只删属于自己的条目：极端情况下同一路径可能已被新一轮启动接管。
-        if self._instance_file is not None and self._owns_registry():
-            with contextlib.suppress(FileNotFoundError):
-                self._instance_file.unlink()
-        if self.transport == "unix":
-            with contextlib.suppress(FileNotFoundError):
-                Path(self.socket_path).unlink()
-        if self.server is not None:
-            with contextlib.suppress(OSError):
-                self.server.close()
 
     def _owns_registry(self) -> bool:
         assert self._instance_file is not None
@@ -946,6 +981,13 @@ class Agent:
         while not self.stopping.wait(2.0):
             self._clean_transfers()
             if self.ciw._closed.is_set() or not self._ciw_alive():
+                with self.lock:
+                    running = self.running
+                    exiting = running is not None and running.message.get("type") == protocol.EXIT
+                if exiting:
+                    # EXIT 任务还要先把成功回复冲刷给客户端并有序收尾，
+                    # 看门狗不能抢先 os._exit() 导致回复丢失。
+                    continue
                 self._cleanup(reason="ciw_gone")
                 os._exit(0)
 
@@ -1214,6 +1256,20 @@ class Agent:
 
         with self.lock:
             self.running = job
+        if message.get("type") == protocol.EXIT:
+            try:
+                self._run_exit(
+                    job,
+                    request_id,
+                    timeout=timeout,
+                    deadline=deadline,
+                    started=started,
+                    queue_ms=queue_ms,
+                )
+            finally:
+                with self.lock:
+                    self.running = None
+            return
         waiter = self.ciw.expect(request_id)
         with self._state_lock:
             self._waiters[request_id] = waiter
@@ -1297,6 +1353,146 @@ class Agent:
                 self.ciw.forget(request_id)
             with self.lock:
                 self.running = None
+
+    def _run_exit(
+        self,
+        job: Job,
+        request_id: str,
+        *,
+        timeout: float,
+        deadline: float,
+        started: float,
+        queue_ms: int,
+    ) -> None:
+        """两阶段退出：先拿到 SKILL READY，冲刷成功回复，再触发 CIW 真正退出。"""
+
+        if self.ciw._closed.is_set() or not self._ciw_alive():
+            self._remove_runtime_files()
+            frame = self._exit_success_frame(request_id, started, queue_ms, ciw_pid=0)
+            self._reply_exit_result(job, frame, started, queue_ms)
+            self._finish_exit_shutdown()
+            return
+        waiter = self.ciw.expect(request_id)
+        try:
+            try:
+                self.ciw.send_line(f"EXIT_PREPARE {request_id}")
+            except OSError as exc:
+                if self.ciw._closed.is_set() or not self._ciw_alive():
+                    self._remove_runtime_files()
+                    frame = self._exit_success_frame(request_id, started, queue_ms, ciw_pid=0)
+                    self._reply_exit_result(job, frame, started, queue_ms)
+                    self._finish_exit_shutdown()
+                    return
+                frame = self._error_frame(
+                    request_id,
+                    "EXIT_FAILED",
+                    f"cannot deliver exit request to CIW: {exc}",
+                    False,
+                )
+                self._reply_exit_result(job, frame, started, queue_ms)
+                return
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                frame = self._exit_timeout_frame(request_id, timeout)
+                self._reply_exit_result(job, frame, started, queue_ms)
+                return
+            try:
+                response = waiter.get(timeout=remaining)
+            except queue.Empty:
+                frame = self._exit_timeout_frame(request_id, timeout)
+                self._reply_exit_result(job, frame, started, queue_ms)
+                return
+        finally:
+            self.ciw.forget(request_id)
+        if response.get("_closed"):
+            self._remove_runtime_files()
+            frame = self._exit_success_frame(request_id, started, queue_ms, ciw_pid=0)
+            self._reply_exit_result(job, frame, started, queue_ms)
+            self._finish_exit_shutdown()
+            return
+        if not response.get("exit_ready"):
+            frame = self._error_frame(
+                request_id,
+                "PROTOCOL_ERROR",
+                "unexpected reply while preparing exit",
+                False,
+            )
+            self._reply_exit_result(job, frame, started, queue_ms)
+            return
+        # 先把实例从注册表移除并冲刷成功回复，再让 CIW 真正 exit()；
+        # CIW 退出会很快向子进程发信号，不能把回复或清理留到之后。
+        self._remove_runtime_files()
+        frame = self._exit_success_frame(
+            request_id,
+            started,
+            queue_ms,
+            ciw_pid=int(self.ciw_pid),
+        )
+        self._reply_exit_result(job, frame, started, queue_ms)
+        self._exit_go_sent.set()
+        with contextlib.suppress(OSError):
+            self.ciw.send_line(f"EXIT_GO {request_id}")
+        self._finish_exit_shutdown()
+
+    def _exit_timeout_frame(self, request_id: str, timeout: float) -> dict[str, Any]:
+        return self._error_frame(
+            request_id,
+            "timeout",
+            f"instance {self.display} did not exit within {timeout:g}s",
+            True,
+            executed=False,
+        )
+
+    def _exit_success_frame(
+        self,
+        request_id: str,
+        started: float,
+        queue_ms: int,
+        *,
+        ciw_pid: int = 0,
+    ) -> dict[str, Any]:
+        elapsed = int((time.monotonic() - started) * 1000)
+        return {
+            "type": protocol.RES_DATA,
+            "request_id": request_id,
+            "status": protocol.STATUS_OK,
+            "value": ciw_pid,
+            "queue_ms": queue_ms,
+            "exec_ms": elapsed,
+            "duration_ms": elapsed,
+            "transfer_ms": 0,
+            "executed": True,
+        }
+
+    def _reply_exit_result(
+        self,
+        job: Job,
+        frame: dict[str, Any],
+        started: float,
+        queue_ms: int,
+    ) -> None:
+        job.reply(frame)
+        self._log_result(job, frame, started, queue_ms)
+        job.session.drain(2.0)
+
+    def _finish_exit_shutdown(self) -> None:
+        if self.stopping.is_set():
+            return
+        self.stopping.set()
+        if self.log is not None:
+            self.log.event(
+                "event_agent_stop",
+                code=self.code,
+                display=self.display,
+                reason="instance_exit",
+            )
+            self.log.close()
+            self.log = None
+        if self.server is not None:
+            with contextlib.suppress(OSError):
+                self.server.shutdown(socket.SHUT_RDWR)
+            with contextlib.suppress(OSError):
+                self.server.close()
 
     def _response_frame(
         self,
@@ -1502,7 +1698,7 @@ class Agent:
 
     def handle(self, session: Session, message: dict[str, Any]) -> None:
         kind = message.get("type")
-        if kind in {protocol.EXEC, protocol.OP}:
+        if kind in {protocol.EXEC, protocol.OP, protocol.EXIT}:
             request_id = str(message.get("request_id") or protocol.new_request_id())
             message["request_id"] = request_id
             if self.log:
@@ -1863,11 +2059,17 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     def _graceful(signum: int, frame: object) -> None:
+        # EXIT_GO 发出后 CIW 退出会向 Agent 发信号；收尾已在线程里完成，
+        # 这里直接放行即可，避免抢占客户端回复与清理。
+        if agent._exit_go_sent.is_set():
+            return
         agent._cleanup()
         os._exit(0)
 
-    signal.signal(signal.SIGTERM, _graceful)
-    signal.signal(signal.SIGINT, _graceful)
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        signum = getattr(signal, name, None)
+        if signum is not None:
+            signal.signal(signum, _graceful)
     try:
         agent.start()
     except AgentStartError as exc:

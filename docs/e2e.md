@@ -60,6 +60,7 @@ sh "$HOME/work/dbAccess.sh" {script}
 
 - 真实 `Client -> SSH/OpenSSH -> run-python.sh -m skill_connect.bridge -> Agent -> CIW` 链路；
 - 实例发现、实时重查、label/code 绑定、单活跃实例限制、关闭与重新绑定、`with` 生命周期；
+- `Instance.exit()` 正常退出、重复调用、外部失联、排队超时、注册表/socket 回收与本地多实例隔离；
 - `exec` 返回值与错误、超时/不确定结果及 `query`、`busy`；
 - namespace 访问器、函数实例复用、官方函数补全缓存、函数文档缓存、真实 IPython 补全；
 - live 列表、表、plist、DPL、SkillObject 的读写与释放、列表别名身份；

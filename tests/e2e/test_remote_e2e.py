@@ -35,6 +35,7 @@ from skill_connect.errors import (
     RefInvalid,
     SessionGone,
     SkillConnectError,
+    SkillTimeout,
     TransportError,
     UnboundVariable,
     UncertainError,
@@ -171,6 +172,205 @@ def test_remote_client_and_instance_lifecycle(
         assert context_client.check_connection() is None
         with pytest.raises(InstanceNotFound):
             context_client.instance("ZZZZ9999")
+
+
+def test_remote_instance_exit_graceful_and_cleanup(
+    e2e_config: E2EConfig,
+    e2e_harness: Harness,
+    primary_agent,
+):
+    code = _unique_code("E2X")
+    label = "instance-exit-" + code.lower()
+    process = e2e_harness.start_agent(code, label)
+    client = e2e_config.make_client(
+        runtime=e2e_harness.runtime,
+        log_dir=e2e_harness.logs,
+    )
+    try:
+        session = e2e_harness.wait_for_session(client, process)
+        instance = client.instance(session.code)
+        assert instance.exec("1 + 2").value == 3
+
+        assert instance.exit(timeout=e2e_config.request_timeout) is None
+        assert instance._closed is True
+        assert client.active_instances == ()
+        assert client._closed is False
+        with pytest.raises(SessionGone):
+            instance.exec("1")
+        assert instance.exit(timeout=e2e_config.request_timeout) is None
+
+        e2e_harness.wait_for_code_gone(client, code, timeout=10.0)
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline and e2e_harness.pid_alive(process.pid):
+            time.sleep(0.1)
+        assert not e2e_harness.pid_alive(process.pid)
+
+        instance_json = f"{e2e_harness.runtime}/instances/{code}.json"
+        socket_file = f"{e2e_harness.runtime}/sockets/{code}.sock"
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            if not _remote_glob(e2e_harness, instance_json) and not _remote_glob(
+                e2e_harness, socket_file
+            ):
+                break
+            time.sleep(0.1)
+        assert _remote_glob(e2e_harness, instance_json) == []
+        assert _remote_glob(e2e_harness, socket_file) == []
+
+        # 远程 Client 的 SSH/Bridge 不应随目标实例退出而失效。
+        assert any(item.code == primary_agent.code for item in client.sessions)
+        assert client.run(["sh", "-c", "printf alive"], text=True).stdout == "alive"
+    finally:
+        client.close()
+        e2e_harness.terminate(process)
+
+
+def test_remote_instance_exit_after_external_stop(
+    e2e_config: E2EConfig,
+    e2e_harness: Harness,
+):
+    code = _unique_code("E2Y")
+    label = "instance-gone-exit-" + code.lower()
+    process = e2e_harness.start_agent(code, label)
+    client = e2e_config.make_client(
+        runtime=e2e_harness.runtime,
+        log_dir=e2e_harness.logs,
+    )
+    try:
+        session = e2e_harness.wait_for_session(client, process)
+        instance = client.instance(session.code)
+        e2e_harness.terminate(process, timeout=3.0)
+        e2e_harness.wait_for_code_gone(client, code, timeout=10.0)
+        with pytest.raises((InstanceGone, SessionGone)):
+            instance.exit(timeout=2.0)
+        assert client.active_instances == ()
+    finally:
+        client.close()
+        e2e_harness.terminate(process)
+
+
+def test_remote_instance_exit_timeout_keeps_instance(
+    e2e_config: E2EConfig,
+    e2e_harness: Harness,
+):
+    code = _unique_code("E2Z")
+    label = "instance-exit-timeout-" + code.lower()
+    process = e2e_harness.start_agent(code, label)
+    client_a = e2e_config.make_client(
+        runtime=e2e_harness.runtime,
+        log_dir=e2e_harness.logs,
+    )
+    client_b = e2e_config.make_client(
+        runtime=e2e_harness.runtime,
+        log_dir=e2e_harness.logs,
+    )
+    outcome: dict[str, object] = {}
+    try:
+        session = e2e_harness.wait_for_session(client_a, process)
+        instance_a = client_a.instance(session.code)
+        instance_b = client_b.instance(session.code)
+
+        def run_slow() -> None:
+            try:
+                outcome["result"] = instance_a.exec("sleep(3) 5", timeout=20.0)
+            except BaseException as exc:  # pragma: no cover - diagnostic path
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=run_slow, daemon=True)
+        worker.start()
+        deadline = time.monotonic() + 6.0
+        busy = False
+        while time.monotonic() < deadline:
+            if instance_b.busy(timeout=1.0).state == "busy":
+                busy = True
+                break
+            time.sleep(0.1)
+        assert busy, "CIW request did not become busy"
+
+        with pytest.raises(SkillTimeout, match="did not exit within"):
+            instance_b.exit(timeout=0.2)
+        assert not instance_b._closed
+        assert instance_b in client_b.active_instances
+
+        worker.join(timeout=10.0)
+        assert not worker.is_alive()
+        assert "error" not in outcome, outcome.get("error")
+        result = outcome.get("result")
+        assert getattr(result, "ok", False) is True
+        assert getattr(result, "value", None) == 5
+
+        # EXIT 在排队期间已过 deadline，执行时不会发送 exit()，实例应继续可用。
+        assert instance_b.exec("2 + 2").value == 4
+        assert instance_b.exit(timeout=e2e_config.request_timeout) is None
+    finally:
+        client_b.close()
+        client_a.close()
+        e2e_harness.terminate(process)
+
+
+def test_local_client_instance_exit_isolates_target(
+    e2e_config: E2EConfig,
+    e2e_harness: Harness,
+):
+    first_code = _unique_code("E2L")
+    second_code = _unique_code("E2M")
+    first_label = "local-exit-1-" + first_code.lower()
+    second_label = "local-exit-2-" + second_code.lower()
+    first = e2e_harness.start_agent(first_code, first_label)
+    second = None
+    try:
+        e2e_harness.wait_for_session(e2e_harness.control, first)
+        second = e2e_harness.start_agent(second_code, second_label)
+        e2e_harness.wait_for_session(e2e_harness.control, second)
+        script = """
+import sys
+from skill_connect import Client
+
+runtime, first_code, second_code = sys.argv[1:4]
+timeout = float(sys.argv[4])
+client = Client.local(runtime=runtime)
+try:
+    first = client.instance(first_code)
+    second = client.instance(second_code)
+    assert first.exec("1 + 1", timeout=timeout).value == 2
+    assert second.exec("2 + 2", timeout=timeout).value == 4
+    assert first.exit(timeout=timeout) is None
+    assert client.active_instances == (second,)
+    assert second.exec("3 + 3", timeout=timeout).value == 6
+    assert second.exit(timeout=timeout) is None
+    assert client.active_instances == ()
+    assert first.exit(timeout=timeout) is None
+    assert second.exit(timeout=timeout) is None
+    print("LOCAL EXIT E2E PASS")
+finally:
+    client.close()
+"""
+        result = e2e_harness.remote_python_script(
+            script,
+            e2e_harness.runtime,
+            first_code,
+            second_code,
+            str(e2e_config.request_timeout),
+            cwd=e2e_config.remote_workdir,
+            timeout=max(e2e_config.request_timeout * 2 + 20, 60),
+        )
+        stdout = result.stdout.decode("utf-8", "replace")
+        stderr = result.stderr.decode("utf-8", "replace")
+        assert result.returncode == 0, f"stdout:\n{stdout}\nstderr:\n{stderr}"
+        assert "LOCAL EXIT E2E PASS" in stdout
+        e2e_harness.wait_for_code_gone(e2e_harness.control, first_code, timeout=10.0)
+        e2e_harness.wait_for_code_gone(e2e_harness.control, second_code, timeout=10.0)
+        for process, code in ((first, first_code), (second, second_code)):
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline and e2e_harness.pid_alive(process.pid):
+                time.sleep(0.1)
+            assert not e2e_harness.pid_alive(process.pid)
+            assert _remote_glob(e2e_harness, f"{e2e_harness.runtime}/instances/{code}.json") == []
+            assert _remote_glob(e2e_harness, f"{e2e_harness.runtime}/sockets/{code}.sock") == []
+    finally:
+        if second is not None:
+            e2e_harness.terminate(second)
+        e2e_harness.terminate(first)
 
 
 def test_remote_exec_results_errors_timeout_and_query(

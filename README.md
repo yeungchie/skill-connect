@@ -260,6 +260,25 @@ cfg["count"] = 3
 并启用 `PYTHONSAFEPATH=1`，脚本可以直接 `import skill_connect`；Python 3.11+ 下
 不再隐式把脚本所在目录加入 `sys.path`。
 
+## 退出实例
+
+`inst.close()` 只释放客户端与实例的绑定；需要让服务端 Virtuoso 正常退出时使用
+`inst.exit()`：
+
+```python
+with Client.local() as client:
+    inst = client.instance("7K4M-2XQ9")
+    inst.exit(timeout=30.0)
+```
+
+- `inst.exit(timeout=30.0)` 通过 Agent 请求 CIW 执行 `exit()`，确认 CIW 确实退出后
+  才返回 `None`；成功后实例自动关闭并从 `active_instances` 摘除，重复调用返回 `None`。
+- `timeout` 是包含排队时间在内的等待上限；等待超时抛 `SkillTimeout`，不会强行杀掉 CIW，
+  实例仍按原绑定保留（如果已排队但执行时已超时，EXIT 命令不会被执行）。实例已失联时抛
+  `InstanceGone`；`close()` 后再调用 `exit()` 抛 `SessionGone`。
+- local 模式只关闭目标实例的数据连接和状态，不影响同一 `LocalClient` 的其他实例；
+  远程模式退出后仍保留共享 SSH/Bridge，Client 可继续绑定其他实例。
+
 ## 实例失联
 
 实例在结果返回前退出时，客户端尽快得到 `INSTANCE_GONE`，不会等到请求超时。

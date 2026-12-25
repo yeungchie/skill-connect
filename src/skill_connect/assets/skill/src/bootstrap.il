@@ -137,6 +137,13 @@ procedure(_HandleLine(t_line "t")  ; -> t
                 t_deadline = nth(2 l_parts)
                 _Op(t_request t_deadline _AfterSpaces(t_body 3))
             )
+            ("EXIT_PREPARE"
+                ; 两阶段退出：先确认 SKILL 已收到请求并可退出，等 Agent 回报客户端后再真正退出。
+                _SendLine(strcat("EXIT_READY " nth(1 l_parts)))
+            )
+            ("EXIT_GO"
+                exit()
+            )
             ("PING"
                 _SendLine(strcat("PONG " _AfterSpaces(t_body 1)))
             )

@@ -5,23 +5,26 @@ from __future__ import annotations
 import contextlib
 import json
 import keyword
+import math
 import os
 import posixpath
 import queue
 import secrets
+import subprocess
 import threading
 import time
 from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING, Any
 
 from . import _file, protocol
-from ._runtime import normalize_code
+from ._runtime import normalize_code, process_alive
 from .convert import from_wire, to_wire
 from .errors import (
     ArgTooLarge,
     ProtocolError,
     SessionGone,
     SkillConnectError,
+    SkillTimeout,
     TransportError,
     WireError,
     exception_for,
@@ -48,6 +51,7 @@ def wrap_code(code: str) -> str:
 
 
 _RELEASE_BATCH_SIZE = 256
+_EXIT_RESPONSE_GRACE = 2.0
 
 
 class Instance:
@@ -59,6 +63,8 @@ class Instance:
         # 同一 Instance 的请求、上传与 namespace 缓存共用这把可重入锁。
         self._lock = threading.RLock()
         self._closed = False
+        # 只有显式 exit() 确认服务端退出后才置位；close() 仅是本地解绑。
+        self._exited = False
         self._transport_obj: Transport | None = None
         self._session_id: str | None = None
         self._releases: list[str] = []
@@ -561,6 +567,61 @@ class Instance:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
+    def exit(self, timeout: float = 30.0) -> None:
+        """请求服务端 Virtuoso 优雅退出，并在确认退出后清理本地状态。
+
+        退出请求由 Agent 串行处理，确认 CIW 真正退出后才返回；成功后重复
+        调用是幂等的。``close()`` 后再调用会抛 ``SessionGone``。
+        """
+
+        limit = _validate_exit_timeout(timeout)
+        with self._lock:
+            if self._exited:
+                return
+            self._ensure_open()
+            deadline = time.monotonic() + limit
+            message = {
+                "type": protocol.EXIT,
+                "request_id": protocol.new_request_id(),
+                "instance": self.display,
+                "timeout": limit,
+            }
+            try:
+                result = self._request_locked(message, timeout=limit + _EXIT_RESPONSE_GRACE)
+            except TransportError as exc:
+                if not self._closed and not self.client._closed and "timed out" in str(exc):
+                    raise SkillTimeout(
+                        f"instance {self.display} did not exit within {limit:g}s"
+                    ) from exc
+                raise
+            result.raise_for_status()
+            ciw_pid = result.value
+            if isinstance(ciw_pid, int) and not isinstance(ciw_pid, bool) and ciw_pid > 0:
+                self._wait_ciw_gone(ciw_pid, deadline, limit)
+            self._exited = True
+            # 实例已退出，不再尝试向对端发送积压的引用释放。
+            with self._release_lock:
+                self._releases.clear()
+            self.close()
+
+    def _wait_ciw_gone(self, pid: int, deadline: float, timeout: float) -> None:
+        if self.client.is_local:
+            while process_alive(pid) is not False:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise SkillTimeout(f"instance {self.display} did not exit within {timeout:g}s")
+                time.sleep(min(0.05, remaining))
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise SkillTimeout(f"instance {self.display} did not exit within {timeout:g}s")
+        # 服务端固定 Linux：用 /proc 等待 CIW 真正消失，Client.run 复用现有 SSH/Bridge。
+        script = f"while test -d /proc/{pid}; do sleep 0.05; done"
+        try:
+            self.client.run(["sh", "-c", script], timeout=remaining)
+        except subprocess.TimeoutExpired as exc:
+            raise SkillTimeout(f"instance {self.display} did not exit within {timeout:g}s") from exc
+
     def close(self) -> None:
         """释放该 Instance 独占的数据连接与待释放引用。
 
@@ -695,3 +756,12 @@ def _arg_chunks(kind: str, wire: Any, chunk_size: int) -> Iterator[dict[str, Any
         size += piece + 1
     if buffer:
         yield {"entries": buffer}
+
+
+def _validate_exit_timeout(timeout: float) -> float:
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        raise TypeError("timeout must be a positive finite number")
+    value = float(timeout)
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError("timeout must be a positive finite number")
+    return value

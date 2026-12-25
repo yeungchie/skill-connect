@@ -65,6 +65,33 @@ def test_agent_link_fails_pending_request_on_eof() -> None:
         server.close()
 
 
+def test_agent_link_fails_pending_exit_on_eof() -> None:
+    server = FakeAgentServer()
+    frames: list[dict[str, Any]] = []
+    link = AgentLink(_entry(server), "s_test", 4096, 65536, frames.append)
+    try:
+        link.send(
+            {
+                "type": protocol.EXIT,
+                "request_id": "r_exit",
+                "instance": "ABCD-2345",
+                "timeout": 1.0,
+            }
+        )
+        assert server.done.wait(2.0)
+        deadline = time.monotonic() + 2.0
+        while not frames and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert frames
+        assert frames[0]["type"] == protocol.ERROR
+        assert frames[0]["request_id"] == "r_exit"
+        assert frames[0]["error"]["code"] == "INSTANCE_GONE"
+        assert frames[0]["executed"] is True
+    finally:
+        link.close(notify=False)
+        server.close()
+
+
 def test_agent_link_reports_dead_agent_pid() -> None:
     server = FakeAgentServer(agent_pid=2**31 - 1)
     link = AgentLink(

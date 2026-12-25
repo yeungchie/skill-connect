@@ -48,6 +48,16 @@
   只把该 `Instance` 标记关闭并从 `active_instances` 摘除；`Client` 保持可用，本地
   模式下其它实例不受影响，远程模式仍保留 SSH。远程 Client 的整条传输失败才会封闭
   `Client`。
+- `Instance.exit(timeout)` 发送专用 `EXIT` 请求；Agent 将其排入与 `EXEC`/`OP` 相同的
+  队列，先发 `EXIT_PREPARE <request_id>`；SKILL bootstrap 回 `EXIT_READY <request_id>`
+  后，Agent 立即清理注册表/socket、冲刷带 CIW PID 的成功回复，再发 `EXIT_GO` 并唤醒
+  SKILL 侧 `exit()`。这样即使 CIW 退出立即向子进程发信号，回复和资源回收也已完成。
+  随后客户端按 CIW PID 等待进程真正消失（local 检查进程存活，远程经 `Client.run`
+  等待 `/proc/<pid>` 消失），成功后才摘除 `active_instances` 并关闭本地 transport；
+  重复调用幂等。
+- 远程 Client 只清理对应实例绑定，SSH/Bridge 保持可用。排队超时或等待 CIW 退出超时
+  抛 `SkillTimeout`，实例保持原绑定；实例失联抛 `InstanceGone`，`close()` 后抛
+  `SessionGone`。
 
 ## 服务端命令执行
 
