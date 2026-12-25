@@ -18,13 +18,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from skill_connect import Client
-from skill_connect.transport.ssh import DEFAULT_REMOTE_COMMAND as PRODUCT_REMOTE_COMMAND
+from skill_connect._env import TEST_SERVER_HOME_ENV
+from skill_connect.transport.ssh import _build_remote_command
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ENV_FILE = PROJECT_ROOT / ".env"
 
 _KEY_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_REMOTE_PYTHON_SHIM = 'exec "$HOME/.skill-connect/server/run-python.sh" "$@"'
 
 
 class E2EConfigError(RuntimeError):
@@ -225,6 +225,7 @@ class E2EConfig:
     server_alive_count_max: Optional[int]
     remote_workdir: str
     skill_oo_load: str
+    server_python: Optional[str]
     ciw_command: str
     doc_namespace: str
     doc_function: Optional[str]
@@ -235,6 +236,7 @@ class E2EConfig:
     inline: int
     chunk: int
     keep_temp: bool
+    server_home: Optional[str] = None
     password: Optional[str] = field(default=None, repr=False, compare=False)
     env_file: Optional[Path] = field(default=None, repr=False, compare=False)
 
@@ -260,13 +262,7 @@ class E2EConfig:
             environment["SKILL_CONNECT_RUNTIME_DIR"] = runtime
         if log_dir is not None:
             environment["SKILL_CONNECT_LOG_DIR"] = log_dir
-        if not environment:
-            return PRODUCT_REMOTE_COMMAND
-        assignments = " ".join(
-            f"{key}={shlex.quote(str(value))}" for key, value in environment.items()
-        )
-        # 用 env 传变量，避免依赖远端登录 shell 支持 POSIX 前置赋值语法。
-        return f"env {assignments} {PRODUCT_REMOTE_COMMAND}"
+        return _build_remote_command(server_home=self.server_home, env=environment)
 
     def make_client(
         self,
@@ -277,16 +273,17 @@ class E2EConfig:
         inline: Optional[int] = None,
         chunk: Optional[int] = None,
         password: Optional[str] = None,
+        remote_command_override: Optional[str] = None,
     ) -> Client:
-        remote_command: Optional[str] = None
-        if env or runtime is not None or log_dir is not None:
+        remote_command = remote_command_override
+        if remote_command is None and (env or runtime is not None or log_dir is not None):
             remote_command = self.build_remote_command(
                 runtime=runtime,
                 log_dir=log_dir,
                 env=env,
             )
-        return Client.host(
-            self.host,
+        kwargs: Dict[str, Any] = dict(
+            host=self.host,
             user=self.user,
             password=password if password is not None else self.password,
             key=self.key,
@@ -294,12 +291,16 @@ class E2EConfig:
             ssh_options=list(self.ssh_options),
             server_alive_interval=self.server_alive_interval,
             server_alive_count_max=self.server_alive_count_max,
-            remote_command=remote_command,
             known_hosts=self.known_hosts,
             host_key_policy=self.host_key_policy,
             inline=inline if inline is not None else self.inline,
             chunk=chunk if chunk is not None else self.chunk,
         )
+        if remote_command is None and self.server_home is not None:
+            kwargs["_server_home"] = self.server_home
+        elif remote_command is not None:
+            kwargs["remote_command"] = remote_command
+        return Client.host(**kwargs)
 
 
 def load_config(
@@ -367,6 +368,7 @@ def load_config(
         ),
         remote_workdir=remote_workdir,
         skill_oo_load=skill_oo_load,
+        server_python=_read_setting(values, "SKILL_CONNECT_E2E_SERVER_PYTHON"),
         ciw_command=ciw_command,
         doc_namespace=doc_namespace,
         doc_function=_read_setting(values, "SKILL_CONNECT_E2E_DOC_FUNCTION"),
@@ -385,12 +387,13 @@ def remote_python(
     client: Client,
     code: str,
     *args: Any,
+    shim: str,
     cwd: Optional[str] = None,
     timeout: Optional[float] = None,
 ) -> Any:
     """Run an inline Python program through the installed server entrypoint."""
 
-    argv = ["sh", "-c", _REMOTE_PYTHON_SHIM, "skill-connect-e2e", "-c", code]
+    argv = ["sh", "-c", shim, "skill-connect-e2e", "-c", code]
     argv.extend(str(arg) for arg in args)
     return client.run(argv, cwd=cwd, timeout=timeout, text=True)
 
@@ -399,12 +402,13 @@ def remote_python_script(
     client: Client,
     script: str,
     *args: Any,
+    shim: str,
     cwd: Optional[str] = None,
     timeout: Optional[float] = None,
 ) -> Any:
     """Run a Python script from stdin through the installed server entrypoint."""
 
-    argv = ["sh", "-c", _REMOTE_PYTHON_SHIM, "skill-connect-e2e", "-"]
+    argv = ["sh", "-c", shim, "skill-connect-e2e", "-"]
     argv.extend(str(arg) for arg in args)
     return client.run(argv, input=script.encode("utf-8"), cwd=cwd, timeout=timeout)
 
@@ -453,12 +457,23 @@ class _RemoteProcessState:
 class Harness:
     """Own an isolated runtime/log directory and remote CIW test processes."""
 
-    _BOOTSTRAP_SCRIPT = """
-import os, sys, tempfile
+    _INSTALL_SCRIPT = f"""
+import json, os, pathlib, shutil, tempfile
+import skill_connect.server as server
 root = tempfile.mkdtemp(prefix="skill-connect-e2e-")
-for name in ("runtime", "logs"):
-    os.makedirs(os.path.join(root, name), mode=0o700)
-print(root)
+try:
+    os.environ[{TEST_SERVER_HOME_ENV!r}] = root
+    os.environ["SKILL_CONNECT_RUNTIME_DIR"] = os.path.join(root, "runtime")
+    result = server.install()
+except BaseException:
+    shutil.rmtree(root, ignore_errors=True)
+    raise
+print(json.dumps({{
+    "root": root,
+    "server_dir": result["server_dir"],
+    "entrypoint": result["entrypoint"],
+    "load": result["skill"],
+}}))
 """
 
     _RESOLVE_SCRIPT = """
@@ -584,6 +599,9 @@ print("removed")
         self.runtime = runtime
         self.logs = logs
         self.control = control
+        self.server_home = root
+        self.entrypoint = posixpath.join(root, "server", "run-python.sh")
+        self.server_load = posixpath.join(root, "server", "skill", "load.il")
         self.skill_oo_path = self._resolve_path(config.skill_oo_load)
         self._ciws: List[CiwProcess] = []
         self._states: Dict[int, _RemoteProcessState] = {}
@@ -591,46 +609,112 @@ print("removed")
 
     @classmethod
     def create(cls, config: E2EConfig) -> "Harness":
-        bootstrap = config.make_client(env={"SKILL_CONNECT_LOG_LEVEL": "off"})
+        server_python = config.server_python
+        if not server_python:
+            raise E2EConfigError(
+                "SKILL_CONNECT_E2E_SERVER_PYTHON is required; point it to a Python "
+                "interpreter that can import skill_connect and skill_oo"
+            )
+        removed = " ".join(
+            f"-u {name}"
+            for name in (
+                TEST_SERVER_HOME_ENV,
+                "SKILL_CONNECT_RUNTIME_DIR",
+                "SKILL_CONNECT_LOG_DIR",
+                "SKILL_CONNECT_LOG_LEVEL",
+                "SKILL_CONNECT_LOG_MAX_BYTES",
+                "SKILL_CONNECT_LOG_CODE",
+            )
+        )
+        # 直接由配置的解释器启动临时 Bridge，避免依赖真实的 ~/.skill-connect 安装。
+        bootstrap_command = (
+            f"env {removed} SKILL_CONNECT_SERVER_TOML=/dev/null "
+            f"{shlex.quote(server_python)} -m skill_connect.bridge --log-level off"
+        )
+        bootstrap = config.make_client(remote_command_override=bootstrap_command)
         root = ""
+        control: Optional[Client] = None
         try:
-            result = remote_python(
-                bootstrap,
-                cls._BOOTSTRAP_SCRIPT,
+            result = bootstrap.run(
+                [server_python, "-c", cls._INSTALL_SCRIPT],
                 cwd=config.remote_workdir,
-                timeout=config.request_timeout,
+                timeout=config.start_timeout,
+                text=True,
             )
             if result.returncode != 0:
                 raise E2EConfigError(
-                    "failed to create remote E2E temp directory: "
+                    f"failed to install isolated skill-connect server with {server_python}: "
                     + (result.stderr or result.stdout).strip()
                 )
-            root = _last_line(result.stdout)
-            if not root.startswith("/") or "skill-connect-e2e-" not in root:
-                raise E2EConfigError(f"unexpected remote temp directory: {root!r}")
+            payload = json.loads(_last_line(result.stdout or ""))
+            root = str(payload.get("root") or "")
+            root_name = posixpath.basename(root.rstrip("/"))
+            if not root.startswith("/") or not root_name.startswith("skill-connect-e2e-"):
+                raise E2EConfigError(f"unexpected isolated server root: {root!r}")
+            entrypoint = posixpath.join(root, "server", "run-python.sh")
+            if payload.get("entrypoint") != entrypoint:
+                raise E2EConfigError(
+                    f"unexpected isolated server entrypoint: {payload.get('entrypoint')!r}"
+                )
+            config = replace(config, server_home=root)
+            runtime = posixpath.join(root, "runtime")
+            logs = posixpath.join(root, "logs")
+            control = config.make_client(runtime=runtime, log_dir=logs)
+            control.check_connection()
         except Exception:
+            if control is not None:
+                with contextlib.suppress(Exception):
+                    control.close()
             if root:
                 with contextlib.suppress(Exception):
-                    remote_python(bootstrap, cls._CLEANUP_SCRIPT, root, timeout=5)
-            bootstrap.close()
+                    bootstrap.run(
+                        [server_python, "-c", cls._CLEANUP_SCRIPT, root],
+                        cwd=config.remote_workdir,
+                        timeout=10.0,
+                    )
+            with contextlib.suppress(Exception):
+                bootstrap.close()
             raise
         bootstrap.close()
+        return cls(config, root=root, runtime=runtime, logs=logs, control=control)
 
-        runtime = posixpath.join(root, "runtime")
-        logs = posixpath.join(root, "logs")
-        control = config.make_client(runtime=runtime, log_dir=logs)
-        try:
-            control.check_connection()
-            return cls(config, root=root, runtime=runtime, logs=logs, control=control)
-        except Exception:
-            with contextlib.suppress(Exception):
-                remote_python(control, cls._CLEANUP_SCRIPT, root, timeout=10)
-            control.close()
-            raise
+    def python_shim(self) -> str:
+        return f'exec {shlex.quote(self.entrypoint)} "$@"'
+
+    def remote_python(
+        self,
+        code: str,
+        *args: Any,
+        cwd: Optional[str] = None,
+        timeout: Optional[float] = None,
+    ) -> Any:
+        return remote_python(
+            self.control,
+            code,
+            *args,
+            shim=self.python_shim(),
+            cwd=cwd,
+            timeout=timeout,
+        )
+
+    def remote_python_script(
+        self,
+        script: str,
+        *args: Any,
+        cwd: Optional[str] = None,
+        timeout: Optional[float] = None,
+    ) -> Any:
+        return remote_python_script(
+            self.control,
+            script,
+            *args,
+            shim=self.python_shim(),
+            cwd=cwd,
+            timeout=timeout,
+        )
 
     def _resolve_path(self, value: str) -> str:
-        result = remote_python(
-            self.control,
+        result = self.remote_python(
             self._RESOLVE_SCRIPT,
             self.config.remote_workdir,
             value,
@@ -665,8 +749,7 @@ import os, sys
 for path in sys.argv[1:]:
     os.makedirs(path, mode=0o700, exist_ok=True)
 """
-        result = remote_python(
-            self.control,
+        result = self.remote_python(
             code,
             *paths,
             cwd=self.config.remote_workdir,
@@ -688,8 +771,7 @@ for path in sys.argv[1:]:
         env: Optional[Mapping[str, str]] = None,
         env_remove: Sequence[str] = (),
     ) -> CiwProcess:
-        result = remote_python(
-            self.control,
+        result = self.remote_python(
             self._SPAWN_SCRIPT,
             command,
             log_path,
@@ -721,7 +803,7 @@ for path in sys.argv[1:]:
         return process
 
     def server_load_line(self) -> str:
-        return 'load(ycPathLib::Path("~/.skill-connect/server/skill/load.il")->expandUser()->str())'
+        return f"load({_skill_string(self.server_load)})"
 
     def agent_script(
         self,
@@ -816,8 +898,7 @@ for path in sys.argv[1:]:
         )
 
     def pid_alive(self, pid: int) -> bool:
-        result = remote_python(
-            self.control,
+        result = self.remote_python(
             self._ALIVE_SCRIPT,
             pid,
             cwd=self.config.remote_workdir,
@@ -826,8 +907,7 @@ for path in sys.argv[1:]:
         return _last_line(result.stdout) == "1"
 
     def signal_process_group(self, pid: int, signal_name: str) -> None:
-        result = remote_python(
-            self.control,
+        result = self.remote_python(
             self._SIGNAL_SCRIPT,
             pid,
             signal_name,
@@ -840,8 +920,7 @@ for path in sys.argv[1:]:
             )
 
     def log_tail(self, process: CiwProcess, limit: int = 8000) -> str:
-        result = remote_python(
-            self.control,
+        result = self.remote_python(
             self._READ_SCRIPT,
             process.log_path,
             limit,
@@ -919,8 +998,7 @@ for path in sys.argv[1:]:
                 errors.append(exc)
         if not self.config.keep_temp:
             try:
-                remote_python(
-                    self.control,
+                self.remote_python(
                     self._CLEANUP_SCRIPT,
                     self.root,
                     cwd=self.config.remote_workdir,

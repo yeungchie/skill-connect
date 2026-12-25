@@ -19,9 +19,7 @@ from .. import protocol
 from ..errors import ConnectionClosed, TransportError
 from ._pump import ReaderPump
 from ._target import validate_destination
-from .ssh import _validate_server_alive
-
-DEFAULT_REMOTE_COMMAND = '"$HOME/.skill-connect/server/run-python.sh" -m skill_connect.bridge'
+from .ssh import DEFAULT_REMOTE_COMMAND, _validate_server_alive
 
 
 @dataclass(frozen=True)

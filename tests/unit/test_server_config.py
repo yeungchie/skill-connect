@@ -48,3 +48,19 @@ def test_config_path_uses_fixed_home_and_explicit_override(
     explicit = tmp_path / "custom.toml"
     monkeypatch.setenv("SKILL_CONNECT_SERVER_TOML", str(explicit))
     assert server_config.config_path() == explicit
+
+
+def test_config_path_uses_test_server_home_marker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SKILL_CONNECT_SERVER_TOML", raising=False)
+    monkeypatch.setenv("SKILL_CONNECT_HOME", str(tmp_path / "ignored"))
+    marker = tmp_path / "server-home"
+    monkeypatch.setenv("SKILL_CONNECT_TEST_SERVER_HOME", str(marker))
+    assert server_config.home() == marker
+    assert server_config.config_path() == marker / "server" / "config.toml"
+
+    explicit = tmp_path / "explicit.toml"
+    monkeypatch.setenv("SKILL_CONNECT_SERVER_TOML", str(explicit))
+    assert server_config.config_path() == explicit

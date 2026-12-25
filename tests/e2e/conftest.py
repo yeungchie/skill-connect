@@ -18,7 +18,7 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(scope="session")
-def e2e_config(request) -> E2EConfig:
+def _e2e_config_base(request) -> E2EConfig:
     if not request.config.getoption("--run-e2e"):
         pytest.skip("real e2e tests require --run-e2e")
     try:
@@ -28,12 +28,17 @@ def e2e_config(request) -> E2EConfig:
 
 
 @pytest.fixture(scope="session")
-def e2e_harness(e2e_config: E2EConfig) -> Harness:
-    harness = Harness.create(e2e_config)
+def e2e_harness(_e2e_config_base: E2EConfig) -> Harness:
+    harness = Harness.create(_e2e_config_base)
     try:
         yield harness
     finally:
         harness.close()
+
+
+@pytest.fixture(scope="session")
+def e2e_config(e2e_harness: Harness) -> E2EConfig:
+    return e2e_harness.config
 
 
 @pytest.fixture(scope="session")

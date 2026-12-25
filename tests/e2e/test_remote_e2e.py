@@ -16,8 +16,6 @@ from e2e.support import (
     Harness,
     _skill_string,
     abort_client_transport,
-    remote_python,
-    remote_python_script,
 )
 from skill_connect import (
     Client,
@@ -58,8 +56,7 @@ def _session_for(client, code):
 
 
 def _remote_glob(harness, pattern):
-    result = remote_python(
-        harness.control,
+    result = harness.remote_python(
         "import glob, sys; print('\\n'.join(glob.glob(sys.argv[1], recursive=True)))",
         pattern,
         cwd=harness.config.remote_workdir,
@@ -67,6 +64,36 @@ def _remote_glob(harness, pattern):
     )
     assert result.returncode == 0, result.stderr
     return [line for line in result.stdout.splitlines() if line.strip()]
+
+
+def test_remote_isolated_server_paths(
+    e2e_config: E2EConfig,
+    e2e_harness: Harness,
+    primary_agent,
+):
+    assert e2e_harness.config.server_home == e2e_harness.root
+    assert e2e_harness.entrypoint == posixpath.join(e2e_harness.root, "server", "run-python.sh")
+    with e2e_config.make_client(
+        runtime=e2e_harness.runtime,
+        log_dir=e2e_harness.logs,
+    ) as client:
+        instance = client.instance(primary_agent.code)
+        assert instance.exec("ycSkillConnect::Executable()").value == e2e_harness.entrypoint
+        assert instance.exec(
+            "ycSkillConnect::_OfficialFunctionConfigPath()"
+        ).value == posixpath.join(e2e_harness.root, "server", "config.toml")
+
+    real_root = e2e_harness.remote_python(
+        "import os; print(os.path.join(os.path.expanduser('~'), '.skill-connect'))"
+    ).stdout.strip()
+    assert real_root != e2e_harness.root
+    real_entry = posixpath.join(real_root, "server", "run-python.sh")
+    probe = e2e_harness.remote_python(
+        "import os, sys; p = sys.argv[1]; "
+        "print(open(p, encoding='utf-8').read() if os.path.isfile(p) else '')",
+        real_entry,
+    )
+    assert e2e_harness.root not in probe.stdout
 
 
 def test_remote_client_and_instance_lifecycle(
@@ -668,8 +695,10 @@ def test_remote_client_run(
             [
                 "sh",
                 "-c",
-                'exec "$HOME/.skill-connect/server/run-python.sh" '
-                '-c "import sys; sys.stdout.buffer.write(bytes((0, 1, 255)))"',
+                e2e_harness.python_shim(),
+                "skill-connect-e2e",
+                "-c",
+                "import sys; sys.stdout.buffer.write(bytes((0, 1, 255)))",
             ]
         )
         assert binary.returncode == 0
@@ -1130,8 +1159,7 @@ def test_remote_local_transport_runner(
 ):
     runner_path = Path(__file__).with_name("local_runner.py")
     script = runner_path.read_text(encoding="utf-8")
-    result = remote_python_script(
-        e2e_harness.control,
+    result = e2e_harness.remote_python_script(
         script,
         e2e_harness.runtime,
         primary_agent.code,

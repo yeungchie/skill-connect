@@ -4,6 +4,7 @@ import types
 
 import pytest
 
+from skill_connect import Client
 from skill_connect.errors import TransportError
 from skill_connect.transport import paramiko as paramiko_transport
 from skill_connect.transport import ssh as ssh_transport
@@ -127,6 +128,41 @@ def test_default_remote_command_uses_run_python_launcher() -> None:
     command = '"$HOME/.skill-connect/server/run-python.sh" -m skill_connect.bridge'
     assert command == ssh_transport.DEFAULT_REMOTE_COMMAND
     assert command == paramiko_transport.DEFAULT_REMOTE_COMMAND
+
+
+def test_build_remote_command_with_test_server_home() -> None:
+    assert ssh_transport._build_remote_command() == ssh_transport.DEFAULT_REMOTE_COMMAND
+    command = ssh_transport._build_remote_command(
+        "/tmp/server-home",
+        {
+            "SKILL_CONNECT_RUNTIME_DIR": "/tmp/runtime dir",
+            "SKILL_CONNECT_TEST_SERVER_HOME": "/tmp/ignored",
+        },
+    )
+    assert command.startswith("env ")
+    assert "SKILL_CONNECT_RUNTIME_DIR='/tmp/runtime dir'" in command
+    assert "SKILL_CONNECT_TEST_SERVER_HOME=/tmp/server-home" in command
+    assert "/tmp/server-home/server/run-python.sh -m skill_connect.bridge" in command
+
+
+def test_client_server_home_private_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured = {}
+
+    class FakeTransport:
+        def __init__(self, *args, **kwargs) -> None:
+            captured.update(kwargs)
+
+    monkeypatch.setattr("skill_connect.client.SSHTransport", FakeTransport)
+    client = Client.host("lab", _server_home="/tmp/server-home")
+    client._make_remote_transport()
+    command = captured["remote_command"]
+    assert "SKILL_CONNECT_TEST_SERVER_HOME=/tmp/server-home" in command
+    assert "/tmp/server-home/server/run-python.sh -m skill_connect.bridge" in command
+
+    with pytest.raises(ValueError, match="cannot be combined"):
+        Client.host("lab", _server_home="/tmp/server-home", remote_command="custom")
+    with pytest.raises(ValueError, match="absolute POSIX path"):
+        Client.host("lab", _server_home="relative")
 
 
 def test_ssh_args_let_user_override_keepalive() -> None:

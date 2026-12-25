@@ -113,17 +113,21 @@ procedure(_SetChunk(t_session t_value "tt")  ; -> t
 
 
 procedure(_OfficialFunctionConfigPath()  ; -> str
-    ; 返回服务端固定安装路径下的 config.toml 路径。
+    ; 返回服务端安装路径下的 config.toml 路径。
     ;
     ; **返回**
     ;   (str) - 配置文件路径
-    let((t_path)
+    let((t_path t_root)
         t_path = getShellEnvVar("SKILL_CONNECT_SERVER_TOML")
         if(stringp(t_path) && t_path != ""
         then
             ycPathLib::Path(t_path)->expandUser()->str()
         else
-            ycPathLib::Path("~/.skill-connect")->expandUser()->join(
+            t_root = getShellEnvVar("SKILL_CONNECT_TEST_SERVER_HOME")
+            unless(stringp(t_root) && t_root != ""
+                t_root = "~/.skill-connect"
+            )
+            ycPathLib::Path(t_root)->expandUser()->join(
                 "server"
                 "config.toml"
             )->str()

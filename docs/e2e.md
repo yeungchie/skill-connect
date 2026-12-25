@@ -1,8 +1,10 @@
 # 端到端测试
 
-真实链路测试默认跳过。它需要一台可 SSH 登录、已安装 skill-connect 服务端并能在 CIW 中加载
-`skill-oo` 的 Linux 机器，以及可启动无头 CIW 的外部命令。测试中所有由环境决定的变量都从
-进程环境或仓库根目录的 `.env` 读取；`.env` 已在 `.gitignore` 中，可参考 `.env.example`。
+真实链路测试默认跳过。它需要一台可 SSH 登录、能在 CIW 中加载 `skill-oo` 的 Linux 机器、
+一个能 `import skill_connect` 与 `skill_oo` 的服务端 Python 解释器，以及可启动无头 CIW 的
+外部命令。测试会用该解释器在远端临时目录安装隔离的 skill-connect 服务端，不依赖也不修改
+用户的 `~/.skill-connect`。测试中所有由环境决定的变量都从进程环境或仓库根目录的 `.env`
+读取；`.env` 已在 `.gitignore` 中，可参考 `.env.example`。
 
 ## 自动化套件
 
@@ -22,6 +24,7 @@ uv run pytest --run-e2e
 | `SKILL_CONNECT_E2E_REMOTE_WORKDIR` | 服务端绝对工作目录，作为 CIW 的 cwd |
 | `SKILL_CONNECT_E2E_CIW_COMMAND` | 启动无头 CIW 的 shell 命令模板，必须包含 `{script}` |
 | `SKILL_CONNECT_E2E_SKILL_OO_LOAD` | 服务端 `skill-oo` 的 `load.il` 路径 |
+| `SKILL_CONNECT_E2E_SERVER_PYTHON` | 服务端 Python 解释器绝对路径；需可 `import skill_connect` 与 `skill_oo` |
 
 `{script}` 会替换为测试生成的 SKILL 脚本路径。命令负责启动 CIW 并保持其运行，脚本自身会加载
 `skill-oo` 与 `skill-connect`，调用 `ycSkillConnect::Start(...)` 和 `Serve(...)`。例如：
@@ -47,9 +50,11 @@ sh "$HOME/work/dbAccess.sh" {script}
   `SKILL_CONNECT_E2E_SERVE_SECONDS` / `SKILL_CONNECT_E2E_STOP_START_WINDOW`：等待与服务时长。
 - `SKILL_CONNECT_E2E_KEEP_TEMP=1`：保留服务端临时目录并在输出中打印路径，便于排查。
 
-测试会通过服务端临时目录创建隔离的 runtime、日志与生成脚本，结束时清理；不会使用或修改用户
-正在使用的 runtime 和日志。`test_remote_server_config_fallback` 另外写入临时 `config.toml`，
-通过 `SKILL_CONNECT_SERVER_TOML` 让 Agent/Bridge 读取配置，验证 `Start()` 省略运行参数时的回退。
+测试开始时会用 `SKILL_CONNECT_E2E_SERVER_PYTHON` 在远端临时目录安装隔离的
+`run-python.sh`、`server/skill/load.il`、`config.toml`、runtime、日志与生成脚本，结束时清理；
+不会读取或修改用户 `~/.skill-connect` 的安装、runtime 和日志。`SKILL_CONNECT_E2E_KEEP_TEMP=1`
+会保留整个隔离目录。`test_remote_server_config_fallback` 另外写入临时 `config.toml`，通过
+`SKILL_CONNECT_SERVER_TOML` 覆盖隔离安装的默认配置，验证 `Start()` 省略运行参数时的回退。
 
 覆盖范围包括：
 

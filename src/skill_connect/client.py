@@ -34,7 +34,7 @@ from .result import SessionInfo, _int_or_none, _session_from_registry
 from .transport import LocalTransport, ParamikoTransport, SSHTransport, Transport
 from .transport._target import validate_destination
 from .transport.local import default_runtime_dir, list_instances
-from .transport.ssh import _validate_server_alive
+from .transport.ssh import _build_remote_command, _validate_server_alive
 
 _FILE_IO_TIMEOUT = 60.0
 
@@ -65,6 +65,7 @@ class Client:
         server_alive_interval: int | None = None,
         server_alive_count_max: int | None = None,
         remote_command: str | None = None,
+        _server_home: str | None = None,
         known_hosts: str | None = None,
         host_key_policy: str = "reject",
         runtime: str | os.PathLike[str] | None = None,
@@ -84,6 +85,10 @@ class Client:
             raise TypeError("a local Client cannot take host=")
         if _host is not None:
             validate_destination(_host, field="host")
+        if _server_home is not None:
+            if remote_command is not None:
+                raise ValueError("_server_home cannot be combined with remote_command")
+            _build_remote_command(_server_home)
         self.destination = _host
         self.user = user
         self.password = password
@@ -98,6 +103,7 @@ class Client:
         self._server_alive_interval = server_alive_interval
         self._server_alive_count_max = server_alive_count_max
         self._remote_command = remote_command
+        self._server_home = _server_home
         self._known_hosts = known_hosts
         self._host_key_policy = host_key_policy
         self._runtime = default_runtime_dir() if runtime is None else local_path(runtime)
@@ -155,6 +161,7 @@ class Client:
         server_alive_interval: int | None = None,
         server_alive_count_max: int | None = None,
         remote_command: str | None = None,
+        _server_home: str | None = None,
         known_hosts: str | None = None,
         host_key_policy: str = "reject",
         inline: int | None = None,
@@ -173,6 +180,7 @@ class Client:
             server_alive_interval=server_alive_interval,
             server_alive_count_max=server_alive_count_max,
             remote_command=remote_command,
+            _server_home=_server_home,
             known_hosts=known_hosts,
             host_key_policy=host_key_policy,
             inline=inline,
@@ -204,6 +212,9 @@ class Client:
         destination = self.destination
         if destination is None:
             raise TransportError("a remote Client needs a destination")
+        remote_command = self._remote_command
+        if remote_command is None and self._server_home is not None:
+            remote_command = _build_remote_command(self._server_home)
         # 密码模式同样走 ssh -G 解析 ssh_config，与系统 ssh 的 destination 语义一致。
         if self.password:
             return ParamikoTransport(
@@ -212,7 +223,7 @@ class Client:
                 password=self.password,
                 key=self._key,
                 port=self._port,
-                remote_command=self._remote_command,
+                remote_command=remote_command,
                 known_hosts=self._known_hosts,
                 host_key_policy=self._host_key_policy,
                 server_alive_interval=self._server_alive_interval,
@@ -225,7 +236,7 @@ class Client:
             port=self._port,
             key=self._key,
             ssh_options=self._ssh_options,
-            remote_command=self._remote_command,
+            remote_command=remote_command,
             server_alive_interval=self._server_alive_interval,
             server_alive_count_max=self._server_alive_count_max,
             connect_timeout=connect_timeout,

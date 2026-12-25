@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from . import server_config
 from ._runtime import ensure_private_dirs
 
 LEVELS = {"debug": 10, "info": 20, "warning": 30, "error": 40}
@@ -103,7 +104,7 @@ def _default_root(runtime: Path, mode: int) -> Path | None:
     if override:
         candidate = Path(override).expanduser()
         return candidate if _ensure_dir(candidate, mode) else None
-    home = Path.home() / ".skill-connect" / "logs"
+    home = server_config.home() / "logs"
     if _ensure_dir(home, mode):
         return home
     fallback = runtime / "logs"

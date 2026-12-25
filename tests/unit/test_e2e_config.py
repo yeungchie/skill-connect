@@ -1,4 +1,5 @@
 import os
+from dataclasses import replace
 
 import pytest
 from e2e.support import E2EConfigError, load_config, parse_env_file
@@ -125,3 +126,26 @@ def test_build_remote_command_quotes_environment_values(tmp_path, monkeypatch):
     assert "SKILL_CONNECT_RUNTIME_DIR='/tmp/e2e runtime'" in command
     assert "SKILL_CONNECT_LOG_DIR='/tmp/e2e logs'" in command
     assert '"$HOME/.skill-connect/server/run-python.sh" -m skill_connect.bridge' in command
+
+
+def test_server_python_and_isolated_server_home(tmp_path, monkeypatch):
+    _clear_e2e_env(monkeypatch)
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "SKILL_CONNECT_E2E_HOST=example\n"
+        "SKILL_CONNECT_E2E_REMOTE_WORKDIR=/srv/example\n"
+        "SKILL_CONNECT_E2E_CIW_COMMAND=run {script}\n"
+        "SKILL_CONNECT_E2E_SKILL_OO_LOAD=/opt/skill-oo/load.il\n"
+        "SKILL_CONNECT_E2E_SERVER_PYTHON=/opt/venv/bin/python\n",
+        encoding="utf-8",
+    )
+    config = load_config(env_file=env_file)
+    assert config.server_python == "/opt/venv/bin/python"
+    config = replace(config, server_home="/tmp/e2e server root")
+    command = config.build_remote_command(
+        runtime="/tmp/e2e runtime",
+        log_dir="/tmp/e2e logs",
+    )
+    assert "SKILL_CONNECT_TEST_SERVER_HOME='/tmp/e2e server root'" in command
+    assert "'/tmp/e2e server root/server/run-python.sh' -m skill_connect.bridge" in command
+    assert "SKILL_CONNECT_RUNTIME_DIR='/tmp/e2e runtime'" in command

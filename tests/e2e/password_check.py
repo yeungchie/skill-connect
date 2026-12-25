@@ -59,7 +59,7 @@ def main():
         code = "E2W" + os.urandom(3).hex().upper()
         label = "password-e2e-" + code.lower()
         process = harness.start_agent(code, label)
-        client = config.make_client(runtime=harness.runtime, log_dir=harness.logs)
+        client = harness.config.make_client(runtime=harness.runtime, log_dir=harness.logs)
         session = harness.wait_for_session(client, process)
         instance = client.instance(session.code)
         assert instance.exec("1 + 2", timeout=config.request_timeout).value == 3

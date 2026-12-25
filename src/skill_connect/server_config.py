@@ -14,12 +14,16 @@ from pathlib import Path
 from typing import Any
 
 from . import _toml
+from ._env import test_server_home
 
 DEFAULT_HOME = "~/.skill-connect"
 CONFIG_NAME = "config.toml"
 
 
 def home() -> Path:
+    override = test_server_home()
+    if override is not None:
+        return override
     return Path(DEFAULT_HOME).expanduser()
 
 

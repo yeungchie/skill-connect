@@ -4,12 +4,16 @@ unwindProtect(
 
 
 procedure(Executable()  ; -> str
-    ; 返回服务端固定安装路径下的 run-python.sh。
+    ; 返回服务端安装路径下的 run-python.sh。
     ;
     ; **返回**
     ;   (str) - run-python.sh 的绝对路径
-    let((t_path)
-        t_path = ycPathLib::Path("~/.skill-connect")->expandUser()->absolute()->join("server")->join("run-python.sh")->str()
+    let((t_root t_path)
+        t_root = getShellEnvVar("SKILL_CONNECT_TEST_SERVER_HOME")
+        unless(stringp(t_root) && t_root != ""
+            t_root = "~/.skill-connect"
+        )
+        t_path = ycPathLib::Path(t_root)->expandUser()->absolute()->join("server")->join("run-python.sh")->str()
         unless(ycPathLib::Path(t_path)->isFile()
             error(
                 "ycSkillConnect::Executable: run-python.sh not found at %s; run skill-connect-server install"

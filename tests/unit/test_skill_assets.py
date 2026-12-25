@@ -361,6 +361,12 @@ def test_skill_python_runner_invokes_entrypoint_directly():
     text = (SRC / "python.il").read_text(encoding="utf-8")
     assert "ShellQuote(Executable())" in text
     assert '"sh %s' not in text
+    assert "SKILL_CONNECT_TEST_SERVER_HOME" in text
+
+
+def test_skill_config_path_honors_test_server_home_marker():
+    text = (SRC / "state.il").read_text(encoding="utf-8")
+    assert "SKILL_CONNECT_TEST_SERVER_HOME" in text
 
 
 def test_bash_shims_asset_is_removed():

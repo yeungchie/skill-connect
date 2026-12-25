@@ -9,10 +9,11 @@ import queue
 import shlex
 import subprocess
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .. import protocol
+from .._env import TEST_SERVER_HOME_ENV
 from ..errors import ConnectionClosed, TransportError, WireError
 from ._pump import ReaderPump
 from ._target import validate_destination
@@ -25,6 +26,30 @@ _AUTH_FAILURE_MARKERS = (
     "authentication failed",
     "keyboard-interactive",
 )
+
+
+def _build_remote_command(
+    server_home: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> str:
+    """构造 Bridge 启动命令；``server_home`` 仅供 E2E 隔离安装使用。"""
+
+    environment: dict[str, str] = dict(env or {})
+    if server_home is None:
+        command = DEFAULT_REMOTE_COMMAND
+    else:
+        if not isinstance(server_home, str) or not server_home.startswith("/"):
+            raise ValueError("server_home must be an absolute POSIX path")
+        home = server_home.rstrip("/")
+        if not home:
+            raise ValueError("server_home must not be the filesystem root")
+        environment[TEST_SERVER_HOME_ENV] = home
+        entrypoint = f"{home}/server/run-python.sh"
+        command = f"{shlex.quote(entrypoint)} -m skill_connect.bridge"
+    if not environment:
+        return command
+    assignments = " ".join(f"{key}={shlex.quote(str(value))}" for key, value in environment.items())
+    return f"env {assignments} {command}"
 
 
 def _has_ssh_option(options: Sequence[str] | None, name: str) -> bool:

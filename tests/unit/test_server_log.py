@@ -82,6 +82,22 @@ def test_off_level_disables_logging(tmp_path: Path) -> None:
     assert log.log_dir == ""
 
 
+def test_default_log_dir_uses_test_server_home_marker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = tmp_path / "server-home"
+    home.mkdir()
+    monkeypatch.setenv("SKILL_CONNECT_TEST_SERVER_HOME", str(home))
+    monkeypatch.delenv("SKILL_CONNECT_LOG_DIR", raising=False)
+    log = Logger("agent", tmp_path / "runtime", prefix=("agents", "agent-1"))
+    try:
+        assert log.enabled
+        assert str(Path(log.log_dir)).startswith(str(home / "logs"))
+    finally:
+        log.close()
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
 def test_group_read_modes(tmp_path: Path) -> None:
     for group_read, dir_mode, file_mode in (
