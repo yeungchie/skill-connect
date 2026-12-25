@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any, cast
@@ -36,6 +38,29 @@ def test_process_start_ticks_detect_reused_pid() -> None:
     if ticks is None:
         pytest.skip("process start ticks are not available on this host")
     assert process_alive(os.getpid(), ticks + 1) is False
+
+
+def test_process_alive_treats_zombie_as_dead() -> None:
+    if not Path("/proc").is_dir():
+        pytest.skip("POSIX /proc is not available on this host")
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    try:
+        deadline = time.monotonic() + 5.0
+        zombie = False
+        while time.monotonic() < deadline:
+            try:
+                text = Path(f"/proc/{proc.pid}/stat").read_text(encoding="ascii")
+            except OSError:
+                break
+            if text.rsplit(")", 1)[1].split()[0] == "Z":
+                assert process_alive(proc.pid) is False
+                zombie = True
+                break
+            time.sleep(0.01)
+        if not zombie:
+            pytest.fail("child process did not become a zombie in time")
+    finally:
+        proc.wait(timeout=5.0)
 
 
 def test_agent_link_fails_pending_request_on_eof() -> None:

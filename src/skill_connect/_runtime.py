@@ -71,20 +71,28 @@ def normalize_code(code: str) -> str:
     return code.replace("-", "").replace(" ", "").upper()
 
 
-def process_start_ticks(pid: int) -> int | None:
-    """Read /proc/<pid>/stat field 22 so a recycled PID is not mistaken as live."""
+def _read_proc_stat(pid: int) -> tuple[str, int] | None:
+    """Read Linux /proc stat state and start ticks; return None when unavailable."""
     try:
-        text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
     end = text.rfind(")")
     if end < 0:
         return None
     fields = text[end + 2 :].split()
-    try:
-        return int(fields[19])
-    except (IndexError, ValueError):
+    if len(fields) <= 19:
         return None
+    try:
+        return fields[0], int(fields[19])
+    except ValueError:
+        return None
+
+
+def process_start_ticks(pid: int) -> int | None:
+    """Read /proc/<pid>/stat field 22 so a recycled PID is not mistaken as live."""
+    stat = _read_proc_stat(pid)
+    return None if stat is None else stat[1]
 
 
 def process_alive(pid: int | None, start_ticks: int | None = None) -> bool | None:
@@ -114,9 +122,13 @@ def process_alive(pid: int | None, start_ticks: int | None = None) -> bool | Non
         return None
     except OSError:
         return None
-    if start_ticks is not None:
-        current = process_start_ticks(pid)
-        if current is not None and current != start_ticks:
+    # Linux 僵尸进程仍能通过 kill(pid, 0)，但已经退出，不能当作存活。
+    stat = _read_proc_stat(pid)
+    if stat is not None:
+        state, current = stat
+        if state in {"Z", "X", "x"}:
+            return False
+        if start_ticks is not None and current != start_ticks:
             return False
     return True
 

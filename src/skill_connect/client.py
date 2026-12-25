@@ -120,6 +120,8 @@ class Client:
         self._instances: weakref.WeakSet[Instance] = weakref.WeakSet()
         self._headless_instances: weakref.WeakSet[Instance] = weakref.WeakSet()
         self._instances_lock = threading.Lock()
+        # headless 启动与 Client.close 级联清理串行，避免关闭时漏掉刚绑定的实例。
+        self._headless_lock = threading.RLock()
         # 由 from_config() 记录实际选中的 profile 与 headless 命令；不修改 _config 快照。
         self._profile_name: str | None = None
         self._headless_command: str | None = None
@@ -133,6 +135,7 @@ class Client:
         self._active: dict[str, Instance] = {}
         self._session_id: str | None = None
         self._server_encoding: str | None = None
+        self._server_runtime: str | None = None
         self._closed = False
         self._version_warned = False
         # from_config() 保存的原始配置快照，不随显式参数或磁盘修改变化。
@@ -349,6 +352,8 @@ class Client:
         self.server_version = reply.get("server_version") or reply.get("version")
         encoding = reply.get("encoding")
         self._server_encoding = encoding if isinstance(encoding, str) and encoding else None
+        runtime = reply.get("runtime")
+        self._server_runtime = runtime if isinstance(runtime, str) and runtime else None
         if (
             not self._version_warned
             and self.server_version
@@ -1120,6 +1125,11 @@ class Client:
     def sessions(self) -> tuple[SessionInfo, ...]:
         """每次读取都重新查询，返回当前存活实例的不可变快照。"""
 
+        return self._sessions_until()
+
+    def _sessions_until(self, deadline: float | None = None) -> tuple[SessionInfo, ...]:
+        """查询存活实例；远程 LIST 可带 monotonic deadline 供启动超时约束。"""
+
         if self._closed:
             raise ClientClosed("client is closed")
         if self.is_local:
@@ -1129,7 +1139,9 @@ class Client:
                 if _alive(entry)
             ]
         else:
-            sessions = [_session_from_registry(item) for item in self._request_list()]
+            sessions = [
+                _session_from_registry(item) for item in self._request_list(deadline=deadline)
+            ]
         for session in sessions:
             session._client = self
         return tuple(sessions)
@@ -1347,7 +1359,7 @@ class Client:
         return message
 
     def close(self) -> None:
-        if not self._closed:
+        with self._headless_lock:
             with self._instances_lock:
                 headless = [
                     instance
@@ -1355,16 +1367,17 @@ class Client:
                     if not instance._closed and not instance._exited
                 ]
             for instance in headless:
-                with contextlib.suppress(Exception):
-                    instance.exit()
+                if not self._closed:
+                    with contextlib.suppress(Exception):
+                        instance.exit()
                 if not instance._closed:
                     instance._force_headless_cleanup()
-        # 先在锁内封闭 Client 并摘除活跃实例，避免并发 instance() 在关闭过程中重新绑定。
-        with self._bind_lock:
-            first = not self._closed
-            self._closed = True
-            instances = list(self._active.values())
-            self._active.clear()
+            # 先在锁内封闭 Client 并摘除活跃实例，避免并发 instance() 在关闭过程中重新绑定。
+            with self._bind_lock:
+                first = not self._closed
+                self._closed = True
+                instances = list(self._active.values())
+                self._active.clear()
         if first:
             # 关闭所有 Instance（含各自的数据连接与待释放引用）。
             for instance in instances:

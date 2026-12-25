@@ -283,12 +283,14 @@ def test_handshake_records_server_version() -> None:
                 "protocol": protocol.PROTOCOL_VERSION,
                 "session_id": "s_test",
                 "server_version": "0.1.0",
+                "runtime": "/tmp/skill-connect-runtime",
             }
         ]
     )
     client = Client._for_transport(transport, chunk=32768)
     client._handshake(transport)
     assert client.server_version == "0.1.0"
+    assert client._server_runtime == "/tmp/skill-connect-runtime"
     assert transport.sent[0]["inline"] == protocol.DEFAULT_INLINE_BUDGET
     assert transport.sent[0]["chunk"] == 32768
 

@@ -291,7 +291,7 @@ class Bridge:
     ) -> None:
         self.stdin = stdin
         self.stdout = stdout
-        self.runtime = runtime or default_runtime_dir()
+        self.runtime = Path(os.path.expanduser(str(runtime or default_runtime_dir())))
         self.session_id = protocol.new_session_id()
         self.bridge_id = "b_" + secrets.token_hex(6)
         self.inline = protocol.DEFAULT_INLINE_BUDGET
@@ -398,6 +398,7 @@ class Bridge:
                     "bridge_log": self.log.log_file,
                     "bridge_log_dir": self.log.log_dir,
                     "encoding": self.runs.encoding,
+                    "runtime": os.path.abspath(str(self.runtime)),
                 }
             )
             return True

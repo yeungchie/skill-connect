@@ -3,7 +3,11 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -66,7 +70,9 @@ def _write(path: Path, text: str) -> Path:
 
 
 def _patch_sessions(monkeypatch: pytest.MonkeyPatch, state: dict[str, list[SessionInfo]]) -> None:
-    monkeypatch.setattr(Client, "sessions", property(lambda self: tuple(state["items"])))
+    monkeypatch.setattr(
+        Client, "_sessions_until", lambda self, deadline=None: tuple(state["items"])
+    )
 
 
 def test_from_config_keeps_effective_profile_and_snapshot_headless_command(
@@ -238,6 +244,12 @@ def test_headless_rejects_missing_or_invalid_options(tmp_path: Path) -> None:
             client.headless("x {script}", log_code=1)  # type: ignore[arg-type]
         with pytest.raises(SkillConnectError, match="LocalClient runtime"):
             client.headless("x {script}", runtime=tmp_path / "other")
+        with pytest.raises(ValueError, match="runtime must not be empty"):
+            client.headless("x {script}", runtime="")
+        with pytest.raises(ValueError, match="log_dir must not be empty"):
+            client.headless("x {script}", log_dir="")
+        with pytest.raises(ValueError, match="cwd must not be empty"):
+            client.headless("x {script}", cwd="")
         with pytest.raises(ValueError, match="code"):
             client.headless("x {script}", code="AB")
     finally:
@@ -316,6 +328,7 @@ def test_remote_launcher_argv_and_result(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client = Client.host("eda-01")
+    client._server_runtime = "/run/user/1/skill-connect"
     calls: list[list[str]] = []
 
     def fake_run(
@@ -348,6 +361,7 @@ def test_remote_launcher_argv_and_result(
     assert launch.start_ticks == 99
     assert calls and calls[0][0] == "eda-01"
     assert "dbAccess -load {script}" in calls[0]
+    assert calls[0][-1] == "/run/user/1/skill-connect"
 
     client._server_home = "/opt/skill-connect-e2e-root"
     command = headless._remote_python_argv(client)
@@ -356,6 +370,45 @@ def test_remote_launcher_argv_and_result(
     default_command = headless._remote_python_argv(Client.host("eda-01"))
     assert default_command[:2] == ["sh", "-c"]
     assert "SKILL_CONNECT_TEST_SERVER_HOME" in default_command[2]
+
+
+def test_remote_headless_uses_bridge_runtime_when_omitted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = Client.host("eda-01")
+    client._server_runtime = "/srv/skill-connect/runtime"
+    state: dict[str, list[SessionInfo]] = {"items": []}
+    _patch_sessions(monkeypatch, state)
+    monkeypatch.setattr(Instance, "_load_official_functions", lambda self: ())
+    captured: dict[str, str] = {}
+
+    def fake_launch(
+        owner: Client,
+        template: str,
+        env_vars: dict[str, str],
+        cwd: str | None,
+        *,
+        timeout: float,
+    ) -> _FakeLaunch:
+        assert owner is client
+        captured.update(env_vars)
+        state["items"] = [
+            SessionInfo(
+                code=env_vars[headless.ENV_CODE],
+                label="headless",
+                pid=1,
+                ciw_alive=True,
+            )
+        ]
+        return _FakeLaunch()
+
+    monkeypatch.setattr(headless, "_launch_remote", fake_launch)
+    inst = client.headless("x {script}")
+    try:
+        assert captured[headless.ENV_RUNTIME] == "/srv/skill-connect/runtime"
+    finally:
+        inst.close()
+        client.close()
 
 
 def test_remote_headless_rejects_active_instance_before_launch(
@@ -478,3 +531,215 @@ def test_client_close_cascades_headless_instances(
     assert finished == [launch]
     assert inst._exited and inst._closed
     assert client._closed
+
+
+def test_build_environment_always_overrides_all_headless_keys() -> None:
+    default = headless._build_environment(
+        "ABCD2345",
+        label=None,
+        runtime=None,
+        log_dir=None,
+        log_level=None,
+        log_max_bytes=None,
+        log_code=None,
+    )
+    assert default == {
+        headless.ENV_CODE: "ABCD2345",
+        headless.ENV_LABEL: "",
+        headless.ENV_RUNTIME: "",
+        headless.ENV_LOG_DIR: "",
+        headless.ENV_LOG_LEVEL: "",
+        headless.ENV_LOG_MAX_BYTES: "",
+        headless.ENV_LOG_CODE: "",
+    }
+    explicit = headless._build_environment(
+        "ABCD2345",
+        label="lab",
+        runtime="/run/user/1",
+        log_dir="/tmp/logs",
+        log_level="debug",
+        log_max_bytes=4096,
+        log_code=False,
+    )
+    assert explicit == {
+        headless.ENV_CODE: "ABCD2345",
+        headless.ENV_LABEL: "lab",
+        headless.ENV_RUNTIME: "/run/user/1",
+        headless.ENV_LOG_DIR: "/tmp/logs",
+        headless.ENV_LOG_LEVEL: "debug",
+        headless.ENV_LOG_MAX_BYTES: "4096",
+        headless.ENV_LOG_CODE: "0",
+    }
+
+
+def test_local_launch_strips_inherited_headless_environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if os.name != "posix":
+        pytest.skip("local headless launcher uses /bin/sh")
+    script = tmp_path / "headless.il"
+    script.write_text("; fake\n", encoding="utf-8")
+    monkeypatch.setenv(headless.ENV_LABEL, "stale-label")
+    command = 'printf "%s\\n" "${SKILL_CONNECT_HEADLESS_LABEL-unset}"; exit 0; # {script}'
+    launch = headless._launch_local(
+        command,
+        script,
+        {headless.ENV_CODE: "ABCD2345"},
+        str(tmp_path),
+    )
+    client = Client.local(runtime=tmp_path)
+    try:
+        launch.proc.wait(timeout=5.0)
+        assert launch.read_log_tail(client).strip() == "unset"
+    finally:
+        launch.terminate(client)
+        launch.cleanup(client)
+        client.close()
+
+
+def test_local_wait_ciw_gone_polls_direct_child(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = Client.local()
+    instance = Instance(client, "ABCD2345")
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.05)"])
+    try:
+        instance._headless = SimpleNamespace(pid=proc.pid, proc=proc)
+        started = time.monotonic()
+        instance._wait_ciw_gone(proc.pid, started + 2.0, 2.0)
+        assert time.monotonic() - started < 1.5
+        assert proc.returncode is not None
+    finally:
+        instance._headless = None
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5.0)
+        instance.close()
+        client.close()
+
+
+def test_client_close_waits_for_inflight_headless_start(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = Client.local(runtime=tmp_path)
+    state: dict[str, list[SessionInfo]] = {"items": []}
+    _patch_sessions(monkeypatch, state)
+    monkeypatch.setattr(Instance, "_load_official_functions", lambda self: ())
+    launched = threading.Event()
+    release = threading.Event()
+
+    def fake_launch(
+        template: str,
+        script_path: Path,
+        env_vars: dict[str, str],
+        cwd: str | None,
+    ) -> _FakeLaunch:
+        launched.set()
+        assert release.wait(5.0)
+        state["items"] = [
+            SessionInfo(
+                code=env_vars[headless.ENV_CODE],
+                label="headless",
+                pid=1,
+                ciw_alive=True,
+            )
+        ]
+        return _FakeLaunch()
+
+    monkeypatch.setattr(headless, "_launch_local", fake_launch)
+    exits: list[Instance] = []
+
+    def fake_exit(self: Instance, timeout: float = 30.0) -> None:
+        exits.append(self)
+        self._exited = True
+        self.close()
+
+    monkeypatch.setattr(Instance, "exit", fake_exit)
+    result: dict[str, Any] = {}
+
+    def start() -> None:
+        try:
+            result["instance"] = client.headless("x {script}", startup_timeout=5.0)
+        except BaseException as exc:  # noqa: BLE001 - 测试线程需要带回真实异常
+            result["error"] = exc
+
+    start_thread = threading.Thread(target=start)
+    start_thread.start()
+    assert launched.wait(5.0)
+    closed = threading.Event()
+
+    def do_close() -> None:
+        client.close()
+        closed.set()
+
+    close_thread = threading.Thread(target=do_close)
+    close_thread.start()
+    time.sleep(0.05)
+    assert not closed.is_set()
+    release.set()
+    start_thread.join(5.0)
+    close_thread.join(5.0)
+    assert "error" not in result
+    assert closed.is_set()
+    assert exits == [result["instance"]]
+    assert result["instance"]._closed
+
+
+def test_sessions_until_forwards_deadline_to_remote_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = Client.host("eda-01")
+    seen: list[float | None] = []
+
+    def fake_request_list(*, timeout: float = 10.0, deadline: float | None = None) -> list[Any]:
+        seen.append(deadline)
+        return [{"instance_id": "ABCD2345", "label": "lab", "pid": 1, "ciw_pid": 1}]
+
+    monkeypatch.setattr(client, "_request_list", fake_request_list)
+    try:
+        sessions = client._sessions_until(123.0)
+        assert seen == [123.0]
+        assert [session.code for session in sessions] == ["ABCD2345"]
+        assert client.sessions[0].code == "ABCD2345"
+        assert seen == [123.0, None]
+    finally:
+        client.close()
+
+
+def test_wait_for_session_passes_deadline_and_maps_timeout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = Client.local(runtime=tmp_path)
+    launch = _FakeLaunch()
+    deadline = time.monotonic() + 0.05
+    seen: list[float | None] = []
+
+    def fake_sessions(self: Client, value: float | None = None) -> tuple[SessionInfo, ...]:
+        seen.append(value)
+        return ()
+
+    monkeypatch.setattr(Client, "_sessions_until", fake_sessions)
+    try:
+        with pytest.raises(SkillTimeout):
+            headless._wait_for_session(client, launch, "ABCD2345", deadline, 0.05)
+        assert seen
+        assert all(value == deadline for value in seen)
+
+        def timed_out(self: Client, value: float | None = None) -> tuple[SessionInfo, ...]:
+            time.sleep(0.02)
+            raise TransportError("timed out waiting for LIST_RESULT")
+
+        monkeypatch.setattr(Client, "_sessions_until", timed_out)
+        with pytest.raises(SkillTimeout):
+            headless._wait_for_session(
+                client,
+                _FakeLaunch(),
+                "ABCD2345",
+                time.monotonic() + 0.01,
+                0.01,
+            )
+    finally:
+        client.close()

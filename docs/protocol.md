@@ -468,8 +468,9 @@ Agent 的 HELLO 额外带 `runtime`、`transport`、`state`、`started_at`、`lo
 `log_dir`、`log_file`、`log_level`；Bridge 发给 Agent 的 HELLO 带
 `bridge_id`/`bridge_pid`/`bridge_log`/`bridge_log_dir`。HELLO_ACK 返回
 `agent_log`/`agent_log_dir`/`agent_pid`/`log_code`。
-Bridge 的 `HELLO_ACK` 还带 `encoding`，表示服务端默认文本编码，供 `Client.run()` 与
-`Client.open()` / `Instance.open()` 的文本模式使用。
+Bridge 的 `HELLO_ACK` 还带 `encoding`（服务端默认文本编码，供 `Client.run()` 与
+`Client.open()` / `Instance.open()` 的文本模式使用）和 `runtime`（Bridge 使用的
+绝对 runtime 路径，供远程 headless 在启动前校验 runtime 对齐）。
 
 `INLINE` 由 Agent 在 `HELLO` 后按会话下发，设置该会话的结果内联预算（4 KiB–(4 MiB - 64 KiB)）；
 未下发时用默认 256 KiB。预算只决定结果走 `RES_DATA` 还是 `RES_BEGIN` 分块，不影响正确性。

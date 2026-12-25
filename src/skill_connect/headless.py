@@ -17,11 +17,11 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from . import server_config
 from ._runtime import normalize_code
-from .errors import ClientClosed, SkillConnectError, SkillTimeout
+from .errors import ClientClosed, SkillConnectError, SkillTimeout, TransportError
 
 if TYPE_CHECKING:
     from .client import Client
@@ -29,13 +29,14 @@ if TYPE_CHECKING:
     from .result import SessionInfo
 
 HEADLESS_SCRIPT_NAME = "headless.il"
-ENV_CODE = "SKILL_CONNECT_HEADLESS_CODE"
-ENV_LABEL = "SKILL_CONNECT_HEADLESS_LABEL"
-ENV_RUNTIME = "SKILL_CONNECT_HEADLESS_RUNTIME"
-ENV_LOG_DIR = "SKILL_CONNECT_HEADLESS_LOG_DIR"
-ENV_LOG_LEVEL = "SKILL_CONNECT_HEADLESS_LOG_LEVEL"
-ENV_LOG_MAX_BYTES = "SKILL_CONNECT_HEADLESS_LOG_MAX_BYTES"
-ENV_LOG_CODE = "SKILL_CONNECT_HEADLESS_LOG_CODE"
+ENV_PREFIX = "SKILL_CONNECT_HEADLESS_"
+ENV_CODE = f"{ENV_PREFIX}CODE"
+ENV_LABEL = f"{ENV_PREFIX}LABEL"
+ENV_RUNTIME = f"{ENV_PREFIX}RUNTIME"
+ENV_LOG_DIR = f"{ENV_PREFIX}LOG_DIR"
+ENV_LOG_LEVEL = f"{ENV_PREFIX}LOG_LEVEL"
+ENV_LOG_MAX_BYTES = f"{ENV_PREFIX}LOG_MAX_BYTES"
+ENV_LOG_CODE = f"{ENV_PREFIX}LOG_CODE"
 
 _CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 _CODE_PATTERN = re.compile(r"^[A-Za-z0-9]{4,16}$")
@@ -51,6 +52,7 @@ template = sys.argv[1]
 extra_env = json.loads(sys.argv[2])
 cwd = sys.argv[3] or None
 server_home = sys.argv[4] or os.environ.get("SKILL_CONNECT_TEST_SERVER_HOME") or ""
+server_runtime = sys.argv[5] if len(sys.argv) > 5 else ""
 if server_home:
     script_path = os.path.join(server_home, "server", "skill", "headless.il")
 else:
@@ -61,13 +63,26 @@ if not os.path.isfile(script_path):
     )
 rendered = template.replace("{script}", shlex.quote(script_path))
 env = os.environ.copy()
+for key in list(env):
+    if key.startswith("SKILL_CONNECT_HEADLESS_"):
+        del env[key]
 for key, value in extra_env.items():
     env[str(key)] = str(value)
+requested_runtime = env.get("SKILL_CONNECT_HEADLESS_RUNTIME", "")
+if requested_runtime and server_runtime:
+    candidate = os.path.expanduser(requested_runtime)
+    if not os.path.isabs(candidate):
+        candidate = os.path.join(cwd or os.getcwd(), candidate)
+    if os.path.realpath(candidate) != os.path.realpath(server_runtime):
+        raise SystemExit(
+            "headless runtime %s does not match bridge runtime %s; "
+            "omit runtime or use the same path" % (requested_runtime, server_runtime)
+        )
 log_dir = tempfile.mkdtemp(prefix="skill-connect-headless-")
-os.chmod(log_dir, 0o700)
-log_path = os.path.join(log_dir, "headless.log")
-fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
 try:
+    os.chmod(log_dir, 0o700)
+    log_path = os.path.join(log_dir, "headless.log")
+    fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     log = os.fdopen(fd, "ab", buffering=0)
     try:
         proc = subprocess.Popen(
@@ -81,12 +96,18 @@ try:
             close_fds=True,
         )
     finally:
-        log.close()
+        try:
+            log.close()
+        except OSError:
+            pass
+except OSError as exc:
+    shutil.rmtree(log_dir, ignore_errors=True)
+    raise SystemExit("cannot start headless process: %s" % exc) from None
 except BaseException:
     shutil.rmtree(log_dir, ignore_errors=True)
     raise
 try:
-    text = open("/proc/%d/stat" % proc.pid, encoding="ascii").read()
+    text = open("/proc/%d/stat" % proc.pid, encoding="ascii", errors="replace").read()
     ticks = int(text.rsplit(")", 1)[1].split()[19])
 except Exception:
     ticks = None
@@ -113,30 +134,49 @@ grace = float(sys.argv[3])
 expected = sys.argv[4]
 expected = int(expected) if expected else None
 
-def leader_state():
+def stat_info(process_id):
     try:
-        text = open("/proc/%d/stat" % pid, encoding="ascii").read()
+        text = open("/proc/%d/stat" % process_id, encoding="ascii", errors="replace").read()
     except OSError:
         return None
-    tail = text.rsplit(")", 1)[1].split()
-    return tail[0], int(tail[19])
+    try:
+        tail = text.rsplit(")", 1)[1].split()
+        return tail[0], int(tail[2]), int(tail[19])
+    except (IndexError, ValueError):
+        return None
+
+def group_has_live_process():
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+    for name in names:
+        if not name.isdigit():
+            continue
+        info = stat_info(int(name))
+        if info is None:
+            continue
+        state, process_group, _ = info
+        if process_group == pgid and state not in ("Z", "X", "x"):
+            return True
+    return False
 
 def target_alive():
-    info = leader_state()
+    info = stat_info(pid)
     if info is not None:
-        state, ticks = info
-        if state == "Z":
-            return False
+        state, _, ticks = info
         if expected is not None and ticks != expected:
             return False
-        return True
-    try:
-        os.killpg(pgid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+        if state not in ("Z", "X", "x"):
+            return True
+    # 组长先退出时，同进程组里可能仍有子进程；按 pgrp 继续查真实存活成员。
+    return group_has_live_process()
 
 if target_alive():
     try:
@@ -231,24 +271,30 @@ class _RemoteHeadlessProcess:
     log_dir: str
 
     def alive(self, client: Client) -> bool:
-        result = client.run(
-            [
-                "sh",
-                "-c",
-                'if [ -r "/proc/$1/stat" ]; then cat "/proc/$1/stat"; fi',
-                "skill-connect-headless",
-                str(self.pid),
-            ],
-            text=True,
-            timeout=5.0,
-        )
+        try:
+            result = client.run(
+                [
+                    "sh",
+                    "-c",
+                    'if [ -r "/proc/$1/stat" ]; then\n'
+                    '    IFS= read -r line < "/proc/$1/stat" || exit 0\n'
+                    '    printf "%s\\n" "${line##*) }"\n'
+                    "fi",
+                    "skill-connect-headless",
+                    str(self.pid),
+                ],
+                text=True,
+                timeout=5.0,
+            )
+        except subprocess.TimeoutExpired:
+            # 探活结果未知时不能判死，交给调用方的启动/清理 deadline 决定。
+            return True
         if result.returncode != 0 or not result.stdout.strip():
             return False
-        text = result.stdout.strip()
+        fields = result.stdout.strip().split()
         try:
-            tail = text.rsplit(")", 1)[1].split()
-            state = tail[0]
-            ticks = int(tail[19])
+            state = fields[0]
+            ticks = int(fields[19])
         except (IndexError, ValueError):
             return False
         if state == "Z":
@@ -336,6 +382,8 @@ def _optional_path(value: Any, name: str) -> str | None:
         raise TypeError(f"{name} must be a path or None") from exc
     if isinstance(result, bytes):
         raise TypeError(f"{name} must be a path or None")
+    if not result:
+        raise ValueError(f"{name} must not be empty")
     return result
 
 
@@ -407,20 +455,16 @@ def _build_environment(
     log_max_bytes: int | None,
     log_code: bool | None,
 ) -> dict[str, str]:
-    env: dict[str, str] = {ENV_CODE: code}
-    if label:
-        env[ENV_LABEL] = label
-    if runtime is not None:
-        env[ENV_RUNTIME] = runtime
-    if log_dir is not None:
-        env[ENV_LOG_DIR] = log_dir
-    if log_level is not None:
-        env[ENV_LOG_LEVEL] = log_level
-    if log_max_bytes is not None:
-        env[ENV_LOG_MAX_BYTES] = str(log_max_bytes)
-    if log_code is not None:
-        env[ENV_LOG_CODE] = "1" if log_code else "0"
-    return env
+    # 七个键始终写入：省略的可选参数用空串覆盖继承环境，避免被外层同名变量误开启。
+    return {
+        ENV_CODE: code,
+        ENV_LABEL: label or "",
+        ENV_RUNTIME: runtime or "",
+        ENV_LOG_DIR: log_dir or "",
+        ENV_LOG_LEVEL: log_level or "",
+        ENV_LOG_MAX_BYTES: "" if log_max_bytes is None else str(log_max_bytes),
+        ENV_LOG_CODE: "" if log_code is None else ("1" if log_code else "0"),
+    }
 
 
 def _local_script_path() -> Path:
@@ -450,13 +494,13 @@ def _launch_local(
         )
     rendered = template.replace("{script}", shlex.quote(str(script_path)))
     log_dir = Path(tempfile.mkdtemp(prefix="skill-connect-headless-"))
-    with contextlib.suppress(OSError):
-        log_dir.chmod(0o700)
     log_path = log_dir / "headless.log"
-    env = os.environ.copy()
+    env = {key: value for key, value in os.environ.items() if not key.startswith(ENV_PREFIX)}
     env.update(env_vars)
-    fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
+        with contextlib.suppress(OSError):
+            log_dir.chmod(0o700)
+        fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         log = os.fdopen(fd, "ab", buffering=0)
         try:
             proc = subprocess.Popen(
@@ -470,7 +514,8 @@ def _launch_local(
                 close_fds=True,
             )
         finally:
-            log.close()
+            with contextlib.suppress(OSError):
+                log.close()
     except OSError as exc:
         shutil.rmtree(log_dir, ignore_errors=True)
         raise SkillConnectError(f"cannot start headless process: {exc}") from exc
@@ -500,6 +545,7 @@ def _launch_remote(
         json.dumps(env_vars),
         cwd or "",
         server_home,
+        client._server_runtime or "",
     ]
     try:
         result = _run_remote_python(client, _REMOTE_LAUNCH_SCRIPT, *args, timeout=timeout)
@@ -547,6 +593,37 @@ def _format_launch_failure(
     return "\n".join(lines)
 
 
+def _launch_alive(client: Client, launch: Any) -> bool:
+    try:
+        return bool(launch.alive(client))
+    except subprocess.TimeoutExpired:
+        # 探活超时只说明结果未知，不能据此判死；由上层 deadline 决定后续动作。
+        return True
+
+
+def _expire_startup(
+    client: Client,
+    launch: Any,
+    code: str,
+    timeout: float,
+) -> NoReturn:
+    if not _launch_alive(client, launch):
+        raise SkillConnectError(
+            _format_launch_failure(
+                client,
+                launch,
+                f"headless process exited before instance {code} became ready",
+            )
+        )
+    raise SkillTimeout(
+        _format_launch_failure(
+            client,
+            launch,
+            f"headless instance {code} did not become ready within {timeout:g}s",
+        )
+    )
+
+
 def _wait_for_session(
     client: Client,
     launch: Any,
@@ -556,30 +633,41 @@ def _wait_for_session(
 ) -> SessionInfo:
     next_liveness = 0.0
     while True:
-        sessions = client.sessions
+        now = time.monotonic()
+        if deadline - now <= 0:
+            _expire_startup(client, launch, code, timeout)
+        try:
+            sessions = client._sessions_until(deadline)
+        except TransportError as exc:
+            if time.monotonic() >= deadline and "timed out" in str(exc).lower():
+                raise SkillTimeout(
+                    _format_launch_failure(
+                        client,
+                        launch,
+                        f"headless instance {code} did not become ready within {timeout:g}s",
+                    )
+                ) from exc
+            raise
+        now = time.monotonic()
         for session in sessions:
             if session.code == code:
-                return session
-        now = time.monotonic()
+                if now <= deadline:
+                    return session
+                _expire_startup(client, launch, code, timeout)
+        if now >= deadline:
+            _expire_startup(client, launch, code, timeout)
         if now >= next_liveness:
-            if not launch.alive(client):
+            if not _launch_alive(client, launch):
                 message = _format_launch_failure(
                     client,
                     launch,
                     f"headless process exited before instance {code} became ready",
                 )
-                _terminate_silently(client, launch)
                 raise SkillConnectError(message)
             next_liveness = now + _LIVENESS_INTERVAL
         remaining = deadline - now
         if remaining <= 0:
-            message = _format_launch_failure(
-                client,
-                launch,
-                f"headless instance {code} did not become ready within {timeout:g}s",
-            )
-            _terminate_silently(client, launch)
-            raise SkillTimeout(message)
+            _expire_startup(client, launch, code, timeout)
         time.sleep(min(_POLL_INTERVAL, remaining))
 
 
@@ -602,23 +690,20 @@ def _bind_headless(
         return instance
 
 
-def start_headless(
+def _start_headless_locked(
     client: Client,
-    command: str | None = None,
+    command: str | None,
     *,
-    code: str | None = None,
-    label: str | None = None,
-    runtime: str | os.PathLike[str] | None = None,
-    log_dir: str | os.PathLike[str] | None = None,
-    log_level: str | None = None,
-    log_max_bytes: int | None = None,
-    log_code: bool | None = None,
-    cwd: str | os.PathLike[str] | None = None,
-    startup_timeout: float = 60.0,
+    code: str | None,
+    label: str | None,
+    runtime: str | os.PathLike[str] | None,
+    log_dir: str | os.PathLike[str] | None,
+    log_level: str | None,
+    log_max_bytes: int | None,
+    log_code: bool | None,
+    cwd: str | os.PathLike[str] | None,
+    timeout: float,
 ) -> Instance:
-    timeout = _validate_startup_timeout(startup_timeout)
-    if client._closed:
-        raise ClientClosed("client is closed")
     template = _resolve_command(client, command)
     label_value = _optional_str(label, "label")
     if label_value == "":
@@ -635,6 +720,9 @@ def start_headless(
 
     code_value = _validate_code(code) if code is not None else None
     sessions = client.sessions
+    if not client.is_local and runtime_value is None:
+        # Bridge 的 runtime 可能来自 CLI、相对路径或配置；对齐实际值才能被同一 Bridge 发现。
+        runtime_value = client._server_runtime
     existing_codes = {session.code for session in sessions}
     if code_value is None:
         code_value = _generate_code(existing_codes)
@@ -669,7 +757,7 @@ def start_headless(
             template,
             env_vars,
             cwd_value,
-            timeout=min(15.0, remaining),
+            timeout=remaining,
         )
     try:
         session = _wait_for_session(client, launch, code_value, deadline, timeout)
@@ -677,6 +765,39 @@ def start_headless(
     except BaseException:
         _terminate_silently(client, launch)
         raise
+
+
+def start_headless(
+    client: Client,
+    command: str | None = None,
+    *,
+    code: str | None = None,
+    label: str | None = None,
+    runtime: str | os.PathLike[str] | None = None,
+    log_dir: str | os.PathLike[str] | None = None,
+    log_level: str | None = None,
+    log_max_bytes: int | None = None,
+    log_code: bool | None = None,
+    cwd: str | os.PathLike[str] | None = None,
+    startup_timeout: float = 60.0,
+) -> Instance:
+    timeout = _validate_startup_timeout(startup_timeout)
+    with client._headless_lock:
+        if client._closed:
+            raise ClientClosed("client is closed")
+        return _start_headless_locked(
+            client,
+            command,
+            code=code,
+            label=label,
+            runtime=runtime,
+            log_dir=log_dir,
+            log_level=log_level,
+            log_max_bytes=log_max_bytes,
+            log_code=log_code,
+            cwd=cwd,
+            timeout=timeout,
+        )
 
 
 def finish_headless_exit(client: Client, launch: Any) -> None:

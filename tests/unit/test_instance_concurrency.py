@@ -3,6 +3,7 @@ from __future__ import annotations
 import queue
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -656,6 +657,31 @@ def test_remote_instance_exit_cleans_instance_but_keeps_client() -> None:
         ]
         with pytest.raises(SessionGone):
             instance.exec("1")
+    finally:
+        client.close()
+
+
+def test_remote_wait_ciw_gone_checks_zombie_state(monkeypatch) -> None:
+    transport = GateTransport()
+    client = Client._for_transport(transport)
+    instance = Instance(client, "AAAA0001")
+    calls: list[tuple[list[str], float]] = []
+
+    def fake_run(args: list[str], *, timeout: float) -> SimpleNamespace:
+        calls.append((args, timeout))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(client, "run", fake_run)
+    try:
+        instance._wait_ciw_gone(12345, time.monotonic() + 1.0, 1.0)
+        assert len(calls) == 1
+        argv, timeout = calls[0]
+        assert argv[:2] == ["sh", "-c"]
+        assert "/proc/$1/stat" in argv[2]
+        assert "state=${rest%% *}" in argv[2]
+        assert '= "Z" ]' in argv[2]
+        assert argv[-1] == "12345"
+        assert timeout > 0
     finally:
         client.close()
 

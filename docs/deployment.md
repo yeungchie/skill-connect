@@ -97,6 +97,7 @@ checkout `assets/skill/load.il` 的绝对路径。因此 `load()` 哪份 checkou
 `code`、`label`、`runtime`、`logDir`、`logLevel`、`logMaxBytes`、`logCode`，调用
 `ycSkillConnect::Start(...)` 与 `ycSkillConnect::Serve()`。`dbAccess -load` 不读
 `.cdsinit`，`virtuoso -nograph` 可能会读，因此固定脚本按命名空间按需加载，不重复加载。
+升级已有安装后需重新执行一次 `install` 生成该脚本。
 
 ## config.toml
 

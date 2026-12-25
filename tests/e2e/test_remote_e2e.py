@@ -3,6 +3,7 @@ import json
 import posixpath
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 import threading
@@ -258,6 +259,41 @@ def test_remote_headless_start_failure_reports_log_tail(
     assert "headless process exited before" in message
     assert "headless-boom" in message
     assert "log:" in message
+
+
+def test_remote_headless_rejects_runtime_outside_bridge(
+    e2e_harness: Harness,
+    remote_client: Client,
+):
+    with pytest.raises(SkillConnectError, match="does not match bridge runtime"):
+        remote_client.headless(
+            "dbAccess -load {script}",
+            runtime=e2e_harness.root + "-other-runtime",
+        )
+
+
+def test_remote_headless_start_timeout_terminates_process_group(
+    e2e_harness: Harness,
+    remote_client: Client,
+):
+    suffix = secrets.token_hex(3)
+    pid_path = posixpath.join(e2e_harness.root, f"headless-timeout-{suffix}.pid")
+    command = (
+        "p1=$$; sleep 30 & p2=$!; "
+        f'printf \'%s\\n%s\\n\' "$p1" "$p2" > {shlex.quote(pid_path)}; '
+        'wait "$p2"; # {script}'
+    )
+    with pytest.raises(SkillTimeout, match="did not become ready"):
+        remote_client.headless(command, startup_timeout=0.5)
+    read = e2e_harness.control.run(["cat", pid_path], text=True, timeout=5.0)
+    assert read.returncode == 0, read.stderr
+    pids = [int(line) for line in read.stdout.splitlines() if line.strip()]
+    assert len(pids) == 2
+    for pid in pids:
+        deadline = time.monotonic() + 5.0
+        while e2e_harness.pid_alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not e2e_harness.pid_alive(pid)
 
 
 def test_remote_instance_exit_after_external_stop(

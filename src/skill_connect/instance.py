@@ -643,21 +643,46 @@ class Instance:
 
     def _wait_ciw_gone(self, pid: int, deadline: float, timeout: float) -> None:
         if self.client.is_local:
-            while process_alive(pid) is not False:
+            launch = self._headless
+            direct_proc = (
+                getattr(launch, "proc", None)
+                if launch is not None and getattr(launch, "pid", None) == pid
+                else None
+            )
+            while True:
+                # /bin/sh -c 可能直接 exec 命令，使 CIW 就是这个 Popen 子进程；
+                # poll 会回收僵尸，避免它在 /proc 中一直存在而被 process_alive 当作存活。
+                if direct_proc is not None and direct_proc.poll() is not None:
+                    return
+                if process_alive(pid) is False:
+                    return
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise SkillTimeout(f"instance {self.display} did not exit within {timeout:g}s")
                 time.sleep(min(0.05, remaining))
-            return
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise SkillTimeout(f"instance {self.display} did not exit within {timeout:g}s")
         # 服务端固定 Linux：用 /proc 等待 CIW 真正消失，Client.run 复用现有 SSH/Bridge。
-        script = f"while test -d /proc/{pid}; do sleep 0.05; done"
+        script = (
+            "while [ -r /proc/$1/stat ]; do\n"
+            "    IFS= read -r line < /proc/$1/stat || break\n"
+            "    rest=${line##*) }\n"
+            "    state=${rest%% *}\n"
+            '    [ "$state" = "Z" ] && break\n'
+            "    sleep 0.05\n"
+            "done"
+        )
         try:
-            self.client.run(["sh", "-c", script], timeout=remaining)
+            result = self.client.run(
+                ["sh", "-c", script, "skill-connect-wait", str(pid)],
+                timeout=remaining,
+            )
         except subprocess.TimeoutExpired as exc:
             raise SkillTimeout(f"instance {self.display} did not exit within {timeout:g}s") from exc
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout or "").strip()
+            raise SkillConnectError(f"failed to confirm instance exit: {detail or 'unknown error'}")
 
     def close(self) -> None:
         """释放该 Instance 独占的数据连接与待释放引用。
