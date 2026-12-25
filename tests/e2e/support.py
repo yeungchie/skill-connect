@@ -24,7 +24,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ENV_FILE = PROJECT_ROOT / ".env"
 
 _KEY_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_REMOTE_PYTHON_SHIM = 'exec sh "$HOME/.skill-connect/server/run-python.sh" "$@"'
+_REMOTE_PYTHON_SHIM = 'exec "$HOME/.skill-connect/server/run-python.sh" "$@"'
 
 
 class E2EConfigError(RuntimeError):
@@ -265,7 +265,8 @@ class E2EConfig:
         assignments = " ".join(
             f"{key}={shlex.quote(str(value))}" for key, value in environment.items()
         )
-        return f"{assignments} {PRODUCT_REMOTE_COMMAND}"
+        # 用 env 传变量，避免依赖远端登录 shell 支持 POSIX 前置赋值语法。
+        return f"env {assignments} {PRODUCT_REMOTE_COMMAND}"
 
     def make_client(
         self,

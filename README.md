@@ -24,7 +24,8 @@ python -m skill_connect.server install
 
 `install` 会把执行 install 的当前 Python 解释器与 `sys.path` 固化到
 `server/run-python.sh`，因此请在希望服务端长期使用的环境（venv、uv tool 或系统
-Python）中运行；`run-python.sh` 选定的环境可以直接 `import skill_connect`。
+Python）中运行；入口会清理继承的 Python 环境变量、启用 `PYTHONSAFEPATH=1`，
+并让选定的环境可以直接 `import skill_connect`。
 `skill-connect-server install ...` 与 `python -m skill_connect.server install ...`
 等价。
 
@@ -255,7 +256,9 @@ cfg["count"] = 3
 `RunPython` / `RunPythonCode` 都通过 `ycSubProcess::CreateJob` 启动并开启 verbose，
 返回已启动的 `AsyncJob`；输出实时打印到 CIW，同时保留在任务的输出流中，可用
 `await()`、`wait()`、`kill()` 等控制。每次调用都是独立进程，不保留 Python 状态；
-`run-python.sh` 已带入安装时的解释器与 `sys.path`，脚本可以直接 `import skill_connect`。
+`run-python.sh` 会带入安装时的解释器与 `sys.path` 快照、清理继承的 Python 环境变量
+并启用 `PYTHONSAFEPATH=1`，脚本可以直接 `import skill_connect`；Python 3.11+ 下
+不再隐式把脚本所在目录加入 `sys.path`。
 
 ## 实例失联
 

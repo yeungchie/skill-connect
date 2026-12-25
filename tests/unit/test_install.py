@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -15,26 +16,37 @@ from skill_connect.server import (
 )
 
 
+def _unset_names(text: str) -> set:
+    names = set()
+    for line in text.splitlines():
+        if line.startswith("unset "):
+            names.update(line.split()[1:])
+    return names
+
+
 def test_entrypoint_writes_interpreter_and_group_read() -> None:
     executable = "/home/u/.local/share/uv/python/cpython-3.12/bin/python3.12"
     text = _entrypoint_text(executable, ["/home/u/src"], group_read=True)
     assert f"# interpreter: {executable}" in text
     assert "export SKILL_CONNECT_LOG_GROUP_READ=1" in text
+    assert "export PYTHONSAFEPATH=1" in text
     assert "export PYTHONDONTWRITEBYTECODE=1" in text
     assert f'exec {executable} "$@"' in text
 
 
-def test_entrypoint_captures_python_path_and_preserves_existing() -> None:
+def test_entrypoint_captures_python_path_without_inheriting_existing() -> None:
     text = _entrypoint_text("/opt/python3.12", ["/home/u/pkg one", "/opt/site"], group_read=True)
-    assert "PYTHONPATH='/home/u/pkg one:/opt/site'${PYTHONPATH:+:$PYTHONPATH}" in text
+    assert "PYTHONPATH='/home/u/pkg one:/opt/site'" in text
+    assert "${PYTHONPATH" not in text
     assert "export PYTHONPATH" in text
+    assert "PYTHONPATH" in _unset_names(text)
 
 
 def test_entrypoint_disables_bytecode_cache_by_default() -> None:
     text = _entrypoint_text("/opt/python3.12", ["/opt/site"], group_read=True)
     assert "# bytecode cache: disabled" in text
     assert "export PYTHONDONTWRITEBYTECODE=1" in text
-    assert "unset PYTHONDONTWRITEBYTECODE" not in text
+    assert "PYTHONDONTWRITEBYTECODE" in _unset_names(text)
 
 
 def test_entrypoint_can_allow_bytecode_cache() -> None:
@@ -45,8 +57,29 @@ def test_entrypoint_can_allow_bytecode_cache() -> None:
         bytecode_cache=True,
     )
     assert "# bytecode cache: enabled" in text
-    assert "unset PYTHONDONTWRITEBYTECODE" in text
+    assert "PYTHONDONTWRITEBYTECODE" in _unset_names(text)
     assert "export PYTHONDONTWRITEBYTECODE=1" not in text
+
+
+def test_entrypoint_clears_inherited_python_environment_only() -> None:
+    text = _entrypoint_text("/opt/python3.12", ["/opt/site"], group_read=True)
+    unset = _unset_names(text)
+    for name in (
+        "PYTHONHOME",
+        "PYTHONPATH",
+        "PYTHONSAFEPATH",
+        "PYTHONSTARTUP",
+        "PYTHONUSERBASE",
+        "PYTHONNOUSERSITE",
+        "PYTHONOPTIMIZE",
+        "PYTHONIOENCODING",
+        "PYTHONUTF8",
+        "PYTHONDEVMODE",
+        "PYTHONDONTWRITEBYTECODE",
+    ):
+        assert name in unset
+    for name in ("HOME", "PATH", "LANG", "USER", "SKILL_CONNECT_RUNTIME_DIR"):
+        assert name not in unset
 
 
 def test_entrypoint_supports_group_read_disabled() -> None:
@@ -186,8 +219,8 @@ def test_install_ssh_hardening_hint_uses_run_python(
     assert install_module.main(["install", "--print-ssh-hardening"]) == 0
     output = capsys.readouterr().out
     assert (
-        'command="PYTHONSAFEPATH=1 sh /home/virtuoso-user/.skill-connect/server/run-python.sh '
-        '-m skill_connect.bridge"' in output
+        'command="/home/virtuoso-user/.skill-connect/server/run-python.sh '
+        '-m skill_connect.bridge",no-pty,no-port-forwarding <public-key>' in output
     )
     assert "run-bridge.sh" not in output
 
@@ -276,6 +309,7 @@ def test_install_creates_entrypoint_skill_loader_and_config(
     assert entrypoint.is_file()
     text = entrypoint.read_text(encoding="utf-8")
     assert f'exec {sys.executable} "$@"' in text
+    assert "export PYTHONSAFEPATH=1" in text
     assert "export PYTHONDONTWRITEBYTECODE=1" in text
     assert "export PYTHONPATH" in text
     assert (server / "config.toml").is_file()
@@ -343,6 +377,14 @@ def test_generated_entrypoint_imports_skill_connect_and_snapshot_paths(
     extra = tmp_path / "extra"
     extra.mkdir()
     (extra / "snapshot_probe.py").write_text("VALUE = 42\n", encoding="utf-8")
+    polluted = tmp_path / "polluted"
+    polluted.mkdir()
+    (polluted / "skill_connect.py").write_text(
+        "raise RuntimeError('polluted skill_connect shadowed real package')\n",
+        encoding="utf-8",
+    )
+    workdir = tmp_path / "workdir"
+    workdir.mkdir()
     monkeypatch.syspath_prepend(str(extra))
     prefix = tmp_path / ".skill-connect"
     monkeypatch.setattr(install_module, "_install_prefix", lambda: prefix)
@@ -353,19 +395,42 @@ def test_generated_entrypoint_imports_skill_connect_and_snapshot_paths(
             str(entrypoint),
             "-c",
             (
-                "import json, skill_connect, snapshot_probe; "
-                "print(json.dumps({'module': skill_connect.__file__, "
-                "'value': snapshot_probe.VALUE}))"
+                "import json, os, sys, skill_connect, snapshot_probe; "
+                "print(json.dumps({"
+                "'module': skill_connect.__file__, "
+                "'value': snapshot_probe.VALUE, "
+                "'safe_path': os.environ.get('PYTHONSAFEPATH'), "
+                "'pythonpath': os.environ.get('PYTHONPATH'), "
+                "'no_bytecode': os.environ.get('PYTHONDONTWRITEBYTECODE'), "
+                "'runtime': os.environ.get('SKILL_CONNECT_RUNTIME_DIR'), "
+                "'cwd_in_path': os.getcwd() in sys.path or '' in sys.path, "
+                "'version': list(sys.version_info[:2])}))"
             ),
         ],
         capture_output=True,
         text=True,
-        env={"PATH": os.environ.get("PATH", "")},
+        cwd=workdir,
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "PYTHONHOME": "/nonexistent-python-home",
+            "PYTHONPATH": str(polluted),
+            "PYTHONSAFEPATH": "",
+            "PYTHONDONTWRITEBYTECODE": "",
+            "SKILL_CONNECT_RUNTIME_DIR": "keep-me",
+        },
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
-    assert '"value": 42' in completed.stdout
-    assert "skill_connect" in completed.stdout
+    payload = json.loads(completed.stdout)
+    assert payload["value"] == 42
+    assert Path(payload["module"]).resolve() == Path(install_module.__file__).resolve()
+    assert "polluted" not in payload["module"]
+    assert payload["safe_path"] == "1"
+    assert str(polluted) not in payload["pythonpath"]
+    assert payload["no_bytecode"] == "1"
+    assert payload["runtime"] == "keep-me"
+    if tuple(payload["version"]) >= (3, 11):
+        assert payload["cwd_in_path"] is False
 
 
 @pytest.mark.skipif(os.name == "nt", reason="server-side symlinks are Linux-only")

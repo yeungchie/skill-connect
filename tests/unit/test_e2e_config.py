@@ -121,6 +121,7 @@ def test_build_remote_command_quotes_environment_values(tmp_path, monkeypatch):
         runtime="/tmp/e2e runtime",
         log_dir="/tmp/e2e logs",
     )
+    assert command.startswith("env ")
     assert "SKILL_CONNECT_RUNTIME_DIR='/tmp/e2e runtime'" in command
     assert "SKILL_CONNECT_LOG_DIR='/tmp/e2e logs'" in command
-    assert "run-python.sh -m skill_connect.bridge" in command
+    assert '"$HOME/.skill-connect/server/run-python.sh" -m skill_connect.bridge' in command

@@ -34,7 +34,7 @@ procedure(RunPython(t_path "t")  ; -> AsyncJob
     )
     let((t_command g_job)
         t_command = lsprintf(
-            "sh %s %s"
+            "%s %s"
             ycPathLib::ShellQuote(Executable())
             ycPathLib::ShellQuote(_AbsPath(t_path))
         )
@@ -64,7 +64,7 @@ procedure(RunPythonCode(t_code "t")  ; -> AsyncJob
         t_literal = ycString::Escape(t_code ?quote t)
         t_body = lsprintf("exec(%s)" t_literal)
         t_command = lsprintf(
-            "sh %s - <<'%s'\n%s\n%s\n"
+            "%s - <<'%s'\n%s\n%s\n"
             ycPathLib::ShellQuote(Executable())
             t_eof
             t_body

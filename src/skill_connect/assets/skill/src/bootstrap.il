@@ -226,7 +226,7 @@ procedure(_Start(l_args "l")  ; -> AsyncJob
     ; 启动 Agent；已有活动任务时先终止旧 Agent。
     ;
     ; **参数**
-    ;   l_args  (list) - 完整命令参数列表（sh、脚本路径及 Agent 参数）
+    ;   l_args  (list) - 完整命令参数列表（脚本路径及 Agent 参数）
     ;
     ; **返回**
     ;   (AsyncJob) - 已启动的 Agent 任务
@@ -297,10 +297,7 @@ procedure(Start(\@key (label nil) (code nil) (transport nil) (runtime nil) (logD
                 error("ycSkillConnect::Start: code must be 4-16 letters or digits (hyphens allowed)")
             )
         )
-        args = tconc(nil "env")
-        args = tconc(args "PYTHONSAFEPATH=1")
-        args = tconc(args "sh")
-        args = tconc(args Executable())
+        args = tconc(nil Executable())
         args = tconc(args "-m")
         args = tconc(args "skill_connect.agent")
         args = tconc(args "--ciw-pid")

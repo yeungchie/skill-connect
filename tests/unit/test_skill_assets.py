@@ -352,6 +352,15 @@ def test_start_uses_run_python_launcher():
     assert "SKILL_CONNECT_AGENT_SCRIPT" not in text
     assert '"skill_connect.agent"' in text
     assert "Executable()" in text
+    assert '"PYTHONSAFEPATH=1"' not in text
+    assert 'args = tconc(nil "env")' not in text
+    assert 'args = tconc(args "sh")' not in text
+
+
+def test_skill_python_runner_invokes_entrypoint_directly():
+    text = (SRC / "python.il").read_text(encoding="utf-8")
+    assert "ShellQuote(Executable())" in text
+    assert '"sh %s' not in text
 
 
 def test_bash_shims_asset_is_removed():

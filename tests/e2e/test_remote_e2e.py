@@ -668,7 +668,7 @@ def test_remote_client_run(
             [
                 "sh",
                 "-c",
-                'exec sh "$HOME/.skill-connect/server/run-python.sh" '
+                'exec "$HOME/.skill-connect/server/run-python.sh" '
                 '-c "import sys; sys.stdout.buffer.write(bytes((0, 1, 255)))"',
             ]
         )
