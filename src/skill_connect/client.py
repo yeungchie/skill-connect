@@ -46,8 +46,8 @@ if TYPE_CHECKING:
 class Client:
     """连接到一个 SSH 目标或本机 runtime。
 
-    对外只提供 ``Client.local()`` / ``Client.host()`` 两个构造入口，
-    避免用户直接组合互斥参数。远程 Client 创建时不建连，
+    对外通过 ``Client.local()`` / ``Client.host()`` / ``Client.from_config()``
+    构造，避免用户直接组合互斥参数。远程 Client 创建时不建连，
     首次远程操作或 ``check_connection()`` 时建立唯一连接。
     """
 
@@ -129,6 +129,8 @@ class Client:
         self._server_encoding: str | None = None
         self._closed = False
         self._version_warned = False
+        # from_config() 保存的原始配置快照，不随显式参数或磁盘修改变化。
+        self._config: dict[str, Any] | None = None
         self.trace: Callable[[dict[str, Any]], None] | None = None
 
     @classmethod
@@ -147,6 +149,18 @@ class Client:
             inline=inline,
             chunk=chunk,
         )
+
+    @classmethod
+    def from_config(
+        cls,
+        path: str | os.PathLike[str] | None = None,
+        *,
+        profile: str | None = None,
+    ) -> LocalClient | RemoteClient:
+        """从本地 skill-connect.toml 构造客户端；构造时不建立连接。"""
+        from .client_config import load_client
+
+        return load_client(path, profile=profile)
 
     @classmethod
     def host(

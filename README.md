@@ -106,6 +106,25 @@ skill-connect config profile use lab
 skill-connect init . --local
 ```
 
+Python 端也可以直接复用这份配置：
+
+```python
+from skill_connect import Client
+
+with Client.from_config() as client:
+    for session in client.sessions:
+        print(session.code, session.label)
+
+with Client.from_config("path/to/skill-connect.toml", profile="lab") as client:
+    client.check_connection()
+```
+
+`Client.from_config(path=None, *, profile=None)` 的路径优先级为：显式 `path` >
+`SKILL_CONNECT_CONFIG` > 从当前目录逐级向上查找 `skill-connect.toml`。
+`profile` 只覆盖本次连接选择的档案，不修改配置文件；配置缺失或非法时抛
+`SkillConnectError`。与 `Client.host()` 一样，远程客户端构造时不建立连接；
+`client.instance()` 仍必须显式指定 `code` 或 `label`，不会自动读取 `[current].instance`。
+
 ## Python 快速开始
 
 ```python
@@ -125,7 +144,7 @@ with Client.host("eda-01", user="virtuoso-user") as client:
         print(inst.namespace().variable.cfg)
 ```
 
-构造入口是 `Client.host()`、`Client.local()`；
+构造入口是 `Client.host()`、`Client.local()`、`Client.from_config()`；
 `Client` 与 `Instance` 都支持 `with`。
 
 `Client.host()` 创建时只保存配置，不建立 SSH；

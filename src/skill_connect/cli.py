@@ -16,8 +16,9 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from . import _toml
+from . import client_config
 from ._compat import write_text_lf
+from .client_config import CONFIG_NAME
 from .convert import to_wire
 from .errors import SkillConnectError
 from .i18n import (
@@ -37,32 +38,25 @@ if TYPE_CHECKING:
     from .client import Client
     from .result import ErrorInfo, Result
 
-CONFIG_NAME = "skill-connect.toml"
-
 
 class _TomlkitModule(Protocol):
     def parse(self, text: str, /) -> tomlkit.TOMLDocument: ...
 
 
-def _config_path(explicit: str | None, *, start: Path | None = None) -> Path | None:
-    if explicit:
-        candidate = Path(explicit).expanduser()
-        return candidate if candidate.is_file() else None
-    env = os.environ.get("SKILL_CONNECT_CONFIG")
-    if env:
-        candidate = Path(env).expanduser()
-        return candidate if candidate.is_file() else None
-    current = (start or Path.cwd()).resolve()
-    for directory in (current, *current.parents):
-        candidate = directory / CONFIG_NAME
-        if candidate.is_file():
-            return candidate
-    return None
+def _config_path(
+    explicit: str | os.PathLike[str] | None,
+    *,
+    start: Path | None = None,
+) -> Path | None:
+    return client_config.config_path(explicit, start=start)
 
 
 def _read_config(path: Path) -> dict[str, Any]:
-    with path.open("rb") as handle:
-        return _toml.load(handle)
+    return client_config.read_config(path)
+
+
+def _make_client(config: dict[str, Any], profile_name: str | None) -> Client:
+    return client_config.make_client(config, profile_name)
 
 
 def _tomlkit() -> _TomlkitModule:
@@ -107,57 +101,6 @@ def _template(
         if key:
             lines.append(f'key = "{key}"')
     return "\n".join(lines) + "\n"
-
-
-def _make_client(config: dict[str, Any], profile_name: str | None) -> Client:
-    profiles = config.get("profiles") or {}
-    current = config.get("current") or {}
-    name = profile_name or current.get("profile")
-    if not name:
-        raise SkillConnectError("no profile selected; run skill-connect config profile use <name>")
-    profile = profiles.get(name)
-    if not profile:
-        raise SkillConnectError(f"profile not found: {name}")
-    if profile.get("transport") == "local":
-        from .client import Client
-
-        return Client.local(
-            runtime=profile.get("runtime"),
-            inline=profile.get("inline"),
-            chunk=profile.get("chunk"),
-        )
-    from .client import Client
-
-    ssh_options = profile.get("ssh_options")
-    if ssh_options is not None and (
-        not isinstance(ssh_options, list) or not all(isinstance(item, str) for item in ssh_options)
-    ):
-        raise SkillConnectError(f"profile {name!r} 'ssh_options' must be an array of strings")
-    keepalive: dict[str, int] = {}
-    for key in ("server_alive_interval", "server_alive_count_max"):
-        value = profile.get(key)
-        if value is None:
-            continue
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            raise SkillConnectError(f"profile {name!r} '{key}' must be a non-negative integer")
-        keepalive[key] = value
-    options: dict[str, Any] = {
-        "user": profile.get("user"),
-        "key": profile.get("key"),
-        "port": profile.get("port"),
-        "ssh_options": ssh_options,
-        **keepalive,
-        "remote_command": profile.get("remote_command"),
-        "inline": profile.get("inline"),
-        "chunk": profile.get("chunk"),
-    }
-    # ssh_alias 已移除，旧配置给出明确迁移提示。
-    if profile.get("ssh_alias") is not None:
-        raise SkillConnectError(f"profile {name!r} uses removed 'ssh_alias'; rename it to 'host'")
-    host = profile.get("host")
-    if host is not None:
-        return Client.host(host, **options)
-    raise SkillConnectError(f"profile {name!r} needs 'host'")
 
 
 def _client_from_target(
