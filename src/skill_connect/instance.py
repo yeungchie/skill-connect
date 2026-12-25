@@ -566,9 +566,12 @@ class Instance:
         return self
 
     def __exit__(self, *exc: object) -> None:
-        if self._headless is not None and not self._closed and not self._exited:
+        if self._headless is not None and not self._exited:
             try:
-                self.exit()
+                if self._closed:
+                    self._force_headless_cleanup()
+                else:
+                    self.exit()
             finally:
                 self.close()
         else:
@@ -620,18 +623,23 @@ class Instance:
                     self._exited = True
                     with contextlib.suppress(Exception):
                         self.close()
+                    self.client._forget_headless_instance(self)
                 raise
             self._exited = True
             # 实例已退出，不再尝试向对端发送积压的引用释放。
             with self._release_lock:
                 self._releases.clear()
-            self.close()
+            try:
+                self.close()
+            finally:
+                if launch is not None:
+                    self.client._forget_headless_instance(self)
 
     def _force_headless_cleanup(self) -> None:
         """Client.close() 级联清理：兜底终止并解除绑定。"""
 
         launch = self._headless
-        if launch is None:
+        if launch is None or self._exited:
             return
         from .headless import fail_headless_exit
 
@@ -640,6 +648,7 @@ class Instance:
         self._exited = True
         with contextlib.suppress(Exception):
             self.close()
+        self.client._forget_headless_instance(self)
 
     def _wait_ciw_gone(self, pid: int, deadline: float, timeout: float) -> None:
         if self.client.is_local:
@@ -669,7 +678,7 @@ class Instance:
             "    IFS= read -r line < /proc/$1/stat || break\n"
             "    rest=${line##*) }\n"
             "    state=${rest%% *}\n"
-            '    [ "$state" = "Z" ] && break\n'
+            '    case "$state" in Z|X|x) break ;; esac\n'
             "    sleep 0.05\n"
             "done"
         )

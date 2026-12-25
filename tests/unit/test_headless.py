@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import gc
 import json
 import os
 import subprocess
 import sys
 import threading
 import time
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -303,6 +305,21 @@ def test_headless_early_exit_reports_log_tail_and_terminates(
         client.close()
 
 
+def test_local_launch_reports_log_dir_creation_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    script = tmp_path / "headless.il"
+    script.write_text("; fake\n", encoding="utf-8")
+
+    def fail_mkdtemp(*args: Any, **kwargs: Any) -> str:
+        raise OSError("no temp directory")
+
+    monkeypatch.setattr(headless.tempfile, "mkdtemp", fail_mkdtemp)
+    with pytest.raises(SkillConnectError, match="cannot start headless process"):
+        headless._launch_local("x {script}", script, {}, None)
+
+
 def test_headless_startup_timeout_terminates_and_keeps_log(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -483,6 +500,7 @@ def test_instance_exit_headless_success_and_failure_fallback(
     inst = Instance(client, "ABCD2345")
     launch = _FakeLaunch()
     inst._headless = launch
+    client._headless_instances.add(inst)
     finished: list[Any] = []
     failed: list[Any] = []
     monkeypatch.setattr(headless, "finish_headless_exit", lambda c, p: finished.append(p))
@@ -496,10 +514,12 @@ def test_instance_exit_headless_success_and_failure_fallback(
     assert finished == [launch]
     assert failed == []
     assert inst._exited and inst._closed
+    assert inst not in client._headless_instances
 
     client2 = Client.local()
     inst2 = Instance(client2, "ABCD2345")
     inst2._headless = launch
+    client2._headless_instances.add(inst2)
     monkeypatch.setattr(
         Instance,
         "_request_locked",
@@ -509,6 +529,7 @@ def test_instance_exit_headless_success_and_failure_fallback(
         inst2.exit()
     assert failed == [launch]
     assert inst2._closed
+    assert inst2 not in client2._headless_instances
     client2.close()
 
 
@@ -531,6 +552,57 @@ def test_client_close_cascades_headless_instances(
     assert finished == [launch]
     assert inst._exited and inst._closed
     assert client._closed
+
+
+def test_client_close_cleans_headless_instance_closed_by_caller() -> None:
+    client = Client.local()
+    inst = Instance(client, "ABCD2345")
+    launch = _FakeLaunch()
+    inst._headless = launch
+    client._headless_instances.add(inst)
+    inst.close()
+    assert inst._closed and not inst._exited
+
+    client.close()
+
+    assert inst._exited
+    assert launch.terminated >= 1
+    assert launch.cleaned == 1
+    assert inst not in client._headless_instances
+
+
+def test_client_owns_pending_headless_instance_after_drop() -> None:
+    client = Client.local()
+    inst = Instance(client, "ABCD2345")
+    launch = _FakeLaunch()
+    inst._headless = launch
+    client._headless_instances.add(inst)
+    inst.close()
+    ref = weakref.ref(inst)
+    del inst
+    gc.collect()
+
+    assert ref() is not None
+    client.close()
+    assert launch.terminated >= 1
+    assert launch.cleaned == 1
+
+
+def test_headless_context_exit_cleans_after_manual_close() -> None:
+    client = Client.local()
+    inst = Instance(client, "ABCD2345")
+    launch = _FakeLaunch()
+    inst._headless = launch
+    client._headless_instances.add(inst)
+    inst.close()
+
+    inst.__exit__(None, None, None)
+
+    assert inst._exited
+    assert launch.terminated >= 1
+    assert launch.cleaned == 1
+    assert inst not in client._headless_instances
+    client.close()
 
 
 def test_build_environment_always_overrides_all_headless_keys() -> None:
@@ -569,7 +641,20 @@ def test_build_environment_always_overrides_all_headless_keys() -> None:
         headless.ENV_LOG_LEVEL: "debug",
         headless.ENV_LOG_MAX_BYTES: "4096",
         headless.ENV_LOG_CODE: "0",
+        "SKILL_CONNECT_LOG_CODE": "0",
     }
+    enabled = headless._build_environment(
+        "ABCD2345",
+        label=None,
+        runtime=None,
+        log_dir=None,
+        log_level=None,
+        log_max_bytes=None,
+        log_code=True,
+    )
+    assert enabled[headless.ENV_CODE] == "ABCD2345"
+    assert enabled[headless.ENV_LOG_CODE] == "1"
+    assert enabled["SKILL_CONNECT_LOG_CODE"] == "1"
 
 
 def test_local_launch_strips_inherited_headless_environment(

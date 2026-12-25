@@ -679,7 +679,7 @@ def test_remote_wait_ciw_gone_checks_zombie_state(monkeypatch) -> None:
         assert argv[:2] == ["sh", "-c"]
         assert "/proc/$1/stat" in argv[2]
         assert "state=${rest%% *}" in argv[2]
-        assert '= "Z" ]' in argv[2]
+        assert "Z|X|x" in argv[2]
         assert argv[-1] == "12345"
         assert timeout > 0
     finally:

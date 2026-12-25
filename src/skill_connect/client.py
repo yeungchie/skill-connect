@@ -118,7 +118,9 @@ class Client:
         self._local: dict[str, LocalTransport] = {}
         self._local_lock = threading.RLock()
         self._instances: weakref.WeakSet[Instance] = weakref.WeakSet()
-        self._headless_instances: weakref.WeakSet[Instance] = weakref.WeakSet()
+        # headless 进程由 Client 持有所有权：即使 Instance.close() 解除绑定或
+        # 调用方丢弃 Instance，Client.close() 仍能找到并回收未退出的进程。
+        self._headless_instances: set[Instance] = set()
         self._instances_lock = threading.Lock()
         # headless 启动与 Client.close 级联清理串行，避免关闭时漏掉刚绑定的实例。
         self._headless_lock = threading.RLock()
@@ -442,6 +444,10 @@ class Client:
     def _instance_snapshot(self) -> list[Instance]:
         with self._instances_lock:
             return list(self._instances)
+
+    def _forget_headless_instance(self, instance: Instance) -> None:
+        with self._instances_lock:
+            self._headless_instances.discard(instance)
 
     @property
     def active_instances(self) -> tuple[Instance, ...]:
@@ -1362,16 +1368,16 @@ class Client:
         with self._headless_lock:
             with self._instances_lock:
                 headless = [
-                    instance
-                    for instance in self._headless_instances
-                    if not instance._closed and not instance._exited
+                    instance for instance in self._headless_instances if not instance._exited
                 ]
             for instance in headless:
-                if not self._closed:
+                if not self._closed and not instance._closed:
                     with contextlib.suppress(Exception):
                         instance.exit()
-                if not instance._closed:
+                if not instance._exited:
                     instance._force_headless_cleanup()
+            with self._instances_lock:
+                self._headless_instances.clear()
             # 先在锁内封闭 Client 并摘除活跃实例，避免并发 instance() 在关闭过程中重新绑定。
             with self._bind_lock:
                 first = not self._closed

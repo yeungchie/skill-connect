@@ -338,11 +338,13 @@ headless_command = "dbAccess -load {script}"
   该文件由 `skill-connect-server install` 生成，已有安装升级后需重新执行一次安装。
 - `Start` 参数由 `code`、`label`、`runtime`、`log_dir`、`log_level`、`log_max_bytes`、
   `log_code` 控制，`cwd` 指定启动进程的工作目录；`code` 省略时客户端生成 8 位 code。
+  显式传入 `log_code=True/False` 会覆盖服务端配置，省略时沿用服务端配置。
   `LocalClient` 的 runtime 必须与构造 Client 时的 runtime 一致；远程模式省略时使用服务端
   Bridge 的 runtime，显式传入时必须与 Bridge 的 runtime 指向同一目录，否则启动前报错。
 - 返回普通 `Instance`；`with` 退出时自动调用 `inst.exit()`。`Client.close()` 也会清理自己
-  启动且仍活跃的 headless 实例；`inst.exit()` 优雅退出失败或超时时按进程组兜底清理，
-  然后抛出原异常；`inst.close()` 只解除绑定，不终止服务端进程。
+  启动且尚未退出的 headless 进程，即使之前用 `inst.close()` 解除过绑定；`inst.exit()`
+  优雅退出失败或超时时按进程组兜底清理，然后抛出原异常；`inst.close()` 只解除绑定，
+  不终止服务端进程。
 - `startup_timeout` 只限制从启动到就绪的时间；超时抛 `SkillTimeout`，进程提前退出或
   启动失败抛 `SkillConnectError`，错误包含 stdout/stderr 日志路径和尾部。启动失败保留日志，
   正常退出后清理日志。

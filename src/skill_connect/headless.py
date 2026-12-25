@@ -69,16 +69,22 @@ for key in list(env):
 for key, value in extra_env.items():
     env[str(key)] = str(value)
 requested_runtime = env.get("SKILL_CONNECT_HEADLESS_RUNTIME", "")
-if requested_runtime and server_runtime:
+if requested_runtime:
     candidate = os.path.expanduser(requested_runtime)
     if not os.path.isabs(candidate):
         candidate = os.path.join(cwd or os.getcwd(), candidate)
-    if os.path.realpath(candidate) != os.path.realpath(server_runtime):
+    candidate = os.path.abspath(candidate)
+    if server_runtime and os.path.realpath(candidate) != os.path.realpath(server_runtime):
         raise SystemExit(
             "headless runtime %s does not match bridge runtime %s; "
             "omit runtime or use the same path" % (requested_runtime, server_runtime)
         )
-log_dir = tempfile.mkdtemp(prefix="skill-connect-headless-")
+    # 提前固定为绝对路径，避免模板内 cd 后 Start 按另一个 cwd 解析 runtime。
+    env["SKILL_CONNECT_HEADLESS_RUNTIME"] = candidate
+try:
+    log_dir = tempfile.mkdtemp(prefix="skill-connect-headless-")
+except OSError as exc:
+    raise SystemExit(str(exc)) from None
 try:
     os.chmod(log_dir, 0o700)
     log_path = os.path.join(log_dir, "headless.log")
@@ -92,7 +98,6 @@ try:
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
-            start_new_session=True,
             close_fds=True,
         )
     finally:
@@ -102,7 +107,7 @@ try:
             pass
 except OSError as exc:
     shutil.rmtree(log_dir, ignore_errors=True)
-    raise SystemExit("cannot start headless process: %s" % exc) from None
+    raise SystemExit(str(exc)) from None
 except BaseException:
     shutil.rmtree(log_dir, ignore_errors=True)
     raise
@@ -115,7 +120,9 @@ print(
     json.dumps(
         {
             "pid": proc.pid,
-            "pgid": proc.pid,
+            # 继承 Bridge.run 给启动器建立的进程组：启动器超时被杀时，
+            # 同组的 headless 子进程也会一起回收。
+            "pgid": os.getpgrp(),
             "start_ticks": ticks,
             "log_path": log_path,
             "log_dir": log_dir,
@@ -297,7 +304,7 @@ class _RemoteHeadlessProcess:
             ticks = int(fields[19])
         except (IndexError, ValueError):
             return False
-        if state == "Z":
+        if state in ("Z", "X", "x"):
             return False
         return not (self.start_ticks is not None and ticks != self.start_ticks)
 
@@ -456,7 +463,7 @@ def _build_environment(
     log_code: bool | None,
 ) -> dict[str, str]:
     # 七个键始终写入：省略的可选参数用空串覆盖继承环境，避免被外层同名变量误开启。
-    return {
+    values = {
         ENV_CODE: code,
         ENV_LABEL: label or "",
         ENV_RUNTIME: runtime or "",
@@ -465,6 +472,11 @@ def _build_environment(
         ENV_LOG_MAX_BYTES: "" if log_max_bytes is None else str(log_max_bytes),
         ENV_LOG_CODE: "" if log_code is None else ("1" if log_code else "0"),
     }
+    if log_code is not None:
+        # Start 的 t/nil 无法区分“保持服务端配置”和“显式开启”；
+        # 同时写 Agent 自身的环境变量，让显式 true/false 压过 config.toml。
+        values["SKILL_CONNECT_LOG_CODE"] = "1" if log_code else "0"
+    return values
 
 
 def _local_script_path() -> Path:
@@ -493,7 +505,10 @@ def _launch_local(
             f"headless script not found: {script_path}; run skill-connect-server install"
         )
     rendered = template.replace("{script}", shlex.quote(str(script_path)))
-    log_dir = Path(tempfile.mkdtemp(prefix="skill-connect-headless-"))
+    try:
+        log_dir = Path(tempfile.mkdtemp(prefix="skill-connect-headless-"))
+    except OSError as exc:
+        raise SkillConnectError(f"cannot start headless process: {exc}") from exc
     log_path = log_dir / "headless.log"
     env = {key: value for key, value in os.environ.items() if not key.startswith(ENV_PREFIX)}
     env.update(env_vars)
