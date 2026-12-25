@@ -37,13 +37,19 @@ def test_from_config_local_profile_keeps_raw_snapshot(tmp_path: Path) -> None:
         assert client.inline == 8192
         assert client.chunk == 16384
         assert client._ssh is None
-        assert client._config == {
+        expected = {
             "current": {"profile": "local", "instance": "ABCD-2345"},
             "profiles": {"local": {"transport": "local", "inline": 8192, "chunk": 16384}},
         }
+        assert client.config == expected
+        snapshot = client.config
+        assert snapshot is not None
+        snapshot["current"]["profile"] = "mutated"
+        snapshot["profiles"]["local"]["inline"] = 1
+        assert client.config == expected
         # 快照独立于磁盘：后续改文件不影响已创建的 Client。
         _write(tmp_path / "skill-connect.toml", _local_config(inline=12288))
-        assert client._config["profiles"]["local"]["inline"] == 8192
+        assert client.config == expected
     finally:
         client.close()
 
@@ -139,9 +145,11 @@ inline = 12288
     try:
         assert isinstance(client, RemoteClient)
         assert client.destination == "192.0.2.10"
-        assert client._config["current"] == {"profile": "local", "instance": "ABCD-2345"}
-        assert client._config["profiles"]["local"]["transport"] == "local"
-        assert client._config["profiles"]["lab"]["host"] == "192.0.2.10"
+        snapshot = client.config
+        assert snapshot is not None
+        assert snapshot["current"] == {"profile": "local", "instance": "ABCD-2345"}
+        assert snapshot["profiles"]["local"]["transport"] == "local"
+        assert snapshot["profiles"]["lab"]["host"] == "192.0.2.10"
         # instance() 仍然必须显式指定 code/label，不从配置快照补默认实例。
         with pytest.raises(TypeError, match="needs code or label"):
             client.instance()
@@ -166,10 +174,19 @@ def test_from_config_snapshot_is_deep_copy(
         raw["profiles"]["local"]["transport"] = "ssh"
         raw["profiles"]["local"]["inline"] = 1
         assert isinstance(client, LocalClient)
-        assert client._config["current"]["profile"] == "local"
-        assert client._config["profiles"]["local"] == {"transport": "local", "inline": 8192}
+        snapshot = client.config
+        assert snapshot is not None
+        assert snapshot["current"]["profile"] == "local"
+        assert snapshot["profiles"]["local"] == {"transport": "local", "inline": 8192}
     finally:
         client.close()
+
+
+def test_non_config_clients_expose_no_snapshot() -> None:
+    with Client.local() as local:
+        assert local.config is None
+    with Client.host("eda-01") as remote:
+        assert remote.config is None
 
 
 def test_from_config_preserves_client_clamping(tmp_path: Path) -> None:

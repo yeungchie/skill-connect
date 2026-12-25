@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 import os
 import queue
@@ -161,6 +162,13 @@ class Client:
         from .client_config import load_client
 
         return load_client(path, profile=profile)
+
+    @property
+    def config(self) -> dict[str, Any] | None:
+        """返回 from_config() 配置快照的深拷贝；其他方式构造的客户端返回 None。"""
+        if self._config is None:
+            return None
+        return copy.deepcopy(self._config)
 
     @classmethod
     def host(

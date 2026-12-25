@@ -124,6 +124,8 @@ with Client.from_config("path/to/skill-connect.toml", profile="lab") as client:
 `profile` 只覆盖本次连接选择的档案，不修改配置文件；配置缺失或非法时抛
 `SkillConnectError`。与 `Client.host()` 一样，远程客户端构造时不建立连接；
 `client.instance()` 仍必须显式指定 `code` 或 `label`，不会自动读取 `[current].instance`。
+`client.config` 返回创建时配置快照的深拷贝（非 `from_config()` 构造的客户端为
+`None`），修改返回值不影响客户端自身。
 
 ## Python 快速开始
 
