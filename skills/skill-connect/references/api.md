@@ -27,6 +27,7 @@ Client.host(host, *, user=None, password=None, key=None, port=None,
 ```python
 client.sessions -> tuple[SessionInfo, ...]        # 每次访问重新查询
 client.instance(code=None, *, label=None, lazy_init=False, timeout=None) -> Instance
+client.current(*, lazy_init=False, timeout=None) -> Instance  # 仅 LocalClient；RunPython 子进程
 client.active_instances -> tuple[Instance, ...]
 client.config -> dict | None                      # from_config 的配置快照（深拷贝）
 client.check_connection(timeout=10.0) -> None
@@ -45,6 +46,7 @@ client.close() -> None
 ```
 
 - `client.instance()` 用于已知 `code` 或 `label` 但尚未取得会话快照时，必须给出其一；不会读取 `[current].instance`。已有 `SessionInfo` 时优先用 `session.instance()`。远程 Client 同时只能有一个活跃 Instance；本地 Client 可多个。`lazy_init=True` 跳过绑定阶段初始化，留待首次需要时加载；默认 `False`。`timeout` 为该 Instance 的默认执行超时，默认 `None`（不限制）；已活跃实例只接受省略或相同值的 `timeout`，改值前先 `close()`。
+- `client.current()` 仅用于 `ycSkillConnect::RunPython` / `RunPythonCode` 子进程中的 `LocalClient`：从环境注入读取当前实例 `code` / `label`，等价于用它调用 `client.instance()` 并返回 `Instance`；无活动 Agent 或不在这些入口启动时抛 `SkillConnectError`。
 - `client.sessions` 已过滤确认不可用的实例，只返回当前存活实例；正常返回项中 `agent_alive` / `ciw_alive` 均为真，字段用于诊断和展示。`SessionInfo` 是查询时快照；不要长期缓存旧快照，重新查询 `sessions` 或使用 `session.instance()` 都会重新校验。
 - `check_connection()` 首次会建立并完成连接握手；成功后保留连接。失败不会自动重连。
 - 远程首次操作才懒建连；一个远程 Client 共用一条 SSH/Bridge。`close()` 或退出 `with` 会使在途请求失败。

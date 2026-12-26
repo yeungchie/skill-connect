@@ -25,6 +25,47 @@ procedure(Executable()  ; -> str
 )
 
 
+procedure(_RunPythonEnv()  ; -> str
+    ; 为 RunPython/RunPythonCode 子进程准备当前实例的 env 命令前缀。
+    ;
+    ; **返回**
+    ;   (str) - `env VAR=value ... ` 形式的前缀；无活动 Agent 时为空串
+    let((t_env t_code t_label t_runtime)
+        t_env = ""
+        when(_ycSkillConnectHello
+            t_code = _Field(_ycSkillConnectHello "code")
+            t_label = _Field(_ycSkillConnectHello "label")
+            t_runtime = _Field(_ycSkillConnectHello "runtime")
+            when(stringp(t_code) && t_code != ""
+                t_env = lsprintf(
+                    " SKILL_CONNECT_CURRENT_CODE=%s"
+                    ycPathLib::ShellQuote(t_code)
+                )
+            )
+            when(stringp(t_label)
+                t_env = strcat(
+                    t_env
+                    lsprintf(
+                        " SKILL_CONNECT_CURRENT_LABEL=%s"
+                        ycPathLib::ShellQuote(t_label)
+                    )
+                )
+            )
+            when(stringp(t_runtime) && t_runtime != ""
+                t_env = strcat(
+                    t_env
+                    lsprintf(
+                        " SKILL_CONNECT_RUNTIME_DIR=%s"
+                        ycPathLib::ShellQuote(t_runtime)
+                    )
+                )
+            )
+        )
+        if(t_env == "" "" lsprintf("env%s " t_env))
+    )
+)
+
+
 procedure(RunPython(t_path "t")  ; -> AsyncJob
     ; 用服务端 run-python.sh 执行一个独立的 Python 文件任务。
     ;
@@ -38,7 +79,8 @@ procedure(RunPython(t_path "t")  ; -> AsyncJob
     )
     let((t_command g_job)
         t_command = lsprintf(
-            "%s %s"
+            "%s%s %s"
+            _RunPythonEnv()
             ycPathLib::ShellQuote(Executable())
             ycPathLib::ShellQuote(_AbsPath(t_path))
         )
@@ -68,7 +110,8 @@ procedure(RunPythonCode(t_code "t")  ; -> AsyncJob
         t_literal = ycString::Escape(t_code ?quote t)
         t_body = lsprintf("exec(%s)" t_literal)
         t_command = lsprintf(
-            "%s - <<'%s'\n%s\n%s\n"
+            "%s%s - <<'%s'\n%s\n%s\n"
+            _RunPythonEnv()
             ycPathLib::ShellQuote(Executable())
             t_eof
             t_body

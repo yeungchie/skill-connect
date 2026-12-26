@@ -22,6 +22,7 @@ description: 通过 skill-connect 的 Python API 操作运行中的 Cadence Virt
 - 项目有 `skill-connect.toml`：`Client.from_config()`，指定档案用 `Client.from_config(profile="...")`。
 - 本机同一用户：`Client.local()`。
 - 远程主机：`Client.host("host", user="...")`；`host` 可以是主机名、IP 或 `~/.ssh/config` 中的 Host 别名。
+- 在 `ycSkillConnect::RunPython` / `RunPythonCode` 启动的脚本中：`client = Client.local()` 后调用 `client.current()`，直接返回当前 CIW 的 `Instance`，无需传入 `code` / `label`。
 
 ```python
 from skill_connect import Client
@@ -38,6 +39,7 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 
 - `client.sessions` 返回当前存活实例的 `SessionInfo` 元组：`code`、`label`、`pid`、`workdir`、`hostname`、`agent_alive`、`ciw_alive`、`last_seen`、`agent_version`。**已有会话快照时优先用 `session.instance()`**（等价于 `client.instance(session.code)`，无需重复传 code）；快照放置较久时重新读取 `sessions`。
 - `client.instance()` 用于已知 `code` 或 `label` 但尚未取得会话快照时，必须显式给出其一，不会自动使用 `[current].instance`。`label` 重名会抛 `AmbiguousInstance`，改用 `code`；无匹配抛 `InstanceNotFound`。`lazy_init=True` 跳过绑定阶段初始化（当前为 IL 官方函数补全列表预加载），默认 `False` 保持原行为；CIW 阻塞时不需要执行 SKILL 的控制句柄可用它。
+- `client.current(*, lazy_init=False, timeout=None)` 仅用于 `RunPython` / `RunPythonCode` 子进程中的 `LocalClient`：按环境注入的当前实例 `code` / `label` 调用 `instance()` 并返回 `Instance`；没有活动 Agent 或不在这些入口启动时抛 `SkillConnectError`。
 - `code` 不区分大小写，连字符和空格会被规范化去掉，例如 `"7K4M-2XQ9"` 与 `"7K4M2XQ9"` 等价；传给 `client.instance()` 时可直接使用 `session.code`。
 - `client.active_instances` 查看当前绑定。远程 `Client` 已绑定实例时再绑定另一个会抛 `InstanceAlreadyActive`，先 `inst.close()`。
 - `Client` 与 `Instance` 都支持 `with`。`inst.close()` 只解除绑定，不关闭 CIW；`Client.close()` 关闭整条连接。
@@ -46,7 +48,7 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 
 | 目标 | 规范入口 | 不要这样做 |
 | --- | --- | --- |
-| 连接目标 | `Client.from_config()` / `Client.local()` / `Client.host(...)` | 手读 `skill-connect.toml`、自己开 SSH |
+| 连接目标 | `Client.from_config()` / `Client.local()` / `Client.host(...)`；RunPython 子进程用 `Client.local().current()` | 手读 `skill-connect.toml`、自己开 SSH、复制当前实例 code |
 | 查连接与实例 | `client.check_connection()`、`client.sessions`、`session.instance()`、`client.instance(code, label=...)`、`client.active_instances` | 扫描 runtime 目录或日志、发空请求探测 |
 | 选命名空间 | `inst.namespace()` 是默认 `IL`；`inst.namespace("ycPathLib")`、`inst.namespace.ycPathLib`、`inst.namespace["ycPathLib"]` 等价；`ns.func` / `ns.var` 是 `.function` / `.variable` 的短别名 | 在已绑定命名空间里写 `ns.func["ycPathLib::Path"]`，或嵌套命名空间 |
 | 调用 SKILL 函数 | `ns.func.name(...)` 或 `ns.func["name"](...)`；同一命名空间的函数对象会复用；SKILL `alias` 定义的名字也可直接调用 | 拼 `inst.exec("name(...)")` 字符串 |

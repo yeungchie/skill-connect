@@ -111,6 +111,15 @@ let((t_dir t_old_home t_prefix t_exe t_script g_job t_out t_eof t_code t_old_cac
                         && t_status["code"] == "FAKE1234"
                         error("test_python_run: Start() did not launch fake agent: %A" t_status)
                     )
+                    g_job = ycSkillConnect::RunPythonCode(
+                        "import os; print('current=' + os.environ.get('SKILL_CONNECT_CURRENT_CODE', '') + ',' + os.environ.get('SKILL_CONNECT_CURRENT_LABEL', '') + ',' + os.environ.get('SKILL_CONNECT_RUNTIME_DIR', ''))"
+                    )
+                    t_out = g_job->await()
+                    unless(
+                        g_job->returncode() == 0
+                        && index(t_out "current=FAKE1234,fake label,/fake-runtime")
+                        error("test_python_run: RunPythonCode current env missing: %A" t_out)
+                    )
                     ycSkillConnect::Stop()
                 )
                 if(

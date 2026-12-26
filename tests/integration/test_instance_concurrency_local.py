@@ -90,6 +90,21 @@ def test_local_instances_run_in_parallel(tmp_path: Path) -> None:
         ciw_b.stop()
 
 
+def test_client_current_binds_env_instance(tmp_path: Path, monkeypatch) -> None:
+    agent, ciw = _start_agent(tmp_path, "AAAA0001")
+    monkeypatch.setenv("SKILL_CONNECT_CURRENT_CODE", "AAAA-0001")
+    monkeypatch.setenv("SKILL_CONNECT_CURRENT_LABEL", "ignored")
+    monkeypatch.setenv("SKILL_CONNECT_RUNTIME_DIR", str(tmp_path))
+    try:
+        with Client.local() as client:
+            instance = client.current()
+            assert instance.code == "AAAA0001"
+            assert instance.exec("5 + 6", timeout=5.0).value == 11
+    finally:
+        agent._cleanup()
+        ciw.stop()
+
+
 def test_local_client_close_fails_in_flight_request(tmp_path: Path) -> None:
     agent, ciw = _start_agent(tmp_path, "AAAA0001")
     client = Client.local(runtime=tmp_path)

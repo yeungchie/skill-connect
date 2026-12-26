@@ -170,7 +170,8 @@ with Client.host("eda-01", user="virtuoso-user") as client:
 ```
 
 构造入口是 `Client.host()`、`Client.local()`、`Client.from_config()`；
-`Client` 与 `Instance` 都支持 `with`。
+`Client` 与 `Instance` 都支持 `with`。在 `RunPython` / `RunPythonCode` 子进程中，
+`Client.local()` 后可用 `client.current()` 直接获取当前 CIW 的 `Instance`。
 已有会话快照时优先用 `session.instance()`；只有已知 `code` / `label` 而无需先列会话时，
 才直接调用 `client.instance(code, label=...)`。
 
@@ -381,6 +382,24 @@ cfg["count"] = 3
 `run-python.sh` 会带入安装时的解释器与 `sys.path` 快照、清理继承的 Python 环境变量
 并启用 `PYTHONSAFEPATH=1`，脚本可以直接 `import skill_connect`；Python 3.11+ 下
 不再隐式把脚本所在目录加入 `sys.path`。
+
+在 `RunPython` / `RunPythonCode` 启动的脚本中，`Client.local()` 默认使用注入的当前
+runtime，`client.current()` 直接返回当前 CIW 对应的 `Instance`，无需再输入实例
+`code` / `label`：
+
+```python
+from skill_connect import Client
+
+with Client.local() as client:
+    with client.current() as inst:
+        print(inst.code)
+```
+
+子进程环境中注入 `SKILL_CONNECT_CURRENT_CODE`、`SKILL_CONNECT_CURRENT_LABEL` 和当前
+runtime 的 `SKILL_CONNECT_RUNTIME_DIR`。不在这些入口启动、或当前没有活动 Agent 时，
+`client.current()` 抛 `SkillConnectError`；`current()` 也接受 `lazy_init` / `timeout`，
+等价于用注入的当前 `code` / `label` 调用 `client.instance(...)`。需要其他实例时仍可
+显式调用 `client.instance(code=...)`。
 
 ## 退出实例
 

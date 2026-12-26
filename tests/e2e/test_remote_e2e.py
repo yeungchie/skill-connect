@@ -518,6 +518,27 @@ def test_remote_exec_results_errors_timeout_and_query(
     assert instance.busy().state == "idle"
 
 
+def test_remote_run_python_current_client(
+    e2e_config: E2EConfig,
+    primary_agent,
+    remote_client: Client,
+):
+    del e2e_config
+    instance = remote_client.instance(primary_agent.code)
+    script = (
+        "from skill_connect import Client\n"
+        "with Client.local() as client:\n"
+        "    inst = client.current(lazy_init=True)\n"
+        "    print('current=' + inst.code)\n"
+    )
+    result = instance.exec(
+        f"let((g_job) g_job = ycSkillConnect::RunPythonCode({json.dumps(script)}) g_job->await())",
+        timeout=30.0,
+    )
+    result.raise_for_status()
+    assert f"current={primary_agent.code}" in result.value
+
+
 def test_remote_namespaces_functions_and_completion(
     e2e_config: E2EConfig,
     e2e_harness: Harness,

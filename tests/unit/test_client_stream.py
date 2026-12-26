@@ -14,6 +14,7 @@ from skill_connect.errors import (
     InstanceGone,
     ProtocolError,
     SessionGone,
+    SkillConnectError,
     exception_for,
 )
 from skill_connect.instance import Instance
@@ -123,6 +124,37 @@ def test_client_factories_return_concrete_classes() -> None:
     assert isinstance(Client.host("192.0.2.10"), RemoteClient)
     assert LocalClient.allow_multiple_instances is True
     assert RemoteClient.allow_multiple_instances is False
+
+
+def test_local_client_current_reads_runpython_environment(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("SKILL_CONNECT_CURRENT_CODE", raising=False)
+    monkeypatch.delenv("SKILL_CONNECT_CURRENT_LABEL", raising=False)
+
+    with Client.local(runtime=tmp_path) as client:
+        with pytest.raises(SkillConnectError, match=r"current\(\)"):
+            client.current()
+
+        calls: list[tuple[str | None, str | None, bool, float | None]] = []
+
+        def fake_instance(
+            code: str | None = None,
+            *,
+            label: str | None = None,
+            lazy_init: bool = False,
+            timeout: float | None = None,
+        ):
+            calls.append((code, label, lazy_init, timeout))
+            return ("instance", code or label)
+
+        monkeypatch.setattr(client, "instance", fake_instance)
+        monkeypatch.setenv("SKILL_CONNECT_CURRENT_CODE", "ab-cd 1234")
+        monkeypatch.setenv("SKILL_CONNECT_CURRENT_LABEL", "main#1")
+        assert client.current(lazy_init=True, timeout=2.5) == ("instance", "ab-cd 1234")
+        assert calls == [("ab-cd 1234", None, True, 2.5)]
+
+        monkeypatch.delenv("SKILL_CONNECT_CURRENT_CODE")
+        assert client.current() == ("instance", "main#1")
+        assert calls[-1] == (None, "main#1", False, None)
 
 
 def test_active_instances_is_a_live_registry_snapshot(tmp_path) -> None:

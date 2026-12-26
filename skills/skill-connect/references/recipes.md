@@ -23,6 +23,22 @@ with Client.from_config() as client:
 - 远程 Client 已有活跃实例时先 `inst.close()` 再绑定另一个；要同时使用多个远程实例，用多个 Client。
 - `code` 不区分大小写，连字符和空格会被忽略；下面示例中的 `"7K4M-2XQ9"` 与 `"7K4M2XQ9"` 等价。
 
+## RunPython 中连接当前实例
+
+在 SKILL 中通过 `ycSkillConnect::RunPython` / `RunPythonCode` 启动的脚本，直接连接当前 CIW 的实例，不需要再复制实例 code：
+
+```python
+from skill_connect import Client
+
+with Client.local() as client:
+    with client.current() as inst:
+        print(inst.code)
+```
+
+- `client.current()` 按 RunPython 注入的当前实例信息调用 `instance()` 并返回 `Instance`；`Client.local()` 默认使用注入的 runtime。
+- `current()` 接受 `lazy_init` / `timeout`，与 `client.instance()` 同名参数一致；需要其他实例时仍用 `client.instance(code=...)`。
+- 只在有活动 Agent 的 `RunPython` / `RunPythonCode` 子进程中可用，其他环境调用抛 `SkillConnectError`。
+
 ## 当前 cellview 与数据库对象
 
 ```python

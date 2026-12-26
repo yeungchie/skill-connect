@@ -163,6 +163,7 @@ addToNamespace("ycSkillConnect"
         Executable
         RunPython
         RunPythonCode
+        _RunPythonEnv
         _CiwPid
         _AbsPath
         _Start

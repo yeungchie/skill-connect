@@ -190,6 +190,11 @@ ycSkillConnect::Serve(?timeout 60)  ; 最多服务 60 秒
 Python 程序；这些入口都直接执行带 shebang 的脚本，不经过 `sh` 包装，环境清理与
 `PYTHONSAFEPATH=1` 统一由入口脚本完成。
 
+`RunPython` / `RunPythonCode` 检测到活动 Agent 时，还会向子进程注入当前实例的
+`SKILL_CONNECT_CURRENT_CODE`、`SKILL_CONNECT_CURRENT_LABEL` 和
+`SKILL_CONNECT_RUNTIME_DIR`；Python 侧用 `Client.local()` 连接当前 runtime 后调用
+`client.current()`，直接取得当前 CIW 对应的 `Instance`。
+
 ## 日志
 
 Agent 与 Bridge 各写独立目录，每行一个 JSON 事件：
