@@ -13,8 +13,8 @@
 | `SessionGone` / `SESSION_GONE` | 连接会话已断开或实例绑定已释放 | 重新建立 Client/Instance；原引用和游标不可续用 |
 | `InstanceGone` / `INSTANCE_GONE` | CIW 或 Agent 在请求完成前消失 | 不要自动重试；向用户报告实例失联 |
 | `BusyError` / `status == "busy"` | 队列忙（`queue=False` 快速失败或队列达到上限） | 该结果表示未执行；确认无副作用冲突后可显式重试或改用 `queue=True` |
-| `SkillTimeout` / `status == "timeout"` | 在 deadline 前未执行（`executed=False`） | 明确未执行；用户确认仍要执行时可显式重发，不要当成未知结果卡住 |
-| `UncertainError` / `status == "uncertain"` | 已投递但结果未知（通常 `executed=True`） | 用 `inst.query(request_id)` 做有限次查询；绝不自动重放；超过保留期仍未知就报告 `request_id` |
+| `SkillTimeout` / `status == "timeout"` | 设置了有限超时且 deadline 前未执行（`executed=False`） | 明确未执行；用户确认仍要执行时可显式重发，不要当成未知结果卡住 |
+| `UncertainError` / `status == "uncertain"` | 设置了有限超时，已投递但结果未知（通常 `executed=True`） | 用 `inst.query(request_id)` 做有限次查询；绝不自动重放；超过保留期仍未知就报告 `request_id` |
 | `query()` 返回 `RECEIPT_NOT_FOUND` | 回执不存在或已过期（约 10 分钟、100 条上限） | 结果无法再确认；向用户报告，不要重发有副作用的请求 |
 | `UnboundVariable` | SKILL 变量未绑定 | 先用 `_is_bound` / `_get` 检查；必要时初始化变量 |
 | `NamespaceNotFound` | 命名空间不存在 | 核对大小写与命名空间名；检查服务端是否加载了对应库 |
@@ -26,6 +26,11 @@
 | `ArgTooLarge` / `FrameTooLarge` | 参数或帧超过协议限制 | 拆分操作或数据；不要手工绕协议 |
 | `ProtocolError` / `unsupported OP` | 客户端与服务端资产版本不匹配或协议不支持 | 让用户更新服务端资产并重新 `Start()`；不要继续混用旧服务端 |
 | `TransportError` / `ConnectionClosed` / `HandshakeError` | SSH、本地 socket 或连接握手失败 | 报告具体传输错误；由用户检查网络/服务；不要静默切换连接或重放副作用操作 |
+| `X11Unavailable` / `X11Disabled` | 服务端无可用 X display/缺依赖，或截屏/动作被配置禁用 | 报告用户检查服务端 `x11` 可选依赖、`DISPLAY`/`XAUTHORITY` 与 `config.toml` 的 `x11_*` 开关 |
+| `X11Busy` / `X11Timeout` | X11 侧路队列满或操作超时 | 稍后重试诊断；不要因此判断 CIW 已死 |
+| `X11FingerprintMismatch` / `X11NotActive` / `X11InvalidPoint` / `X11TargetGone` / `X11OwnershipMismatch` / `X11ActionFailed` | 动作前校验失败（窗口变化、失焦、坐标越界、目标不属于当前 CIW、未声明 `WM_DELETE_WINDOW`）或事件注入失败 | 重新 `diagnose()` 后再决定下一步；不要盲目重试同一动作 |
+
+`timeout` / `uncertain` 只在为 `Instance`（或 `exec`）配置了有限超时时出现；默认不设超时，CIW 阻塞会一直等待。需要恢复控制时用 X11 侧路诊断并解除阻塞，或关闭 Instance/Client 结束等待。
 
 ## 日志与诊断入口
 
@@ -45,7 +50,7 @@
 
 ## 已知限制
 
-- 当前没有 X11 旁路诊断、截图或自动恢复能力。CIW 被模态对话框/死锁堵住时只能看到 `timeout`、`uncertain` 或 `busy() == unknown`；不要假设进程已死或强制 `exit()`。
+- X11 只提供侧路只读 `diagnose()` / `screenshot()` 与显式单步 `close_window()` / `key()` / `click()`；没有自动恢复、图像识别、语义按钮或自动重试。CIW 被模态对话框/死锁堵住时不要假设进程已死或强制 `exit()`；按 `recipes.md` 的独立优先级闭环处理：查看优先 `diagnose()`、按需才 `screenshot()`；操作优先 `close_window()`、其次 `key()`、最后 `click()`；长请求用 `inst.query(request_id)` 取回迟到回执。
 - 没有变量成员枚举，也没有所有命名空间的函数枚举；`dir(inst.namespace().func)` 只覆盖 IL 官方函数补全缓存。需要发现函数时查 `fn.__doc__`，按前缀搜索用 `inst.namespace().func.listFunctions("prefix")`；不要用 `exec` 拼接这些已有 API。
 - 同一 `Instance` 的公开请求串行；没有阻塞等待 `wait`、没有取消已投递的在途请求、没有流式输出 API。
 - 远程 `Client` 同时最多一个活跃实例；本地 `Client` 可多实例。需要多个远程实例时使用多个 Client。

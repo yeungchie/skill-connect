@@ -14,12 +14,19 @@
 
 ## 超时与不确定
 
-- `timeout` 是端到端 deadline，包含排队时间。
-- deadline 前未执行 → `timeout`，明确未执行。
-- 已投递但 CIW 未在 deadline + 2 秒内回答 → `uncertain`；Agent 保留回执 10 分钟。
+- SKILL 执行默认不设 deadline：`Instance.timeout=None` 时请求会一直等待结果；适合大版图加载等长操作。
+- 需要超时保护时，在创建 Instance 时显式配置 `timeout`（`session.instance(timeout=...)`、
+  `client.instance(..., timeout=...)` 或 `client.headless(..., timeout=...)`），作用于该实例的
+  SKILL 请求并包含排队时间；`inst.exec(..., timeout=...)` 可单次覆盖。`busy()` / `query()` /
+  `exit()` 保留各自独立的有限控制超时。
+- 配置了有限 `timeout` 时：deadline 前未执行 → `timeout`，明确未执行；已投递但 CIW 未在
+  deadline + 2 秒内回答 → `uncertain`，Agent 保留回执 10 分钟。
 - `inst.query(request_id)` 可稍后查询：
   - 迟到结果到达后，回执会被替换为真实 `ok` / `error` 帧；
   - 回执只由 Agent 保存，实例级最多 100 条。
+- 未配置超时时不会产生 `timeout` / `uncertain`；CIW 阻塞或死锁会一直等待。用 X11 侧路诊断并
+  解除阻塞，或 `inst.close()` / `client.close()` 让等待中的调用以 `SessionGone` 结束；实例/CIW
+  消失仍会尽快返回 `INSTANCE_GONE` / `InstanceGone`。
 
 ## 断线与会话
 
@@ -33,7 +40,8 @@
   `inst.namespace().variable` / `SkillObject` 操作）在内部直接抛该异常。
 - 非 local 的 `Client` 只有一条 SSH/Bridge/session，同时最多一个活跃 `Instance`；
   `Instance.close()` 发送 `DETACH` 丢弃对应 AgentLink，不关闭 SSH，Client 仍可绑定
-  下一个实例。`Client.close()` 关闭整条 SSH，并使在途请求以 `SessionGone` 失败。
+  下一个实例，并使同一实例上正在等待的无超时请求以 `SessionGone` 结束。
+  `Client.close()` 关闭整条 SSH，并使在途请求以 `SessionGone` 失败。
 - 远程 `Client` 创建时不建连；首次 `sessions`、`instance` 或其他远程操作通过统一
   入口建立并握手，并发首次访问只建立一条 SSH。`Client.check_connection(timeout)`
   可主动校验：未连接时建连、握手并发送一次 `LIST`，已连接时只复用现有 SSH 做一次
@@ -102,7 +110,7 @@
 - Agent 在 CIW 管道断开时由自身看门狗退出；本地模式由 Agent socket EOF 结束等待。
 - 这些检查只读 OS 进程状态，不向 CIW 发周期 `PING`，不会干扰用户正在操作的 Virtuoso。
 - Virtuoso 进程还活着但 CIW 卡在模态对话框、死锁或超长操作时，没有可靠“死亡”信号，
-  仍按 `timeout` / `uncertain` 处理。进程存活不等于响应正常。
+  配置了超时时仍按 `timeout` / `uncertain` 处理；未配置超时时会一直等待。进程存活不等于响应正常。
 
 ## 结果传输与背压
 

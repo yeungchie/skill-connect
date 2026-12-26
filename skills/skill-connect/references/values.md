@@ -3,15 +3,15 @@
 `inst.namespace` 是命名空间集合，不是单个命名空间：
 
 ```python
-inst.namespace()            # 默认命名空间 IL
-inst.namespace("ycGeom")    # 等价于 inst.namespace.ycGeom / inst.namespace["ycGeom"]
+inst.namespace()              # 默认命名空间 IL
+inst.namespace("ycPathLib")   # 等价于 inst.namespace.ycPathLib / inst.namespace["ycPathLib"]
 ```
 
 ## 命名空间作用域
 
 ```python
-ns = inst.namespace("ycGeom")
-ns.name          # "ycGeom"
+ns = inst.namespace("ycPathLib")
+ns.name          # "ycPathLib"
 ns.instance      # 所属 Instance
 
 ns.function      # 函数访问器；短别名 ns.func

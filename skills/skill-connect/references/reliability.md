@@ -4,20 +4,24 @@
 
 - 每个 CIW 串行执行 SKILL 请求；同一 `Instance` 的公开请求在客户端也会串行化。
 - Agent 维护请求队列，上限 256；超过后新请求快速返回 `busy`。
+- SKILL 执行默认不设 deadline：未配置 Instance 超时时，请求会一直等到结果返回，或实例/会话失联。
 - `inst.exec()` 的 `queue=True`（默认）会等待队列；`queue=False` 在队列非空或已有请求运行时立即返回 `busy`，且不会把请求留在队列里。
 - `inst.busy(timeout=1.0)` 返回 `BusyStatus(state, queue_depth, running_request, waited_ms)`：
   - 本地队列非空或已有运行请求 → `busy`；
   - 队列为空且向 CIW 发 `PING` 在 1 秒内收到 `PONG` → `idle`；
   - 队列为空但 CIW 未在 1 秒内响应 → `unknown`。
-- `busy()` 没有后台周期探针；`unknown` 只说明 CIW 当前没回应，不等于进程已死。Virtuoso 卡在模态对话框、死锁或超长操作时仍可能保持进程存活，此时只能得到 `timeout` / `uncertain`。
+- `busy()` 没有后台周期探针；`unknown` 只说明 CIW 当前没回应，不等于进程已死。Virtuoso 卡在模态对话框、死锁或超长操作时仍可能保持进程存活；配置了执行超时的长请求才会得到 `timeout` / `uncertain`，未配置时一直等待。
 
 ## 超时与不确定结果
 
-- `timeout` 是端到端 deadline，包含排队等待时间。处理结果时先看 `status` 与 `executed`，不要只看异常类：
+- 执行超时在创建 `Instance` 时显式配置：`session.instance(timeout=30.0)`、`client.instance(code, timeout=30.0)` 或 `client.headless(..., timeout=30.0)`；默认 `None`（不限制）。`inst.exec(code, timeout=...)` 可单次覆盖。`busy()`、`query()`、`exit(timeout=30.0)` 等控制操作保留各自的有限超时，不受 Instance 默认值影响。
+- 对话式 AI 通过同步工具调用执行 SKILL 时，可把显式短 `timeout` 当作控制权租约：到期后先结束本次工具调用，用 X11 侧路观察/处置弹窗，再 `query(request_id)` 轮询结果；流程见 `recipes.md`。
+- 设置了 `timeout` 时，它是包含排队等待时间的端到端 deadline。处理结果时先看 `status` 与 `executed`，不要只看异常类：
   - `timeout` 且 `executed=False`：deadline 前尚未执行，明确未执行；用户确认仍要执行时可显式重发。
   - `uncertain`（通常 `executed=True`）：请求已投递给 CIW，但 deadline 内未收到最终结果；必须视为“可能已执行”，绝不自动重试。
   - 执行后返回 `error` 且 `executed=True`：代码已经运行并报错，也可能已有部分副作用；不要自动重跑。
-- `uncertain` 后的处理闭环：
+- 未设置超时时不会因等待时间产生 `timeout` 或 `uncertain`。CIW 被模态框或死锁阻塞时会一直等待：用 X11 侧路诊断并解除阻塞，或 `inst.close()` / `client.close()` 结束等待（等待中的客户端调用收到 `SessionGone`）；实例/CIW 本身消失仍会尽快返回 `INSTANCE_GONE` / `InstanceGone`。
+- 发生 `uncertain` 后的处理闭环：
   1. 调用 `inst.query(request_id)` 查询同一请求的迟到回执（不阻塞、不重放）；
   2. 若仍是 `uncertain`，间隔数秒后再查，设置有限次数和截止时间；
   3. 收到最终 `ok` / `error` 回执后按该结果处理；超过回执保留时间或 `query` 返回 `RECEIPT_NOT_FOUND` 仍未知时，把 `request_id` 和未决状态报告给用户，不要盲重重发。
@@ -68,7 +72,7 @@ for _ in range(10):
 
 ## 无头实例
 
-- `client.headless(command=None, ...)` 通过命令模板启动无头 Virtuoso/CIW；`command` 省略时取 profile 的 `headless_command`。
+- `client.headless(command=None, ..., startup_timeout=60.0, timeout=None)` 通过命令模板启动无头 Virtuoso/CIW；`command` 省略时取 profile 的 `headless_command`。`startup_timeout` 只限制启动到就绪；`timeout` 配置返回 Instance 的默认执行超时（默认不限制）。
 - 模板由服务端 `/bin/sh -c` 执行，必须把 `{script}` 作为独立 shell 参数（会被替换为固定 `headless.il` 路径）；模板必须让 CIW 进程在前台运行到退出。需要环境模块、登录环境或内部 wrapper 时要写进模板或 wrapper；不会自动读取 `.bashrc` / `.cshrc`。
 - `headless.il` 按需加载服务端 `load.il`：`virtuoso -nograph` 等经 `.cdsinit` 已加载时直接复用；`dbAccess -load` 不读 `.cdsinit`，会自动加载。
 - `startup_timeout` 只限制从启动到就绪的时间；启动超时或进程提前退出抛 `SkillConnectError`，错误包含 stdout/stderr 日志路径和尾部。

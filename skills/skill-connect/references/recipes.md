@@ -10,15 +10,16 @@ from skill_connect import Client
 with Client.from_config() as client:
     client.check_connection()
 
-    for session in client.sessions:
+    sessions = client.sessions
+    for session in sessions:
         print(session.code, session.label, session.workdir)
 
-    with client.instance("7K4M-2XQ9") as inst:   # 或 client.instance(label="main")
+    with sessions[0].instance() as inst:         # 多实例时选择对应 session
         ns = inst.namespace()
         print(ns.name)                            # "IL"
 ```
 
-- `sessions` 每次读取都是当前快照；`session.instance()` 可直接拿到实例句柄。
+- `sessions` 每次读取都是当前快照；已有会话时优先用 `session.instance()` 直接拿到实例句柄（等价于 `client.instance(session.code)`）。只有已知 `code` / `label` 而无需先列会话时，才直接调用 `client.instance(code, label=...)`。
 - 远程 Client 已有活跃实例时先 `inst.close()` 再绑定另一个；要同时使用多个远程实例，用多个 Client。
 - `code` 不区分大小写，连字符和空格会被忽略；下面示例中的 `"7K4M-2XQ9"` 与 `"7K4M2XQ9"` 等价。
 
@@ -53,12 +54,12 @@ if win:
         win.dimmingOn = not bool(before)
         win.dimmingOn = before
 
-yc = inst.namespace.ycGeom
-p = yc.func.Point([3, 4])
-print(p.x(), p.distanceTo(yc.func.Point([0, 0])))   # 3.0 5.0
+yc_path = inst.namespace.ycPathLib
+p = yc_path.func.Path("a/b.txt")
+print(p.name(), p.str())   # b.txt a/b.txt
 ```
 
-`Point` 的方法属性是 funobj；`p.x()` 直接调用 `Point->x`。名字与 Python 辅助方法冲突时用 `p.__skill__.call("x")`。
+`Path` 的方法属性是 funobj；`p.name()` 直接调用 `Path->name`。名字与 Python 辅助方法冲突时用 `p.__skill__.call("name")`。
 
 ## 读写变量与别名语义
 
@@ -205,6 +206,90 @@ with Client.host("eda-01", user="virtuoso-user") as client:
 
 - `Client.open()` / `Client.run()` 不经过 CIW 队列；`Instance.open()` 的相对路径会查询一次 Virtuoso 当前工作目录。
 
+## X11 观测、截图与模态弹窗解阻塞
+
+CIW 被意外模态弹窗阻塞时，通过独立的 `X11Session` 交替执行“查看 → 操作 → 查看”。查看优先结构化属性（`WindowInfo` / `diagnose()`），属性不足以判断画面内容时才 `screenshot()`；操作优先协议事件 `close_window()`，其次键盘 `key()`，最后鼠标 `click()`。核心库不自动恢复、不重试。
+
+### 对话式 AI：短超时归还控制权
+
+AI 通过同步工具调用执行 SKILL 时，单次调用若一直阻塞，LLM 无法中途发起 X11 操作。需要 AI 介入时，在创建 `Instance` 时显式设置较短的 `timeout`（例如 10–20 秒，并让外层工具调用超时大于它），把到期的 `uncertain` 当作“请求仍在 CIW 运行、先归还控制权”，不是失败。弹窗是否出现无需提前知道。
+
+第一次工具调用，发起操作并在超时后输出 `request_id`：
+
+```python
+from skill_connect import Client
+from skill_connect.errors import UncertainError
+
+with Client.from_config() as client:
+    session = client.sessions[0]
+    with session.instance(lazy_init=True, timeout=15.0) as inst:
+        try:
+            # 有结构化入口时优先结构化调用；替换为实际函数名与参数
+            value = inst.namespace().func.some_function(1, 2)
+        except UncertainError as exc:
+            print("PENDING", exc.request_id)  # 原请求仍在 CIW 运行，不要重发
+        else:
+            print("DONE", value)
+```
+
+`inst.namespace().func.xxx(...)` 直接返回 SKILL 函数返回值，失败或超时直接抛异常；`inst.exec("xxx()")` 返回 `Result` 包装，不自动抛业务异常，需要检查 `result.status`/`error`（必要时调用 `raise_for_status()`）。两者是不同入口，不要混用；`exec` 遇到 `uncertain` 时读取 `result.request_id`。
+
+第二次工具调用，查看并处理弹窗：
+
+```python
+with Client.from_config() as client:
+    session = client.sessions[0]
+    with session.x11() as x11:
+        dialog = x11.wait_modal(timeout=8.0)
+        if dialog is not None:
+            # 查看优先 diagnose()/结构化属性；属性不足时才 screenshot()
+            if "WM_DELETE_WINDOW" in dialog.protocols:
+                x11.close_window(
+                    dialog.window_id,
+                    expect_fingerprint=dialog.fingerprint,
+                )
+            else:
+                x11.key(
+                    dialog.window_id,
+                    "Escape",
+                    expect_fingerprint=dialog.fingerprint,
+                )
+
+            after = x11.diagnose()
+            still = next(
+                (w for w in after.windows if w.window_id == dialog.window_id),
+                None,
+            )
+            if still is not None:
+                shot = x11.screenshot(
+                    scope="content",
+                    window_id=still.window_id,
+                    include_cursor=False,
+                )
+                shot.save("dialog.png")  # 查看 PNG，确定按钮位置或当前焦点
+                shot.click(x11, 54, 60)  # 按实际截图替换像素坐标
+                # 动作后再次查看确认，不要连续盲发
+```
+
+第三次工具调用，查询迟到回执：
+
+```python
+with Client.from_config() as client:
+    session = client.sessions[0]
+    with session.instance(lazy_init=True) as inst:
+        receipt = inst.query(request_id)
+        print(receipt.status, receipt.value)  # uncertain 时稍后再查，不要重发
+```
+
+- `lazy_init=True` 在 CIW 可能仍被阻塞时很重要：跳过绑定阶段的 `official_functions` 预加载，避免查询前又排入 CIW 队列。
+- 外层工具调用超时必须大于 `Instance` 的 `timeout`（Agent 还会多等约 2 秒）；`exec` 可按单次覆盖 `timeout`，结构化调用只能在创建 Instance 时设置。
+- `query(request_id)` 只读取原请求的迟到回执；`uncertain` 表示仍在运行，继续有限次轮询。普通长操作也按同样方式处理：先接受超时归还控制权，再轮询结果。
+- 新的 Client 查询可取得标量结果；若最终结果是 `SkillList` / `SkillTable` / `SkillObject` 等活引用，它仍属于原会话。需要保留原 Client/Instance 的持久 Python/REPL/MCP 进程继续交互，或在原请求完成后重新获取数据。
+- 如果弹窗处理规则能完全写死在脚本里，脚本内部可以在后台线程执行阻塞调用、主线程用 X11 自动处置；那不是 LLM 在一次同步工具调用中的介入方式。
+- `x11.wait_modal()` 返回结构化的 `WindowInfo`，AI 可先按 `protocols/states/focused` 等事实决策；只有需要画面信息时才 `screenshot()`，并用 `shot.click(x11, px, py)` 点击截图目标窗口。
+- 每次动作前都会重新校验窗口归属与指纹；`close_window()` 还要求窗口声明 `WM_DELETE_WINDOW`，`click()` / `key()` 还会校验焦点/活动状态与坐标。状态变化时抛 `X11FingerprintMismatch`、`X11NotActive` 等，重新 `diagnose()` 再判断。
+- CIW 在脚本启动前就已被弹窗阻塞时，只需要 X11 观测可直接 `session.x11()`（或 `client.x11(...)`）；若还需 `Instance` 句柄且不需要执行 SKILL，可用 `session.instance(lazy_init=True)`（或 `client.instance(code, lazy_init=True)`）跳过绑定阶段初始化。
+
 ## 忙闲、超时查询与退出
 
 ```python
@@ -221,4 +306,5 @@ inst.exit(timeout=30.0)                             # 仅在确实要退出 CIW 
 ```
 
 - `busy()` 返回 `idle` / `busy` / `unknown`；`unknown` 不等于进程已死。
+- `timeout` 只在创建 `Instance` 时显式设置（或 `exec` 单次覆盖）才生效；默认不限制。
 - `timeout` 且 `executed=False` 表示未执行；`uncertain` 表示已投递但结果未知，不能自动重试，先按 `reliability.md` 用 `query()` 做有限次查询。

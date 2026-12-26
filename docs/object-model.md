@@ -215,8 +215,8 @@ cv.__db__.lpp = value
 - `funobj` / `symbol` 类型的 `SkillObject` 可以直接调用：
 
   ```python
-  p = inst.namespace.ycPathLib.function.Path("xxx")
-  p.name()  # p->name()
+  p = inst.namespace.ycPathLib.function.Path("a/b.txt")
+  p.name()  # "b.txt"，等价于 p->name()
   p.__skill__.call("name")  # 等价写法；名字与 Python 辅助方法冲突时使用
   ```
 
@@ -229,8 +229,8 @@ cv.__db__.lpp = value
   首次触发一次 `attrs` 查询并按对象缓存，实例忙时跳过（不排队），避免补全阻塞；
   需要重新获取属性列表时用 `cv.__skill__.refresh()`；
 - 引用按会话隔离，不设 TTL 与数量上限；对象回收时按批发送 `RELEASE_BATCH`；
-- `Point->x` 这类 SKILL++ 方法是函数对象，`cv.x` 返回方法的 `SkillObject`；
-  `cv.x()` 直接调用；名字与 Python 辅助方法冲突时用 `cv.__skill__.call("x")`；
+- `Path->name` 这类 SKILL++ 方法是函数对象，`p.name` 返回方法的 `SkillObject`；
+  `p.name()` 直接调用；名字与 Python 辅助方法冲突时用 `p.__skill__.call("name")`；
 - 服务端返回的 symbol 也绑定到实例，可以直接 `fn(1)` 调用，等价于 SKILL 的
   `funcall(fn 1)`；
 - `hasattr(cv, "foo")` 不可靠：缺失属性可能返回 nil，也可能直接报错；判断存在性用 `cv.__skill__.has("foo")`。
@@ -275,22 +275,22 @@ variables._is_bound("x")
 
 ## inst.namespace.<ns>：命名空间作用域
 
-`inst.namespace` 本身是命名空间集合；`inst.namespace.ycGeom`、`inst.namespace("ycGeom")`、
-`inst.namespace["ycGeom"]` 等价。namespace 不能嵌套；只按名字查找，不提供枚举：
+`inst.namespace` 本身是命名空间集合；`inst.namespace.ycPathLib`、`inst.namespace("ycPathLib")`、
+`inst.namespace["ycPathLib"]` 等价。namespace 不能嵌套；只按名字查找，不提供枚举：
 
 ```python
-ns = inst.namespace.ycGeom
-ns = inst.namespace("ycGeom")
-ns = inst.namespace["ycGeom"]
-ns.name  # "ycGeom"
+ns = inst.namespace.ycPathLib
+ns = inst.namespace("ycPathLib")
+ns = inst.namespace["ycPathLib"]
+ns.name  # "ycPathLib"
 ns.instance  # 该命名空间所属的 Instance
 
-ns.function.Point([1, 2])  # ycGeom::Point
-ns.function["Point"]([1, 2])
+ns.function.Path("a/b.txt")  # ycPathLib::Path
+ns.function["Path"]("a/b.txt")
 ns.variable.someVar
 ns.variable["someVar"] = 1
 ns.variable._is_bound("someVar")
-ns.func.Point([1, 2])  # ns.function 的短别名
+ns.func.Path("a/b.txt")  # ns.function 的短别名
 ns.var.someVar  # ns.variable 的短别名
 ns.plist(Symbol("someVar"))
 ns.plist.someVar
@@ -306,8 +306,8 @@ ns.dpl.someVar
 - 绑定后的访问器只作用于该 namespace，不接受跨 namespace 限定名；传入含 `::`/`:::`
   的名字会抛 `ValueError`。切换 namespace 必须重新从 `inst.namespace.<ns>`（或
   `inst.namespace(name)` / `inst.namespace[name]`）选择；例如先取
-  `ns = inst.namespace.ycGeom`，再用 `ns.function.Point`，不能写成
-  `inst.namespace().function["ycGeom::Point"]` 或 `ns.function["ycGeom::Point"]`。
+  `ns = inst.namespace.ycPathLib`，再用 `ns.function.Path("a/b.txt")`，不能写成
+  `inst.namespace().function["ycPathLib::Path"]` 或 `ns.function["ycPathLib::Path"]`。
 
 ## plist / dpl / DPL
 

@@ -1,6 +1,6 @@
 ---
 name: skill-connect
-description: 通过 skill-connect 的 Python API 操作运行中的 Cadence Virtuoso/CIW：发现并绑定实例、调用 SKILL 函数、读写 SKILL 变量、操作活 list/table/数据库对象、在无对应结构化 API 时执行原始 SKILL 兜底，以及使用文件、服务端命令与无头实例等现有能力。只要任务涉及用 Python 通过 skill-connect 操控 Virtuoso、CIW、cellview 或 SKILL 数据，就应使用本 skill，而不是自己拼 SSH、socket 或 exec 绕路。
+description: 通过 skill-connect 的 Python API 操作运行中的 Cadence Virtuoso/CIW：发现并绑定实例、调用 SKILL 函数、读写 SKILL 变量、操作活 list/table/数据库对象、在无对应结构化 API 时执行原始 SKILL 兜底，使用文件、服务端命令与无头实例，以及在 CIW 被模态弹窗阻塞时通过 X11 侧路诊断、协议关窗、按键或截图点击解阻塞。只要任务涉及用 Python 通过 skill-connect 操控 Virtuoso、CIW、cellview 或 SKILL 数据，就应使用本 skill，而不是自己拼 SSH、socket 或 exec 绕路。
 ---
 
 # skill-connect 使用指南
@@ -9,11 +9,11 @@ description: 通过 skill-connect 的 Python API 操作运行中的 Cadence Virt
 
 ## 核心模型
 
-- `Client` 是连接入口，`Instance` 对应一个运行中的 Virtuoso CIW。同一 CIW 串行执行 SKILL 请求；`timeout` 是包含排队时间的端到端期限。
+- `Client` 是连接入口，`Instance` 对应一个运行中的 Virtuoso CIW。同一 CIW 串行执行 SKILL 请求；执行默认不设超时，需要时限时在创建 `Instance` 时传 `timeout`（包含排队时间的端到端秒数），`inst.exec(..., timeout=...)` 可单次覆盖。`busy()` / `query()` / `exit()` 等控制操作保留各自的有限超时。
 - 调用链为 Python → 本地 socket 或 SSH/Bridge → Agent → CIW。`SkillList`、`SkillTable`、`SkillObject` 等是留在 CIW 的活引用，客户端只保存代理。
 - **首选原则**：常规操作一律通过 `ns.func` / `ns.var` / 活引用 / 专用方法等结构化 API 完成；`inst.exec()` 只是在没有对应结构化 API 时的最后兜底，绝不能为了调用已有函数或读写变量去拼接 SKILL 字符串。循环、条件和局部逻辑写在 Python 侧。
 - 远程 `Client` 有一条 SSH，同时最多绑定一个活跃 `Instance`；需要互不影响的多个远端实例时创建多个 `Client`。本地 `Client` 可以同时绑定多个实例。
-- 当前没有 X11 诊断/截图或 MCP 工具。CIW 被模态窗口堵住时，`busy()` 可能是 `unknown`，请求可能 `timeout` 或 `uncertain`；进程仍可能存活，不要假设已经死亡。
+- X11 诊断、截图与受控动作走独立的 `client.x11(code, label=...)`；它不创建 `Instance`、不进入 CIW 队列，CIW 被模态窗口堵住时仍可使用。当前没有 MCP 工具。CIW 阻塞时 `busy()` 可能是 `unknown`；只有配置了执行超时时，长请求才可能 `timeout` 或 `uncertain`。进程仍可能存活，不要假设已经死亡。查看与操作分开选择：查看优先 `diagnose()`，属性不足以判断画面时才 `screenshot()`；操作优先 `close_window()`，其次 `key()`，最后 `click()`。
 
 ## 连接与实例选择
 
@@ -28,16 +28,17 @@ from skill_connect import Client
 
 with Client.from_config() as client:          # 也可用 Client.local() 或 Client.host(...)
     client.check_connection()                 # 需要时主动校验并建立连接
-    for session in client.sessions:           # 每次访问都是当前快照
+    sessions = client.sessions                # 每次访问都是当前快照
+    for session in sessions:
         print(session.code, session.label, session.workdir)
 
-    with client.instance("7K4M-2XQ9") as inst:
+    with sessions[0].instance() as inst:      # 多实例时选择对应 session
         ...
 ```
 
-- `client.sessions` 返回当前存活实例的 `SessionInfo` 元组：`code`、`label`、`pid`、`workdir`、`hostname`、`agent_alive`、`ciw_alive`、`last_seen`、`agent_version`。`session.instance()` 等价于 `client.instance(session.code)`；快照放置较久时重新读取 `sessions`。
-- `client.instance()` 必须显式给出 `code` 或 `label`，不会自动使用 `[current].instance`。`label` 重名会抛 `AmbiguousInstance`，改用 `code`；无匹配抛 `InstanceNotFound`。`lazy_init=True` 跳过绑定阶段初始化（当前为 IL 官方函数补全列表预加载），默认 `False` 保持原行为；CIW 阻塞时不需要执行 SKILL 的控制句柄可用它。
-- `code` 不区分大小写，连字符和空格会被规范化去掉，例如 `"7K4M-2XQ9"` 与 `"7K4M2XQ9"` 等价；直接使用 `session.code` 即可。
+- `client.sessions` 返回当前存活实例的 `SessionInfo` 元组：`code`、`label`、`pid`、`workdir`、`hostname`、`agent_alive`、`ciw_alive`、`last_seen`、`agent_version`。**已有会话快照时优先用 `session.instance()`**（等价于 `client.instance(session.code)`，无需重复传 code）；快照放置较久时重新读取 `sessions`。
+- `client.instance()` 用于已知 `code` 或 `label` 但尚未取得会话快照时，必须显式给出其一，不会自动使用 `[current].instance`。`label` 重名会抛 `AmbiguousInstance`，改用 `code`；无匹配抛 `InstanceNotFound`。`lazy_init=True` 跳过绑定阶段初始化（当前为 IL 官方函数补全列表预加载），默认 `False` 保持原行为；CIW 阻塞时不需要执行 SKILL 的控制句柄可用它。
+- `code` 不区分大小写，连字符和空格会被规范化去掉，例如 `"7K4M-2XQ9"` 与 `"7K4M2XQ9"` 等价；传给 `client.instance()` 时可直接使用 `session.code`。
 - `client.active_instances` 查看当前绑定。远程 `Client` 已绑定实例时再绑定另一个会抛 `InstanceAlreadyActive`，先 `inst.close()`。
 - `Client` 与 `Instance` 都支持 `with`。`inst.close()` 只解除绑定，不关闭 CIW；`Client.close()` 关闭整条连接。
 
@@ -47,7 +48,7 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 | --- | --- | --- |
 | 连接目标 | `Client.from_config()` / `Client.local()` / `Client.host(...)` | 手读 `skill-connect.toml`、自己开 SSH |
 | 查连接与实例 | `client.check_connection()`、`client.sessions`、`session.instance()`、`client.instance(code, label=...)`、`client.active_instances` | 扫描 runtime 目录或日志、发空请求探测 |
-| 选命名空间 | `inst.namespace()` 是默认 `IL`；`inst.namespace("ycGeom")`、`inst.namespace.ycGeom`、`inst.namespace["ycGeom"]` 等价；`ns.func` / `ns.var` 是 `.function` / `.variable` 的短别名 | 在已绑定命名空间里写 `ns.func["ycGeom::Point"]`，或嵌套命名空间 |
+| 选命名空间 | `inst.namespace()` 是默认 `IL`；`inst.namespace("ycPathLib")`、`inst.namespace.ycPathLib`、`inst.namespace["ycPathLib"]` 等价；`ns.func` / `ns.var` 是 `.function` / `.variable` 的短别名 | 在已绑定命名空间里写 `ns.func["ycPathLib::Path"]`，或嵌套命名空间 |
 | 调用 SKILL 函数 | `ns.func.name(...)` 或 `ns.func["name"](...)`；同一命名空间的函数对象会复用；SKILL `alias` 定义的名字也可直接调用 | 拼 `inst.exec("name(...)")` 字符串 |
 | 发现函数 / 查文档 | `fn.__doc__` 按需查询并缓存；`dir(inst.namespace().func)` 给出 IL 官方补全名；按前缀搜索用 `inst.namespace().func.listFunctions("prefix")` | 把 `dir()` 当作全部函数范围；编造未确认的函数名或签名；用 `exec` 拼 `listFunctions`/`help` |
 | 读写变量 | `ns.var.x`、`ns.var["_x"]`、`ns.var.x = ...`、`del ns.var.x`；`_is_bound(name)` / `_get(name, default)` | 用 `exec("x = ...")` 代替变量访问器 |
@@ -57,6 +58,7 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 | plist / DPL | `ns.plist`、`ns.dpl`、`Symbol("name")`；直接在活映射上读写 | 把它们当普通 Python dict/list，或拼 `get` / `putprop` 字符串 |
 | 无对应 API 的原始 SKILL | `inst.exec(code, timeout=..., queue=...)`，结果用 `Result` 检查 | 用它代替常规变量、函数、list/table/object 访问 |
 | 忙闲 / 超时后续查 | `inst.busy()`；`inst.query(request_id)` | 发 `1 + 1` 探测；盲目重发可能已执行的操作 |
+| CIW 阻塞诊断与弹窗 | `session.x11()`（或 `client.x11(...)`）的 `wait_modal()` / `diagnose()` / `close_window()` / `key()` / `screenshot()` / `click()`；截图点击用 `shot.click(x11, px, py)`；闭环见 `references/recipes.md` | 假设进程已死、直接 `inst.exit()`、杀进程或重发可能已执行的长请求；默认先截图点鼠标 |
 | 文件读写 | `client.open(path, ...)`（相对目标账号 HOME）或 `inst.open(path, ...)`（相对 Virtuoso 当前工作目录） | 用 `client.run(["cat", ...])`、base64 或手工重定向 |
 | 服务端普通命令 | `client.run([...], ...)`，需要 shell 语法时 `shell=True` | 用 `inst.exec("system(...)")` 或另起 SSH |
 | 启动无头 CIW | `client.headless(command, ...)`，配合 `with` 自动退出；命令模板必须包含 `{script}` | 自己拼 `load.il` 路径或直接手写启动脚本 |
@@ -65,14 +67,43 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 
 ## Result、忙闲与错误处理
 
-- `inst.exec()` 返回 `Result`，不会自动抛业务异常。先看 `result.ok` 或 `status`：`ok` / `error` / `busy` / `timeout` / `uncertain` / `rejected`；需要异常时调用 `result.raise_for_status()`。
+- `ns.func.xxx(...)`、`ns.var.x` 等结构化调用直接返回 SKILL 返回值；失败或超时直接抛异常（如 `UncertainError`），统一从 `skill_connect.errors` 捕获。
+- `inst.exec(code)` 返回 `Result` 包装，不会自动抛业务异常。先看 `result.ok` 或 `status`：`ok` / `error` / `busy` / `timeout` / `uncertain` / `rejected`；需要异常时调用 `result.raise_for_status()`。
   - 关键字段：`value`、`error`（`code`、`message`、`details`、`retryable`）、`request_id`、`executed`、`retryable`、耗时字段、`chunked`。
-- 结构化访问器失败时直接抛异常；统一从 `skill_connect.errors` 捕获 `SkillConnectError` 及其子类。
-- `timeout` 包含排队时间。`queue=True`（默认）等待队列；`queue=False` 在队列非空或 CIW 不空闲时快速返回 `busy`。Agent 队列有容量上限。
-- 先看 `status` 和 `executed`：`timeout` 且 `executed=False` 表示 deadline 前未执行（可在确认后显式重发）；`uncertain`（通常 `executed=True`）表示已投递但结果未知，绝不能自动重试，应先 `inst.query(request_id)` 查询迟到回执。回执只由 Agent 保存在内存中（约 10 分钟、每实例最多 100 条），Agent 重启即丢失；当前没有阻塞 `wait` 或取消已投递给 CIW 的在途请求的能力。`query` 仍不确定时按合理间隔有限次轮询；超过保留期或返回 `RECEIPT_NOT_FOUND` 仍未知时，把 `request_id` 报告给用户，不要重发。
+- 执行超时按 `Instance` 配置：`session.instance(timeout=...)`、`client.instance(..., timeout=...)`、`client.headless(..., timeout=...)`；默认不限制。`inst.exec(..., timeout=...)` 可单次覆盖。`timeout` 包含排队时间；`queue=True`（默认）等待队列，`queue=False` 在队列非空或 CIW 不空闲时快速返回 `busy`。Agent 队列有容量上限。
+- 未设置超时时，请求不会因等待时间产生 `timeout` 或 `uncertain`；CIW 被弹窗堵住会一直等待，应通过 X11 侧路解除阻塞，或关闭 Instance/Client 结束等待。设置超时后先看 `status` 和 `executed`：`timeout` 且 `executed=False` 表示 deadline 前未执行（可在确认后显式重发）；`uncertain`（通常 `executed=True`）表示已投递但结果未知，绝不能自动重试，应先 `inst.query(request_id)` 查询迟到回执。回执只由 Agent 保存在内存中（约 10 分钟、每实例最多 100 条），Agent 重启即丢失；当前没有阻塞 `wait` 或取消已投递给 CIW 的在途请求的能力。`query` 仍不确定时按合理间隔有限次轮询；超过保留期或返回 `RECEIPT_NOT_FOUND` 仍未知时，把 `request_id` 报告给用户，不要重发。
 - `inst.busy()` 返回 `BusyStatus(state, queue_depth, running_request, waited_ms)`；`state` 为 `idle` / `busy` / `unknown`。`unknown` 表示 CIW 未在探测时限内响应，不代表进程已退出。
 - `INSTANCE_GONE` / `InstanceGone`：CIW 或 Agent 已失联；`exec()` 在 `Result` 中给出错误码，结构化接口直接抛异常，不会自动重绑或重试。
 - 详见 `references/reliability.md` 与 `references/troubleshooting.md`。
+
+## X11 旁路与意外弹窗
+
+CIW 被模态弹窗阻塞时，不要重发长请求、`inst.exit()` 或杀进程；用 `session.x11()` 独立侧路，不占 `Instance._lock` 或活跃 Instance 名额。查看与操作分开：
+- **查看**：`wait_modal()`/`diagnose()` 的结构化属性、焦点、`protocols`、`states` 优先；只有属性不足以判断画面内容时才 `screenshot()`。
+- **操作**：`close_window()`（协议事件）→ `key()`（键盘）→ `click()`（鼠标）；动作后重新查看确认。
+- **对话式 AI 介入**：同步工具调用若一直阻塞，LLM 无法中途行动。创建 `Instance` 时显式设置较短 `timeout`（如 10–20 秒，外层工具超时更大），把到期的 `UncertainError`（结构化调用）或 `Result.status == "uncertain"`（`exec`）当作归还控制权，输出 `request_id` 后结束本次调用；下一次调用用 `session.x11()` 处置弹窗，再用 `query(request_id)` 轮询结果。未设置超时的默认行为只适合能自行完成的长脚本。
+
+```python
+session = client.sessions[0]  # 多实例时按 code / label 选择
+with session.x11() as x11:
+    # 仅有 code/label 时用 client.x11("7K4M-2XQ9") / client.x11(label="...")
+    dialog = x11.wait_modal(timeout=8.0)
+    if dialog is not None:
+        # 先基于结构化事实决策；不足时再 diagnose()，最后才 screenshot()
+        if "WM_DELETE_WINDOW" in dialog.protocols:
+            x11.close_window(dialog.window_id, expect_fingerprint=dialog.fingerprint)
+        else:
+            x11.key(dialog.window_id, "Escape", expect_fingerprint=dialog.fingerprint)
+        # 需要视觉定位按钮时才截图：
+        # shot = x11.screenshot(scope="content", window_id=dialog.window_id)
+        # shot.click(x11, px, py)
+```
+
+- 已有 `SessionInfo` 用 `session.x11()`；只有已知 `code`/`label` 时用 `client.x11(...)`。`wait_modal(timeout=8.0)` 返回活动/聚焦的模态 `WindowInfo` 或 `None`，不截图。
+- `diagnose()` 返回 `x11_state`、`hint`（`suspected_modal_dialog` / `operation_in_progress`）、窗口/焦点/队列/存活事实；`WindowInfo` 含 `protocols`、`states`、`fingerprint` 等。
+- `screenshot()` 返回 `Screenshot`（`png`、`capture_rect`、`window_fingerprint` 等）；`shot.click(x11, px, py)` 按截图内像素坐标点击目标窗口。核心库不做图像识别，决策由你根据结构化事实或截图完成。
+- 所有动作带 `expect_fingerprint`（来自 `WindowInfo.fingerprint` 或 `shot.window_fingerprint`）；服务端重新校验归属/指纹，`click`/`key` 还校验活动/聚焦与坐标范围，失败不重试。`close_window()` 要求窗口声明 `WM_DELETE_WINDOW`，不要求活动/聚焦。
+- 若还需 `Instance` 句柄而 CIW 可能已阻塞，用 `session.instance(lazy_init=True)` 跳过 `official_functions` 预加载；完整的三次工具调用示例见 `references/recipes.md`。`ns.func` 结构化调用抛 `UncertainError`，`inst.exec` 返回 `Result`；不要混淆这两种入口。
 
 ## 活引用与常见陷阱
 
@@ -102,7 +133,7 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 
 - 当前 cellview：`cv = inst.namespace().func.geGetEditCellView()`；数据库属性用 `cv.__db__.cellName`、`cv.__db__.libName`、`cv.__db__.viewName` 读取。
 - 创建/删除对象：`rect = ns.func.dbCreateRect(cv, ["MET1", "drawing"], [[0, 0], [1, 1]])`；`ns.func.dbDeleteObject(rect)`。
-- 对象方法：`ns.ycGeom.func.Point([3, 4]).distanceTo(ns.ycGeom.func.Point([0, 0]))`。
+- 对象方法：`inst.namespace.ycPathLib.func.Path("a/b.txt").name()`；命名空间必须从 `inst.namespace` 选择。
 - 更多连接、cellview、对象、list/table、文件、`run`、`headless` 示例见 `references/recipes.md`。
 
 ## 参考文档

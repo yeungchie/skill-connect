@@ -26,7 +26,7 @@ Client.host(host, *, user=None, password=None, key=None, port=None,
 
 ```python
 client.sessions -> tuple[SessionInfo, ...]        # 每次访问重新查询
-client.instance(code=None, *, label=None, lazy_init=False) -> Instance
+client.instance(code=None, *, label=None, lazy_init=False, timeout=None) -> Instance
 client.active_instances -> tuple[Instance, ...]
 client.config -> dict | None                      # from_config 的配置快照（深拷贝）
 client.check_connection(timeout=10.0) -> None
@@ -34,17 +34,25 @@ client.run(args, *, input=None, timeout=None, check=False, text=None,
            encoding=None, errors=None, cwd=None, env=None, shell=False)
 client.open(file, mode="r", buffering=-1, encoding=None, errors=None,
             newline=None)
+client.x11(code=None, *, label=None) -> X11Session
 client.headless(command=None, *, code=None, label=None, runtime=None,
                 log_dir=None, log_level=None, log_max_bytes=None,
-                log_code=None, cwd=None, startup_timeout=60.0) -> Instance
+                log_code=None, cwd=None, startup_timeout=60.0,
+                timeout=None) -> Instance
 client.flush_releases(code=None) -> None
 client.close() -> None
 ```
 
-- `client.instance()` 必须给出 `code` 或 `label`；不会读取 `[current].instance`。远程 Client 同时只能有一个活跃 Instance；本地 Client 可多个。`lazy_init=True` 跳过绑定阶段初始化，留待首次需要时加载；默认 `False`。
+- `client.instance()` 用于已知 `code` 或 `label` 但尚未取得会话快照时，必须给出其一；不会读取 `[current].instance`。已有 `SessionInfo` 时优先用 `session.instance()`。远程 Client 同时只能有一个活跃 Instance；本地 Client 可多个。`lazy_init=True` 跳过绑定阶段初始化，留待首次需要时加载；默认 `False`。`timeout` 为该 Instance 的默认执行超时，默认 `None`（不限制）；已活跃实例只接受省略或相同值的 `timeout`，改值前先 `close()`。
 - `client.sessions` 已过滤确认不可用的实例，只返回当前存活实例；正常返回项中 `agent_alive` / `ciw_alive` 均为真，字段用于诊断和展示。`SessionInfo` 是查询时快照；不要长期缓存旧快照，重新查询 `sessions` 或使用 `session.instance()` 都会重新校验。
 - `check_connection()` 首次会建立并完成连接握手；成功后保留连接。失败不会自动重连。
 - 远程首次操作才懒建连；一个远程 Client 共用一条 SSH/Bridge。`close()` 或退出 `with` 会使在途请求失败。
+
+### `Client.x11()`
+
+- `client.x11(code=None, *, label=None) -> X11Session`：解析当前存活实例并返回独立的 X11 旁路句柄，必须给出 `code` 或 `label`。
+- 已有 `SessionInfo` 时优先 `session.x11()`，无需再传 `session.code`。
+- 不创建 `Instance`、不触发 `official_functions`、不占用 `RemoteClient` 的单活跃 Instance 名额；支持 `with`。
 
 ### `Client.run()`
 
@@ -71,7 +79,7 @@ client.close() -> None
 - 不会读取 `.bashrc` / `.cshrc`；环境模块或内部 wrapper 需写进模板。
 - `headless.il` 会按需加载服务端 `load.il`：`dbAccess -load` 走自动加载，`virtuoso -nograph` 等已加载时复用。
 - `with` 退出时自动 `inst.exit()`；`Client.close()` 也会清理本 Client 启动且尚未退出的无头实例。
-- `startup_timeout` 只限制启动到就绪；启动失败错误含日志路径与尾部。详见 `reliability.md`。
+- `startup_timeout` 只限制启动到就绪；`timeout` 是返回的 `Instance` 的默认执行超时（默认 `None` 不限制）。启动失败错误含日志路径与尾部。详见 `reliability.md`。
 
 ## `SessionInfo`
 
@@ -89,7 +97,8 @@ last_seen: float | None
 agent_version: str
 ```
 
-- `session.instance(lazy_init=False)` 等价于 `client.instance(session.code, lazy_init=...)`，并返回绑定的 `Instance`。
+- `session.instance(lazy_init=False, timeout=None)` 是已选定会话后的首选绑定入口，等价于 `client.instance(session.code, lazy_init=..., timeout=...)`，并返回绑定的 `Instance`。
+- `session.x11()` 返回该会话对应的 `X11Session`，等价于 `client.x11(session.code)`，不占用活跃 Instance 名额。
 - 这些是查询时快照；再次使用前若担心变化，重新读取 `client.sessions`。
 
 ## Instance
@@ -99,8 +108,9 @@ inst.code: str
 inst.display: str
 inst.label: str | None
 inst.session_id: str | None
+inst.timeout: float | None
 inst.namespace -> NamespaceCollection
-inst.exec(code, *, timeout=30.0, queue=True, wrap=True) -> Result
+inst.exec(code, *, timeout=None, queue=True, wrap=True) -> Result
 inst.busy(timeout=1.0) -> BusyStatus
 inst.query(request_id) -> Result
 inst.open(file, mode="r", buffering=-1, encoding=None, errors=None,
@@ -110,14 +120,40 @@ inst.close() -> None
 inst.flush_releases() -> None
 ```
 
-- `inst.namespace` 不是命名空间本身，而是集合：`inst.namespace()` 返回默认 `IL`；`inst.namespace("ycGeom")`、`.ycGeom`、`["ycGeom"]` 返回命名空间作用域。详见 `values.md`。
-- `inst.exec()` 仅在没有对应结构化 API 时作为原始 SKILL 兜底；它把 `code` 作为 SKILL 代码执行（默认用 `progn(...)` 包裹），返回 `Result`，不自动抛业务异常。常规函数、变量、list/table/object 操作应使用 `ns.func` / `ns.var` / 活引用 API，不要用 `exec` 拼接。`queue=False` 时队列忙/CIW 不空闲会立即返回 `busy`。
+- `inst.namespace` 不是命名空间本身，而是集合：`inst.namespace()` 返回默认 `IL`；`inst.namespace("ycPathLib")`、`.ycPathLib`、`["ycPathLib"]` 返回命名空间作用域。详见 `values.md`。
+- `inst.timeout` 是创建 `Instance` 时配置的默认执行超时，默认 `None` 表示不设 deadline。`inst.exec(..., timeout=None)` 继承该值，传正数可单次覆盖；结构化调用与活引用操作同样继承 Instance 超时。`busy()`、`query()`、`exit()` 保留各自的有限控制超时。
+- `ns.func.xxx(...)` 等结构化调用直接返回 SKILL 函数返回值，失败或超时直接抛异常（如 `UncertainError`）。
+- `inst.exec(code)` 仅在没有对应结构化 API 时作为原始 SKILL 兜底；它把 `code` 作为 SKILL 代码执行（默认用 `progn(...)` 包裹），返回 `Result` 包装，不自动抛业务异常，需要时检查 `status`/`error` 或调用 `raise_for_status()`。常规函数、变量、list/table/object 操作应使用 `ns.func` / `ns.var` / 活引用 API，不要用 `exec` 拼接。`queue=False` 时队列忙/CIW 不空闲会立即返回 `busy`。
 - `inst.exec(..., wrap=True)`（默认）会把代码包进 `progn(...)`，这是普通使用的正确选择，适合多语句或赋值；`wrap=False` 原样发送，只在代码已经自行用 `progn(...)` 包好、或确实需要发送原始单个 SKILL 表达式时使用；拿不准时保持默认 `True`。
 - `inst.busy()` 返回 `BusyStatus`；会先向 CIW 发一次 `PING`，1 秒内无响应为 `unknown`。
 - `inst.query(request_id)` 查询同一请求的已有迟到回执；不阻塞等待，也不会重新执行。
 - `inst.exit(timeout=30.0)` 请求 CIW 优雅退出；成功后实例自动关闭；超时抛 `SkillTimeout`，不会强杀 CIW；重复调用幂等。仅在用户明确要求退出时使用。
 - `inst.close()` 只解除当前客户端绑定并关闭该实例的数据连接；不发送退出请求，不关闭 CIW。退出 `with` 等同于 `close()`。
 - `inst.open()` 见上文；`inst.flush_releases()` 立即冲刷待释放引用。
+
+## X11Session
+
+```python
+x11.wait_modal(timeout=8.0) -> WindowInfo | None
+x11.diagnose(timeout=5.0) -> Diagnosis
+x11.screenshot(scope="window", window_id=None, margin=0, include_cursor=True,
+               timeout=10.0) -> Screenshot
+shot.click(x11, px, py, *, button="left", timeout=5.0) -> None
+x11.click(window_id, x, y, *, button="left", expect_fingerprint, timeout=5.0) -> None
+x11.key(window_id, key, *, expect_fingerprint, timeout=5.0) -> None
+x11.close_window(window_id, *, expect_fingerprint, timeout=5.0) -> None
+x11.close() -> None
+```
+
+- X11 请求走 Agent 侧路，不进入 CIW 队列、不获取 `Instance._lock`；CIW 被模态弹窗阻塞时仍可用。`X11Session` 不占用远程 Client 的活跃实例名额。
+- `wait_modal(timeout=8.0)` 轮询 `diagnose()` 等待模态窗口，返回优先活动/聚焦的 `WindowInfo`，超时返回 `None`；不截图。
+- 查看与操作分开：查看优先 `diagnose()`（属性/状态），属性不足以判断画面内容时才 `screenshot()`；操作优先 `close_window()`（协议事件）→ `key()`（键盘事件）→ `click()`（鼠标事件）。两者在循环中交替，每次动作后重新查看确认。
+- `Diagnosis` 字段：`agent_alive`、`ciw_alive`、`queue_depth`、`running_request`、`x11_state`、`x11_error`、`display`、`windows`、`active_window_id`、`focused_window_id`、`hint`、`observed_at`；`hint` 为 `suspected_modal_dialog` / `operation_in_progress` / `None`。
+- `WindowInfo` 字段：`window_id`、`frame_window_id`、`title`、`wm_class`、`pid`、`client_rect`、`frame_rect`、`window_types`、`states`、`transient_for`、`resource_base`、`viewable`、`active`、`focused`、`modal`、`fingerprint`、`protocols`（`WM_PROTOCOLS` 声明的协议名元组）。
+- `Screenshot` 字段：`png`、`width`、`height`、`captured_at`、`scope`、`include_cursor`、`window_id`、`frame_window_id`、`capture_rect`、`client_rect`、`frame_rect`、`cursor_position`、`window_fingerprint`；`save(path)` 保存 PNG 文件；`shot.click(x11, px, py, button="left", timeout=5.0)` 用截图内像素坐标点击该截图的目标窗口（自动换算根坐标并携带截图指纹；无目标窗口的屏幕截图会报错）。
+- `click` 的 `x/y` 为屏幕根坐标，可由截图坐标换算：`root_x = capture_rect[0] + px`、`root_y = capture_rect[1] + py`；`button` 为 `left` / `middle` / `right`。`key` 为单个 X11 keysym 名称（如 `Escape`、`Tab`、`Return`）。
+- `close_window()` 发送 ICCCM `WM_DELETE_WINDOW` ClientMessage（不是强杀）；目标窗口必须声明 `WM_DELETE_WINDOW`，且不需要处于活动/聚焦状态。协议关窗是异步请求，调用后应稍候再用 `diagnose()` 确认。
+- `click()` / `key()` / `close_window()` 是显式单步动作，必须带 `expect_fingerprint`；服务端重新校验目标归属和指纹，`click` / `key` 还校验活动/聚焦状态与点击范围后执行一次，失败不重试。`screenshot()` 的 `window_fingerprint` 可与 `WindowInfo.fingerprint` 对照。
 
 ## 结果与状态对象
 
@@ -161,6 +197,7 @@ waited_ms: int
 - 协议/传输：`ProtocolError`、`WireError`、`FrameTooLarge`、`HandshakeError`、`TransportError`、`ConnectionClosed`、`ClientClosed`。
 - 连接与实例：`SessionGone`、`InstanceGone`（继承 `SessionGone`）、`InstanceNotFound`、`AmbiguousInstance`、`InstanceAlreadyActive`、`NamespaceNotFound`。
 - SKILL 执行：`SkillError`、`SkillEvalError`、`SkillTimeout`、`BusyError`、`UncertainError`、`UnboundVariable`、`FunctionNotFound`、`AttributeNotFound`、`MethodNotFound`、`RefInvalid`、`RefExpired`、`ArgTooLarge`、`TableKeyNotConvertible`、`DPLFormatError`、`ListIndexError`、`ListValueError`、`ListTargetInvalid`。
+- X11 与截图：`X11Error`、`X11Unavailable`、`X11Disabled`、`X11CaptureFailed`、`X11TargetGone`、`X11OwnershipMismatch`、`X11NotActive`、`X11FingerprintMismatch`、`X11InvalidPoint`、`X11ActionFailed`、`X11Busy`、`X11Timeout`、`ScreenshotTooLarge`。
 - 结构化访问器在失败时直接抛出对应异常；`inst.exec()` 通常把错误放进 `Result`，需要时调用 `raise_for_status()`。
 
 ## 顶层导出
@@ -170,6 +207,7 @@ from skill_connect import (
     Client, LocalClient, RemoteClient, Instance, Result,
     NamespaceCollection, SkillNamespace, SkillList, SkillListIter,
     SkillTable, SkillObject, SkillPlist, DPL, Symbol, RemoteRef,
+    Diagnosis, WindowInfo, Screenshot, X11Session,
 )
 
 from skill_connect.result import SessionInfo, BusyStatus

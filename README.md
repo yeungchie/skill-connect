@@ -145,6 +145,7 @@ with Client.from_config("path/to/skill-connect.toml", profile="lab") as client:
 `profile` 只覆盖本次连接选择的档案，不修改配置文件；配置缺失或非法时抛
 `SkillConnectError`。与 `Client.host()` 一样，远程客户端构造时不建立连接；
 `client.instance()` 仍必须显式指定 `code` 或 `label`，不会自动读取 `[current].instance`。
+已有 `SessionInfo` 时直接用 `session.instance()` 绑定，无需再次传 `session.code`。
 `client.config` 返回创建时配置快照的深拷贝（非 `from_config()` 构造的客户端为
 `None`），修改返回值不影响客户端自身。
 
@@ -156,12 +157,13 @@ from skill_connect import Client
 with Client.host("eda-01", user="virtuoso-user") as client:
     client.check_connection()  # 主动确保并校验连接
 
-    for session in client.sessions:
+    sessions = client.sessions
+    for session in sessions:
         print(session.code, session.label)
 
-    with client.instance("7K4M-2XQ9") as inst:
-        point = inst.namespace.ycGeom.function.Point([1, 2])
-        print(point.distanceTo(point))
+    with sessions[0].instance() as inst:  # 多实例时选择对应 session
+        path = inst.namespace.ycPathLib.function.Path("a/b.txt")
+        print(path.name())  # b.txt
 
         inst.namespace().variable["cfg"] = 3
         print(inst.namespace().variable.cfg)
@@ -169,6 +171,20 @@ with Client.host("eda-01", user="virtuoso-user") as client:
 
 构造入口是 `Client.host()`、`Client.local()`、`Client.from_config()`；
 `Client` 与 `Instance` 都支持 `with`。
+已有会话快照时优先用 `session.instance()`；只有已知 `code` / `label` 而无需先列会话时，
+才直接调用 `client.instance(code, label=...)`。
+
+默认执行 SKILL 不设超时：大版图加载等操作会一直等待到结果返回，或实例/会话失联。
+需要防止请求长时间卡住时，在创建 `Instance` 时显式设置 `timeout`（秒，包含排队时间）：
+
+```python
+with sessions[0].instance(timeout=600) as inst:
+    ...
+```
+
+同一配置也可通过 `client.instance(..., timeout=600)` 或 `client.headless(..., timeout=600)`
+传入；`inst.exec(..., timeout=...)` 可单次覆盖。`busy()`、`query()`、`exit()` 等控制操作
+保留各自的有限超时。
 
 `Client.host()` 创建时只保存配置，不建立 SSH；
 首次远程操作（`sessions`、`instance` 或其他 Client 级操作）时才懒建连。
@@ -179,11 +195,12 @@ with Client.host("eda-01", user="virtuoso-user") as client:
 `inst.close()`，需要同时操作多个远程实例时创建多个 Client。local 模式下每个实例
 一条本地 socket，可以同时绑定多个。
 
-只做 X11 旁路诊断/截图时使用独立的 `client.x11(code, label=...)`；它返回
+只做 X11 旁路诊断/截图时使用独立的 `client.x11(code, label=...)`（已有 `SessionInfo`
+时用 `session.x11()`）；它返回
 `X11Session`，不会创建 `Instance`，不触发官方函数列表初始化，也不占用活跃 Instance
 名额。
 
-`client.instance(code, label=..., lazy_init=True)`（或 `session.instance(lazy_init=True)`）
+`session.instance(lazy_init=True)`（或 `client.instance(code, label=..., lazy_init=True)`）
 可跳过绑定阶段的初始化（当前为 IL 官方函数列表预加载），留到首次需要时再加载；
 默认 `lazy_init=False` 保持原有行为。CIW 阻塞时如果只需要一个不执行 SKILL 的
 `Instance` 控制句柄，可使用该参数。
@@ -259,7 +276,7 @@ with Client.host("eda-01", user="virtuoso-user") as client:
 ## 访问 SKILL
 
 `inst.namespace` 是访问器的唯一入口：`inst.namespace()` 是默认命名空间 `IL`，
-`inst.namespace.ycGeom` 是命名空间作用域；两者都提供 `.function` / `.variable` /
+`inst.namespace.ycPathLib` 是命名空间作用域；两者都提供 `.function` / `.variable` /
 `.plist` / `.dpl`，短别名为 `.func` / `.var`。
 
 ```python
@@ -293,6 +310,8 @@ cfg["count"] = 3
   `IL` 的 `dir(inst.namespace().func)` / IPython 函数补全；该列表只包含可点号访问的
   小写官方函数名，不限制实际调用范围，也不提供变量成员枚举。
 - `inst.exec()` 是原始 SKILL 逃生口，返回 `Result`；常规操作使用结构化接口。
+- 结构化调用与活引用操作继承所属 `Instance` 的 `timeout`；未配置时不设 deadline。
+  `inst.exec(..., timeout=...)` 可按次覆盖。
 
 完整类型映射与边界见 `docs/object-model.md`。
 
@@ -377,6 +396,7 @@ headless_command = "dbAccess -load {script}"
 - `startup_timeout` 只限制从启动到就绪的时间；超时抛 `SkillTimeout`，进程提前退出或
   启动失败抛 `SkillConnectError`，错误包含 stdout/stderr 日志路径和尾部。启动失败保留日志，
   正常退出后清理日志。
+- `timeout` 设置返回的 `Instance` 默认执行超时（默认不限制），与 `startup_timeout` 独立。
 
 ## 实例失联
 
@@ -384,50 +404,49 @@ headless_command = "dbAccess -load {script}"
 `inst.exec()` 通过 `Result` 返回（`ok`、`error.code`、`raise_for_status()`），
 结构化接口直接抛 `InstanceGone`；实例消失后不会自动重试。
 
-## X11 诊断与截图
+## X11 诊断、截图与受控动作
 
-当 CIW 被模态对话框或其它界面操作卡住时，可通过 Agent 的 X11 侧路读取现场，
-不进入 SKILL 队列，也不获取 `Instance._lock`。因此另一个线程中的 `ns.func.xxx()`
-请求或 `inst.exec()` 正在等待时，`diagnose()` / `screenshot()` 仍可调用：
+CIW 被模态弹窗阻塞时，可通过 Agent 的 X11 侧路查看和操作现场，不进入 CIW 队列，也不获取 `Instance._lock`。查看与操作分开选择：
+
+- **查看**：优先 `diagnose()` 读取窗口属性、焦点和状态；只有属性不足以判断画面内容时才 `screenshot()`。
+- **操作**：优先 `close_window()` 协议事件（`WM_DELETE_WINDOW`），其次 `key()` 键盘事件，最后 `click()` 鼠标事件。
+
+两者在循环中交替：查看事实 → 选择动作 → 再查看确认。
+
+对话式 AI 通过同步工具调用执行长 SKILL 时，不要让单次调用一直卡在未知弹窗上：创建
+`Instance` 时显式设置较短 `timeout`，把 `UncertainError`（结构化调用）或
+`Result.status == "uncertain"`（`inst.exec`）当作归还控制权，输出 `request_id` 结束本次
+调用；下一次调用用 `session.x11()` 查看并处置弹窗，最后用 `query(request_id)` 轮询结果。
+Agent Skill 的 `references/recipes.md` 给出了完整三步示例。下面的片段演示 CIW 已阻塞时的
+X11 操作：
 
 ```python
-with client.x11("7K4M-2XQ9") as x11:   # 也支持 label="..."
-    diag = x11.diagnose(timeout=5.0)
-    print(diag.x11_state, diag.hint)
-    for window in diag.windows:
-        print(hex(window.window_id), window.title, window.client_rect, window.states)
+from skill_connect import Client
 
-    shot = x11.screenshot(scope="window", margin=0, include_cursor=True, timeout=10.0)
-    shot.save("ciw.png")
+with Client.from_config() as client:
+    session = client.sessions[0]
+    with session.x11() as x11:
+        dialog = x11.wait_modal(timeout=8.0)
+        if dialog is not None:
+            print(dialog.protocols, dialog.states)
+            if "WM_DELETE_WINDOW" in dialog.protocols:
+                x11.close_window(dialog.window_id, expect_fingerprint=dialog.fingerprint)
+            else:
+                x11.key(dialog.window_id, "Escape", expect_fingerprint=dialog.fingerprint)
+            # 需要视觉定位按钮时才截图，再按截图内像素坐标点击：
+            # shot = x11.screenshot(scope="content", window_id=dialog.window_id)
+            # shot.click(x11, 54, 60)
 ```
 
-- `client.x11(code=None, *, label=None)` 返回 `X11Session`；`code` / `label` 的匹配与
-  `client.instance()` 一致。它只用于 X11 旁路，不创建或注册 `Instance`、不触发
-  `official_functions` 初始化、不占用 `RemoteClient` 的单活跃 Instance 名额；支持
-  `with` 和 `close()`。X11 能力不在 `Instance` 上提供。
-- `x11.diagnose(timeout=5.0)` 返回 `Diagnosis`：包含 Agent/CIW 存活、SKILL 队列深度、
-  当前请求 ID、X11 状态与错误、`DISPLAY`、当前 CIW 的顶层窗口信息、活动/焦点窗口 ID
-  以及保守提示 `hint`（`suspected_modal_dialog` / `operation_in_progress` / `None`）。
-  缺少 `DISPLAY` 或 `python-xlib` 时仍返回诊断对象，`x11_state="unavailable"`，不抛异常。
-- `x11.screenshot(scope="window", window_id=None, margin=0, include_cursor=True, timeout=10.0)`
-  返回 `Screenshot`：`png` 为完整 PNG 字节，带宽度、高度、实际裁剪矩形（根坐标）、
-  客户端/frame 矩形、光标位置和采集时间；`save(path)` 直接写入文件。
-- `scope` 支持 `window`（含窗口管理器边框/标题栏）、`content`（仅客户端内容区）和
-  `screen`（整屏）；`margin` 向外扩展并裁剪到屏幕范围。不传 `window_id` 时优先选择
-  本 CIW 的活动/聚焦窗口，否则选择最大的可见普通窗口；显式 `window_id` 必须属于当前
-  CIW，否则抛 `X11OwnershipMismatch` 或 `X11TargetGone`。
-- `include_cursor=True` 时尝试通过 XFIXES 叠加鼠标指针；XFIXES 不可用只跳过指针，
-  不影响截图。文本光标（caret）属于应用内容，只有当前可见时才会出现在截图里。
-- 侧路请求仍复用当前连接与 `request_id` 路由；关闭 X11Session/Client 会让等待中的侧路
-  请求以 `SessionGone` 结束，超时抛 `X11Timeout`。X11 不可用、被配置禁用、截图过大、
-  服务端正忙分别有对应异常：`X11Unavailable`、`X11Disabled`、`ScreenshotTooLarge`、
-  `X11Busy`、`X11CaptureFailed`。
-- 服务端需在运行 Agent 的 Python 环境中安装可选的 `x11` extra（`skill-connect[x11]`，提供
-  `python-xlib`；`full` 包含全部可选依赖）；未安装时诊断降级为
-  `x11_state="unavailable"`，截图抛 `X11Unavailable`。阶段一只提供只读诊断与截图，
-  不提供点击/按键/自动恢复。服务端上限与开关在 `~/.skill-connect/server/config.toml`
-  的 `[server]` 中配置：`x11_screenshot`（默认 `true`）、`x11_screen_scope`（默认
-  `true`）、`x11_max_pixels`（默认 `16777216`）、`x11_max_bytes`（默认 `33554432`）。
+- `session.x11()`（或仅有 code/label 时 `client.x11(code=..., label=...)`）返回 `X11Session`，支持 `with`；不创建 `Instance`、不触发 `official_functions`、不占用 `RemoteClient` 单活跃 Instance 名额。
+- `x11.wait_modal(timeout=8.0)` 轮询 `diagnose()`，返回活动/聚焦的模态 `WindowInfo`，超时返回 `None`。
+- `x11.diagnose(timeout=5.0)` 返回 `Diagnosis`：存活/队列/当前请求、X11 状态/错误、`DISPLAY`、窗口列表、活动与聚焦窗口、`hint`（`suspected_modal_dialog` / `operation_in_progress` / `None`）；窗口带 `protocols`、`states`、`fingerprint`、`title`、几何等属性。缺少 `DISPLAY` 或 `python-xlib` 时 `x11_state="unavailable"`，不抛异常。
+- `x11.screenshot(scope="window", window_id=None, margin=0, include_cursor=True, timeout=10.0)` 返回 `Screenshot`（`png`、尺寸、`capture_rect`、窗口矩形、光标位置、`window_fingerprint` 等，`save(path)` 保存文件）；`scope` 支持 `window`/`content`/`screen`，`margin` 向外扩展，`include_cursor` 尝试叠加鼠标指针。显式 `window_id` 必须属于当前 CIW，否则抛 `X11OwnershipMismatch` 或 `X11TargetGone`。
+- `shot.click(x11, px, py, *, button="left", timeout=5.0)` 直接按截图内像素坐标点击该截图的目标窗口，自动换算根坐标并携带截图指纹；屏幕截图没有目标窗口时抛 `ValueError`，仍可用 `x11.click()`。
+- `x11.click(window_id, x, y, *, button="left", expect_fingerprint=..., timeout=5.0)` 使用根坐标；`x11.key(window_id, key, *, expect_fingerprint=..., timeout=5.0)` 发送单个 keysym（如 `Escape`/`Tab`/`Return`）；`x11.close_window(window_id, *, expect_fingerprint=..., timeout=5.0)` 发送 ICCCM `WM_DELETE_WINDOW` ClientMessage（要求窗口声明该协议，不要求活动/聚焦；不是强杀）。
+- 所有动作必须带 `expect_fingerprint`（来自 `WindowInfo.fingerprint` 或 `shot.window_fingerprint`）；服务端动作前重新校验归属与指纹，`click`/`key` 还校验活动/聚焦与坐标范围。失败不重试；成功仅表示事件已发送，需稍候再查看确认（优先 `diagnose()`，需要画面时才 `screenshot()`）。
+- 侧路关闭/超时抛 `SessionGone`/`X11Timeout`；其余常见错误：`X11Unavailable`、`X11Disabled`、`ScreenshotTooLarge`、`X11Busy`、`X11CaptureFailed`、`X11TargetGone`、`X11OwnershipMismatch`、`X11NotActive`、`X11FingerprintMismatch`、`X11InvalidPoint`、`X11ActionFailed`。
+- 服务端需安装 `skill-connect[x11]`（`python-xlib`；`full` 含全部可选依赖）；`~/.skill-connect/server/config.toml` 的 `[server]` 支持 `x11_screenshot`、`x11_screen_scope`、`x11_actions`、`x11_max_pixels`、`x11_max_bytes`。不提供自动恢复、图像识别或自动重试。
 
 ## CLI
 
@@ -459,6 +478,7 @@ JSON。`--host` 与 `--local` 互斥，`--local` 不使用 SSH/Bridge 且不能�
 `--code` 与 `--label` 互斥；显式目标参数会绕过配置文件。`init` 创建配置；
 `config profile add|list|remove|use` 管理服务器档案，
 `config instance use|clear` 管理当前实例选择。
+`exec` 默认不限制执行时间，需要时用 `--timeout N` 显式设置秒数。
 
 `status` 只读取本地配置，显示生效的 profile、host、user 与实例选择，不连接服务器；
 实时实例列表使用 `sessions`，实例忙闲使用 `busy`。

@@ -309,16 +309,20 @@ FILE_CLOSE     {"type":"FILE_CLOSE","request_id":"r_...","handle":"f_..."}
   "request_id": "r_...",
   "instance": "7K4M-2XQ9",
   "op": "call_func",
-  "name": "Point",
-  "namespace": "ycGeom",
-  "args": [[1, 2]],
+  "name": "Path",
+  "namespace": "ycPathLib",
+  "args": ["a/b.txt"],
   "kwargs": {"$t":"table","v":[]},
   "loc": {"kind":"variable","namespace":"","name":"items"},
   "value": null,
-  "timeout": 30.0,
+  "timeout": null,
   "queue": true
 }
 ```
+
+`timeout` 可省略或为 `null`，表示不设 deadline；正数表示从 Agent 接收请求时起算的秒级端到端
+deadline（包含排队时间）。`EXIT` 请求仍必须携带有限正数。未设置 deadline 的 `EXEC`/`OP`
+不会超时返回 `timeout` 或 `uncertain`，而是等待结果；实例/通道消失时仍返回错误。
 
 v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func` / `function_help` / `funcall` / `attrs` / `items` / `preview` / `get_var` / `set_var` / `unset_var` / `plist_get` / `plist_set` / `plist_del` / `dpl_check` / `dpl_get` / `dpl_set` / `dpl_del` / `dpl_has` / `dpl_len` / `dpl_keys` / `dpl_items` / `dpl_head` / `dpl_list` / `table_get` / `table_set` / `table_del` / `table_has` / `table_len` / `table_keys` / `table_items` / `namespace_get` / `official_functions`，
 以及下列列表操作。
@@ -457,7 +461,9 @@ STATUS_RESULT <request_id> <json>
 CODE <request_id> <json>
 ```
 
-`EXEC` 的 JSON 是 `{"code":"...","wrap":false,"session":"s_..."}`。CIW 端用 `ycDateTime::Current()->epoch()` 做秒级 deadline 粗检。
+`EXEC` 的 JSON 是 `{"code":"...","wrap":false,"session":"s_..."}`。`EXEC`/`OP` 行中的
+`<deadline_epoch>` 为 `0` 表示不设 deadline；大于 `0` 时 CIW 端用
+`ycDateTime::Current()->epoch()` 做秒级 deadline 粗检。
 
 `CODE` 是 OP 日志附加信息：`{"expr":"...","code":"...","source":"generated",
 "execution":"evalstring|direct","lookup":"...","op":"..."}`；`log_code` 关闭时 SKILL
@@ -494,8 +500,8 @@ Agent 的 `HELLO`，`chunk` 走同一条路径；因此客户端 `HELLO` 不会�
 | `error` | SKILL 求值错误 | 是 |
 | `error` + `INSTANCE_GONE` | 实例在回包前消失 | 可能 |
 | `busy` | 队列忙，未执行 | 否 |
-| `timeout` | deadline 到期，未执行 | 否 |
-| `uncertain` | 已投递但未按时收到回执 | 可能 |
+| `timeout` | 配置了有限 deadline 且到期，未执行 | 否 |
+| `uncertain` | 配置了有限 deadline，已投递但未按时收到回执 | 可能 |
 | `rejected` | 协议/授权/参数问题 | 否 |
 
 `INSTANCE_GONE` 使用 `status=error`。它表示实例在结果返回前已经不可用，不是
