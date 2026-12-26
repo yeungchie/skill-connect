@@ -153,7 +153,7 @@ class SkillList(Sequence[Any]):
         op: str,
         args: Sequence[Any] = (),
         *,
-        timeout: float = 30.0,
+        timeout: float | None = None,
         response_timeout: float | None = None,
     ) -> Any:
         return self._instance._op(

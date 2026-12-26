@@ -94,7 +94,7 @@ procedure(_Exec(t_request t_deadline t_json "ttt")  ; -> t
     ;
     ; **参数**
     ;   t_request   (str) - 请求 ID
-    ;   t_deadline  (str) - Unix 秒 deadline
+    ;   t_deadline  (str) - Unix 秒 deadline；0 表示不限时
     ;   t_json      (str) - EXEC JSON
     ;
     ; **返回**
@@ -113,7 +113,7 @@ procedure(_Exec(t_request t_deadline t_json "ttt")  ; -> t
                 when(_Field(g_req "wrap")
                     t_code = lsprintf("progn(\n%s\n)" t_code)
                 )
-                when(ycDateTime::Current()->epoch() > atoi(t_deadline)
+                when(atoi(t_deadline) > 0 && ycDateTime::Current()->epoch() > atoi(t_deadline)
                     _SendErr(t_request "timeout" "deadline expired before execution" "timeout")
                     return(t)
                 )

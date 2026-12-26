@@ -355,13 +355,25 @@ class CiwChannel:
         with self._lock:
             self._responses.pop(request_id, None)
 
-    def send_exec(self, request_id: str, deadline: int, payload: dict[str, Any]) -> None:
+    def send_exec(
+        self,
+        request_id: str,
+        deadline: int | None,
+        payload: dict[str, Any],
+    ) -> None:
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-        self.send_line(f"EXEC {request_id} {deadline} {body}")
+        token = 0 if deadline is None else int(deadline)
+        self.send_line(f"EXEC {request_id} {token} {body}")
 
-    def send_op(self, request_id: str, deadline: int, payload: dict[str, Any]) -> None:
+    def send_op(
+        self,
+        request_id: str,
+        deadline: int | None,
+        payload: dict[str, Any],
+    ) -> None:
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-        self.send_line(f"OP {request_id} {deadline} {body}")
+        token = 0 if deadline is None else int(deadline)
+        self.send_line(f"OP {request_id} {token} {body}")
 
     def arg_waiter(self, arg_id: str) -> queue.Queue[dict[str, Any]]:
         waiter: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1)
@@ -1260,8 +1272,15 @@ class Agent:
         if job.session.closed.is_set():
             return
         request_id = str(message.get("request_id") or protocol.new_request_id())
-        timeout = _number_field(message.get("timeout"), default=30.0, field="timeout")
-        deadline = job.received_at + timeout
+        kind = message.get("type")
+        raw_timeout = message.get("timeout")
+        if raw_timeout is None:
+            timeout: float | None = 30.0 if kind == protocol.EXIT else None
+        else:
+            timeout = _number_field(raw_timeout, default=0.0, field="timeout")
+            if timeout <= 0:
+                raise ValueError("timeout must be greater than zero")
+        deadline = None if timeout is None else job.received_at + timeout
         started = time.monotonic()
         queue_ms = max(0, int((started - job.received_mono) * 1000))
         job.queue_ms = queue_ms
@@ -1276,7 +1295,7 @@ class Agent:
                 op=message.get("op"),
                 queue_ms=queue_ms,
             )
-        if time.time() >= deadline:
+        if deadline is not None and time.time() >= deadline:
             frame = self._error_frame(
                 request_id, "timeout", "deadline expired before execution", False
             )
@@ -1287,7 +1306,9 @@ class Agent:
 
         with self.lock:
             self.running = job
-        if message.get("type") == protocol.EXIT:
+        if kind == protocol.EXIT:
+            if timeout is None or deadline is None:
+                raise ValueError("EXIT requires a timeout")
             try:
                 self._run_exit(
                     job,
@@ -1306,7 +1327,7 @@ class Agent:
             self._waiters[request_id] = waiter
         keep_waiter = False
         try:
-            if message.get("type") == protocol.OP:
+            if kind == protocol.OP:
                 payload = {
                     key: message[key]
                     for key in (
@@ -1322,40 +1343,47 @@ class Agent:
                     if key in message
                 }
                 payload["session"] = job.session.session_id
-                self.ciw.send_op(request_id, int(deadline), payload)
+                self.ciw.send_op(
+                    request_id,
+                    None if deadline is None else int(deadline),
+                    payload,
+                )
             else:
                 self.ciw.send_exec(
                     request_id,
-                    int(deadline),
+                    None if deadline is None else int(deadline),
                     {
                         "code": message.get("code", ""),
                         "wrap": bool(message.get("wrap", False)),
                         "session": job.session.session_id,
                     },
                 )
-            remaining = max(0.05, deadline - time.time()) + CIW_GRACE
-            try:
-                response = waiter.get(timeout=remaining)
-            except queue.Empty:
-                frame = self._error_frame(
-                    request_id,
-                    "uncertain",
-                    "CIW did not answer before the deadline",
-                    True,
-                    executed=True,
-                )
-                self._clear_running(request_id)
-                job.reply(frame)
-                self._remember(request_id, frame)
-                self._log_result(job, frame, started, queue_ms)
-                keep_waiter = True
-                threading.Thread(
-                    target=self._await_late,
-                    args=(request_id, waiter, started, queue_ms),
-                    name="late-result",
-                    daemon=True,
-                ).start()
-                return
+            if deadline is None:
+                response = waiter.get()
+            else:
+                remaining = max(0.05, deadline - time.time()) + CIW_GRACE
+                try:
+                    response = waiter.get(timeout=remaining)
+                except queue.Empty:
+                    frame = self._error_frame(
+                        request_id,
+                        "uncertain",
+                        "CIW did not answer before the deadline",
+                        True,
+                        executed=True,
+                    )
+                    self._clear_running(request_id)
+                    job.reply(frame)
+                    self._remember(request_id, frame)
+                    self._log_result(job, frame, started, queue_ms)
+                    keep_waiter = True
+                    threading.Thread(
+                        target=self._await_late,
+                        args=(request_id, waiter, started, queue_ms),
+                        name="late-result",
+                        daemon=True,
+                    ).start()
+                    return
             if response.get("_closed"):
                 frame = self._error_frame(
                     request_id, "SESSION_GONE", "Agent lost the CIW channel", False

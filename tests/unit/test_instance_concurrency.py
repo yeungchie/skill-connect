@@ -18,6 +18,7 @@ from skill_connect.errors import (
     InstanceGone,
     InstanceNotFound,
     SessionGone,
+    SkillConnectError,
     SkillTimeout,
     TransportError,
 )
@@ -120,6 +121,17 @@ class GateTransport:
         self.replies.close(None)
 
 
+class SilentExecTransport(GateTransport):
+    """EXEC 永不回包，用于验证无 deadline 等待可被 close 唤醒。"""
+
+    def send(self, message: dict[str, Any]) -> None:
+        if message.get("type") == protocol.EXEC:
+            self.sent.append(message)
+            self.started.set()
+            return
+        super().send(message)
+
+
 def _run(instance, code: str, results: list[Any], errors: list[BaseException]) -> None:
     try:
         results.append(instance.exec(code).value)
@@ -149,6 +161,91 @@ def test_remote_client_reuses_one_transport() -> None:
         protocol.LIST,
         protocol.OP,
     ]
+
+
+def test_instance_execution_timeout_defaults_to_none() -> None:
+    transport = GateTransport()
+    client = Client._for_transport(transport)
+    try:
+        instance = client.instance("AAAA0001")
+        assert instance.timeout is None
+        ops = [
+            item
+            for item in transport.sent
+            if item["type"] == protocol.OP and item.get("op") == "official_functions"
+        ]
+        assert ops[-1]["timeout"] is None
+        assert instance.exec("1").value == 1
+        execs = [item for item in transport.sent if item["type"] == protocol.EXEC]
+        assert execs[-1]["timeout"] is None
+        assert client.instance("AAAA0001") is instance
+    finally:
+        client.close()
+
+
+def test_instance_timeout_config_and_call_override() -> None:
+    transport = GateTransport()
+    client = Client._for_transport(transport)
+    try:
+        instance = client.instance("AAAA0001", timeout=2.5)
+        assert instance.timeout == 2.5
+        ops = [
+            item
+            for item in transport.sent
+            if item["type"] == protocol.OP and item.get("op") == "official_functions"
+        ]
+        assert ops[-1]["timeout"] == 2.5
+        instance.exec("1")
+        execs = [item for item in transport.sent if item["type"] == protocol.EXEC]
+        assert execs[-1]["timeout"] == 2.5
+
+        instance.exec("1", timeout=0.5)
+        execs = [item for item in transport.sent if item["type"] == protocol.EXEC]
+        assert execs[-1]["timeout"] == 0.5
+
+        assert client.instance("AAAA0001") is instance
+        assert client.instance("AAAA0001", timeout=2.5) is instance
+        with pytest.raises(SkillConnectError, match="timeout"):
+            client.instance("AAAA0001", timeout=3.0)
+    finally:
+        client.close()
+
+
+def test_instance_timeout_validation() -> None:
+    client = Client._for_transport(GateTransport())
+    try:
+        with pytest.raises(TypeError):
+            client.instance("AAAA0001", timeout=True)
+        with pytest.raises(TypeError):
+            client.instance("AAAA0001", timeout="1")  # type: ignore[arg-type]
+        for value in (0.0, -1.0, float("inf"), float("nan")):
+            with pytest.raises(ValueError):
+                client.instance("AAAA0001", timeout=value)
+    finally:
+        client.close()
+
+
+def test_close_wakes_unbounded_exec_waiter() -> None:
+    transport = SilentExecTransport()
+    client = Client._for_transport(transport)
+    instance = client.instance("AAAA0001")
+    results: list[Any] = []
+    errors: list[BaseException] = []
+    try:
+        worker = threading.Thread(
+            target=_run,
+            args=(instance, "1", results, errors),
+            daemon=True,
+        )
+        worker.start()
+        assert transport.started.wait(2.0)
+        instance.close()
+        worker.join(2.0)
+        assert not worker.is_alive()
+        assert not results
+        assert errors and isinstance(errors[0], SessionGone)
+    finally:
+        client.close()
 
 
 def test_check_connection_connects_and_reuses_transport() -> None:

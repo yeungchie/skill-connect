@@ -12,6 +12,7 @@ let((t_file t_dir t_oo l_files)
     l_files = list(
         "test_namespace_context.il"
         "test_review_values.il"
+        "test_deadline.il"
         "test_ops.il"
         "test_function_cache.il"
         "test_alias.il"

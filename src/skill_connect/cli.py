@@ -820,7 +820,7 @@ def build_parser(lang: str | None = None) -> argparse.ArgumentParser:
     exec_parser.add_argument(
         "--timeout",
         type=float,
-        default=30.0,
+        default=None,
         help=strings["client_exec_timeout"],
     )
     exec_parser.add_argument(

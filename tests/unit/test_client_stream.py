@@ -171,18 +171,29 @@ def test_closed_client_rejects_discovery_and_binding() -> None:
 def test_session_instance_delegates_to_client() -> None:
     class FakeClient:
         def __init__(self) -> None:
-            self.calls: list[tuple[str, bool]] = []
+            self.calls: list[tuple[str, bool, float | None]] = []
 
-        def instance(self, code: str, *, lazy_init: bool = False) -> tuple[str, str, bool]:
-            self.calls.append((code, lazy_init))
-            return ("instance", code, lazy_init)
+        def instance(
+            self,
+            code: str,
+            *,
+            lazy_init: bool = False,
+            timeout: float | None = None,
+        ) -> tuple[str, str, bool, float | None]:
+            self.calls.append((code, lazy_init, timeout))
+            return ("instance", code, lazy_init, timeout)
 
     fake = FakeClient()
     session = SessionInfo(code="ABCD-2345", label="main#1", _client=fake)
 
-    assert session.instance() == ("instance", "ABCD-2345", False)
-    assert session.instance(lazy_init=True) == ("instance", "ABCD-2345", True)
-    assert fake.calls == [("ABCD-2345", False), ("ABCD-2345", True)]
+    assert session.instance() == ("instance", "ABCD-2345", False, None)
+    assert session.instance(lazy_init=True) == ("instance", "ABCD-2345", True, None)
+    assert session.instance(timeout=2.5) == ("instance", "ABCD-2345", False, 2.5)
+    assert fake.calls == [
+        ("ABCD-2345", False, None),
+        ("ABCD-2345", True, None),
+        ("ABCD-2345", False, 2.5),
+    ]
     assert session == SessionInfo(code="ABCD-2345", label="main#1")
 
     with pytest.raises(TypeError):

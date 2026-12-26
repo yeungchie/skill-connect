@@ -55,11 +55,19 @@ _EXIT_RESPONSE_GRACE = 2.0
 
 
 class Instance:
-    def __init__(self, client: Client, code: str, label: str | None = None) -> None:
+    def __init__(
+        self,
+        client: Client,
+        code: str,
+        label: str | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> None:
         self.client = client
         self.code = normalize_code(code)
         self.display = protocol.display_code(self.code)
         self.label = label
+        self._timeout = _validate_timeout(timeout)
         # 同一 Instance 的请求、上传与 namespace 缓存共用这把可重入锁。
         self._lock = threading.RLock()
         self._closed = False
@@ -77,6 +85,12 @@ class Instance:
     @property
     def namespace(self) -> NamespaceCollection:
         return self._namespace
+
+    @property
+    def timeout(self) -> float | None:
+        """该 Instance 的默认端到端执行超时；``None`` 表示不限制。"""
+
+        return self._timeout
 
     @property
     def session_id(self) -> str | None:
@@ -188,10 +202,11 @@ class Instance:
         self,
         code: str,
         *,
-        timeout: float = 30.0,
+        timeout: float | None = None,
         queue: bool = True,
         wrap: bool = True,
     ) -> Result:
+        effective_timeout = self._resolve_timeout(timeout)
         request_id = protocol.new_request_id()
         payload = wrap_code(code) if wrap else code
         return self._request(
@@ -202,10 +217,10 @@ class Instance:
                 "code": payload,
                 "expr": code,
                 "wrap": False,
-                "timeout": float(timeout),
+                "timeout": effective_timeout,
                 "queue": bool(queue),
             },
-            timeout=timeout + 60.0,
+            timeout=(None if effective_timeout is None else effective_timeout + 60.0),
         )
 
     def busy(self, timeout: float = 1.0) -> BusyStatus:
@@ -275,12 +290,12 @@ class Instance:
 
     # ---------- streaming and structured operations ----------
 
-    def _request(self, message: dict[str, Any], *, timeout: float) -> Result:
+    def _request(self, message: dict[str, Any], *, timeout: float | None) -> Result:
         with self._lock:
             self._ensure_open()
             return self._request_locked(message, timeout=timeout)
 
-    def _request_locked(self, message: dict[str, Any], *, timeout: float) -> Result:
+    def _request_locked(self, message: dict[str, Any], *, timeout: float | None) -> Result:
         request_id = str(message.get("request_id") or protocol.new_request_id())
         message["request_id"] = request_id
         # 先送出积压的引用释放，保证服务端槽位在本次请求前尽快回收。
@@ -290,12 +305,14 @@ class Instance:
         try:
             self.client._trace(message)
             self._send(transport, message)
-            deadline = time.monotonic() + timeout
+            deadline = None if timeout is None else time.monotonic() + timeout
             stream: _StreamAssembler | None = None
             while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TransportError(f"timed out waiting for {request_id}")
+                remaining: float | None = None
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TransportError(f"timed out waiting for {request_id}")
                 reply = self.client._next_reply(replies, remaining, instance=self)
                 self.client._trace(reply)
                 kind = reply.get("type")
@@ -349,7 +366,7 @@ class Instance:
         kwargs: dict[str, Any] | None = None,
         value: Any = None,
         queue: bool = True,
-        timeout: float = 30.0,
+        timeout: float | None = None,
         response_timeout: float | None = None,
     ) -> Any:
         with self._lock:
@@ -380,9 +397,10 @@ class Instance:
         kwargs: dict[str, Any] | None = None,
         value: Any = None,
         queue: bool = True,
-        timeout: float = 30.0,
+        timeout: float | None = None,
         response_timeout: float | None = None,
     ) -> Any:
+        effective_timeout = self._resolve_timeout(timeout)
         wire_args = [self._maybe_upload(item) for item in args]
         kw_wire: list[list[Any]] = []
         for key, item in (kwargs or {}).items():
@@ -397,7 +415,7 @@ class Instance:
             "args": wire_args,
             "kwargs": {"$t": "table", "v": kw_wire},
             # queue=False 供 REPL 补全等“拿不到就放弃”的场景；普通调用仍默认排队。
-            "timeout": float(timeout),
+            "timeout": effective_timeout,
             "queue": bool(queue),
         }
         if ref:
@@ -408,13 +426,12 @@ class Instance:
             message["namespace"] = namespace
         if value is not None:
             message["value"] = self._maybe_upload(value)
+        response_wait = response_timeout
+        if response_wait is None and effective_timeout is not None:
+            response_wait = effective_timeout + (60.0 if queue else 5.0)
         result = self._request(
             message,
-            timeout=(
-                response_timeout
-                if response_timeout is not None
-                else timeout + (60.0 if queue else 5.0)
-            ),
+            timeout=response_wait,
         )
         self._raise_unsupported_op(result, op)
         result.raise_for_status()
@@ -441,6 +458,11 @@ class Instance:
             details={**error.details, "op": op},
             request_id=result.request_id,
         )
+
+    def _resolve_timeout(self, timeout: float | None) -> float | None:
+        if timeout is None:
+            return self._timeout
+        return _validate_timeout(timeout)
 
     def _maybe_upload(self, value: Any) -> Any:
         wire = to_wire(value)
@@ -840,4 +862,15 @@ def _validate_exit_timeout(timeout: float) -> float:
     value = float(timeout)
     if not math.isfinite(value) or value <= 0:
         raise ValueError("timeout must be a positive finite number")
+    return value
+
+
+def _validate_timeout(timeout: float | None) -> float | None:
+    if timeout is None:
+        return None
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        raise TypeError("timeout must be a positive finite number or None")
+    value = float(timeout)
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError("timeout must be a positive finite number or None")
     return value

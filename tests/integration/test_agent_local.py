@@ -38,6 +38,37 @@ def test_exec_roundtrip_over_local_transport(stack) -> None:
         client.close()
 
 
+def test_exec_default_has_no_deadline(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    results = []
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            results.append(instance.exec("hang"))
+        except BaseException as exc:  # noqa: BLE001 - test thread reports the real failure
+            errors.append(exc)
+
+    try:
+        instance = client.instance("ABCD2345")
+        assert ciw.op_deadlines[-1] == "0"
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        wait_until = time.monotonic() + 2.0
+        while not ciw.pending and time.monotonic() < wait_until:
+            time.sleep(0.01)
+        assert ciw.pending
+        assert ciw.exec_deadlines[-1] == "0"
+        ciw.respond_late(next(iter(ciw.pending)), 42)
+        worker.join(2.0)
+        assert not worker.is_alive()
+        assert not errors
+        assert results and results[0].ok and results[0].value == 42
+    finally:
+        client.close()
+
+
 def test_agent_shutdown_cleans_runtime(stack) -> None:
     agent, ciw = stack
     assert agent._instance_file.exists()
@@ -496,8 +527,8 @@ def test_uncertain_result_can_be_queried_later(stack) -> None:
     agent, ciw = stack
     client = Client.local(runtime=agent.runtime)
     try:
-        inst = client.instance("ABCD2345")
-        result = inst.exec("hang", timeout=0.2)
+        inst = client.instance("ABCD2345", timeout=0.2)
+        result = inst.exec("hang")
         assert result.status == "uncertain"
         assert result.request_id is not None
 

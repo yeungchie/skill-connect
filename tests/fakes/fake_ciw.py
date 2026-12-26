@@ -34,6 +34,8 @@ class FakeCiw:
         self.help_docs: dict[str, str] = {}
         self.help_requests: list[dict[str, Any]] = []
         self.official_functions: list[str] = []
+        self.exec_deadlines: list[str] = []
+        self.op_deadlines: list[str] = []
         self.slow_delay = 0.4
         self.chunk_delay = 0.0
         self.ignore_exit = False
@@ -64,11 +66,13 @@ class FakeCiw:
                 self.hello = json.loads(rest)
             elif kind == "EXEC":
                 request_id, _, tail = rest.partition(" ")
-                _, _, payload = tail.partition(" ")
+                deadline, _, payload = tail.partition(" ")
+                self.exec_deadlines.append(deadline)
                 self._exec(request_id, json.loads(payload))
             elif kind == "OP":
                 request_id, _, tail = rest.partition(" ")
-                _, _, payload = tail.partition(" ")
+                deadline, _, payload = tail.partition(" ")
+                self.op_deadlines.append(deadline)
                 self._op(request_id, json.loads(payload))
             elif kind == "ARG_BEGIN":
                 arg_id, _, tail = rest.partition(" ")

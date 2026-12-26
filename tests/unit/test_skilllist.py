@@ -53,7 +53,7 @@ class FakeInstance:
         kwargs: dict[str, Any] | None = None,
         value: Any = None,
         queue: bool = True,
-        timeout: float = 30.0,
+        timeout: float | None = None,
         response_timeout: float | None = None,
     ) -> Any:
         self.calls.append({"op": op, "ref": ref, "loc": loc, "args": list(args)})

@@ -32,6 +32,7 @@ from .errors import (
     exception_for,
 )
 from .instance import Instance
+from .instance import _validate_timeout as _validate_instance_timeout
 from .result import SessionInfo, _int_or_none, _session_from_registry
 from .transport import LocalTransport, ParamikoTransport, SSHTransport, Transport
 from .transport._target import validate_destination
@@ -39,6 +40,7 @@ from .transport.local import default_runtime_dir, list_instances
 from .transport.ssh import _build_remote_command, _validate_server_alive
 
 _FILE_IO_TIMEOUT = 60.0
+_REPLY_POLL_INTERVAL = 0.1
 
 if TYPE_CHECKING:
     from .local_client import LocalClient
@@ -1159,9 +1161,11 @@ class Client:
         *,
         label: str | None = None,
         lazy_init: bool = False,
+        timeout: float | None = None,
     ) -> Instance:
         if not isinstance(lazy_init, bool):
             raise TypeError("lazy_init must be a boolean")
+        timeout_value = _validate_instance_timeout(timeout)
         if code is None and label is None:
             raise TypeError("instance() needs code or label")
 
@@ -1179,12 +1183,18 @@ class Client:
                 if len(matches) > 1:
                     raise AmbiguousInstance(f"{len(matches)} instances share code {key!r}")
                 if existing is not None and not existing._closed:
-                    if not lazy_init:
-                        existing._initialize()
-                    return existing
+                    return self._reuse_instance(
+                        existing,
+                        lazy_init=lazy_init,
+                        timeout=timeout_value,
+                    )
                 # 先确认 code 真实存在，再检查单活跃实例限制。
                 self._reject_other_active(key)
-                return self._bind_session(matches[0], lazy_init=lazy_init)
+                return self._bind_session(
+                    matches[0],
+                    lazy_init=lazy_init,
+                    timeout=timeout_value,
+                )
 
             sessions = self.sessions
             matches = [item for item in sessions if item.label == label]
@@ -1197,11 +1207,17 @@ class Client:
             session = matches[0]
             existing = self._active.get(session.code)
             if existing is not None and not existing._closed:
-                if not lazy_init:
-                    existing._initialize()
-                return existing
+                return self._reuse_instance(
+                    existing,
+                    lazy_init=lazy_init,
+                    timeout=timeout_value,
+                )
             self._reject_other_active(session.code)
-            return self._bind_session(session, lazy_init=lazy_init)
+            return self._bind_session(
+                session,
+                lazy_init=lazy_init,
+                timeout=timeout_value,
+            )
 
     def x11(self, code: str | None = None, *, label: str | None = None) -> X11Session:
         """返回指定实例的 X11 旁路句柄；不创建 Instance，也不占用活跃实例名额。"""
@@ -1246,6 +1262,7 @@ class Client:
         log_code: bool | None = None,
         cwd: str | os.PathLike[str] | None = None,
         startup_timeout: float = 60.0,
+        timeout: float | None = None,
     ) -> Instance:
         """启动无头 Virtuoso/CIW 并返回绑定的 Instance。"""
         from .headless import start_headless
@@ -1262,7 +1279,24 @@ class Client:
             log_code=log_code,
             cwd=cwd,
             startup_timeout=startup_timeout,
+            timeout=timeout,
         )
+
+    def _reuse_instance(
+        self,
+        instance: Instance,
+        *,
+        lazy_init: bool,
+        timeout: float | None,
+    ) -> Instance:
+        if timeout is not None and instance.timeout != timeout:
+            raise SkillConnectError(
+                f"instance {instance.display!r} is already active with timeout "
+                f"{instance.timeout!r}; close it first to change timeout"
+            )
+        if not lazy_init:
+            instance._initialize()
+        return instance
 
     def _reject_other_active(self, code: str) -> None:
         if self.allow_multiple_instances or not self._active:
@@ -1274,8 +1308,14 @@ class Client:
             f"client already has active instance {active.code!r}; close it before binding {code!r}"
         )
 
-    def _bind_session(self, session: SessionInfo, *, lazy_init: bool = False) -> Instance:
-        instance = Instance(self, session.code, label=session.label)
+    def _bind_session(
+        self,
+        session: SessionInfo,
+        *,
+        lazy_init: bool = False,
+        timeout: float | None = None,
+    ) -> Instance:
+        instance = Instance(self, session.code, label=session.label, timeout=timeout)
         try:
             # 默认在绑定阶段完成初始化；lazy_init=True 时留给首次使用按需完成。
             if not lazy_init:
@@ -1384,10 +1424,19 @@ class Client:
     ) -> dict[str, Any]:
         """从请求专属队列取一帧，并把超时/断开统一转成异常。"""
 
-        try:
-            message = replies.get(timeout=timeout)
-        except queue.Empty as exc:
-            raise TransportError("timed out waiting for a reply") from exc
+        if timeout is None:
+            while True:
+                try:
+                    message = replies.get(timeout=_REPLY_POLL_INTERVAL)
+                    break
+                except queue.Empty:
+                    if instance is not None and (instance._closed or self._closed):
+                        raise SessionGone("instance is closed") from None
+        else:
+            try:
+                message = replies.get(timeout=timeout)
+            except queue.Empty as exc:
+                raise TransportError("timed out waiting for a reply") from exc
         if message is None:
             if instance is not None and (instance._closed or self._closed):
                 raise SessionGone("instance is closed")

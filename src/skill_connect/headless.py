@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 from . import server_config
 from ._runtime import normalize_code
 from .errors import ClientClosed, SkillConnectError, SkillTimeout, TransportError
+from .instance import _validate_timeout as _validate_instance_timeout
 
 if TYPE_CHECKING:
     from .client import Client
@@ -690,6 +691,8 @@ def _bind_headless(
     client: Client,
     session: SessionInfo,
     launch: Any,
+    *,
+    timeout: float | None = None,
 ) -> Instance:
     with client._bind_lock:
         if client._closed:
@@ -698,7 +701,7 @@ def _bind_headless(
         if existing is not None and not existing._closed:
             raise SkillConnectError(f"instance code {session.code!r} is already active")
         client._reject_other_active(session.code)
-        instance = client._bind_session(session)
+        instance = client._bind_session(session, timeout=timeout)
         instance._headless = launch
         with client._instances_lock:
             client._headless_instances.add(instance)
@@ -717,7 +720,8 @@ def _start_headless_locked(
     log_max_bytes: int | None,
     log_code: bool | None,
     cwd: str | os.PathLike[str] | None,
-    timeout: float,
+    startup_timeout: float,
+    timeout: float | None,
 ) -> Instance:
     template = _resolve_command(client, command)
     label_value = _optional_str(label, "label")
@@ -760,13 +764,13 @@ def _start_headless_locked(
         log_max_bytes=log_max_value,
         log_code=log_code_value,
     )
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + startup_timeout
     if client.is_local:
         launch: Any = _launch_local(template, _local_script_path(), env_vars, cwd_value)
     else:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise SkillTimeout(f"headless startup timed out after {timeout:g}s")
+            raise SkillTimeout(f"headless startup timed out after {startup_timeout:g}s")
         launch = _launch_remote(
             client,
             template,
@@ -775,8 +779,14 @@ def _start_headless_locked(
             timeout=remaining,
         )
     try:
-        session = _wait_for_session(client, launch, code_value, deadline, timeout)
-        return _bind_headless(client, session, launch)
+        session = _wait_for_session(
+            client,
+            launch,
+            code_value,
+            deadline,
+            startup_timeout,
+        )
+        return _bind_headless(client, session, launch, timeout=timeout)
     except BaseException:
         _terminate_silently(client, launch)
         raise
@@ -795,8 +805,10 @@ def start_headless(
     log_code: bool | None = None,
     cwd: str | os.PathLike[str] | None = None,
     startup_timeout: float = 60.0,
+    timeout: float | None = None,
 ) -> Instance:
-    timeout = _validate_startup_timeout(startup_timeout)
+    startup_value = _validate_startup_timeout(startup_timeout)
+    instance_timeout = _validate_instance_timeout(timeout)
     with client._headless_lock:
         if client._closed:
             raise ClientClosed("client is closed")
@@ -811,7 +823,8 @@ def start_headless(
             log_max_bytes=log_max_bytes,
             log_code=log_code,
             cwd=cwd,
-            timeout=timeout,
+            startup_timeout=startup_value,
+            timeout=instance_timeout,
         )
 
 

@@ -221,7 +221,13 @@ def _patch_exec_result(
     error: BaseException | None = None,
 ) -> None:
     class FakeInstance:
-        def exec(self, code: str, *, timeout: float = 30.0, queue: bool = True) -> Result:
+        def exec(
+            self,
+            code: str,
+            *,
+            timeout: float | None = None,
+            queue: bool = True,
+        ) -> Result:
             assert code == "x"
             if error is not None:
                 raise error
@@ -502,7 +508,13 @@ def test_cli_exec_materializes_live_result_before_closing_client(
             assert flush
 
     class FakeInstance:
-        def exec(self, code: str, *, timeout: float = 30.0, queue: bool = True) -> Result:
+        def exec(
+            self,
+            code: str,
+            *,
+            timeout: float | None = None,
+            queue: bool = True,
+        ) -> Result:
             assert code == "x"
             return Result(
                 status="ok",
@@ -547,7 +559,13 @@ def test_cli_exec_without_config_uses_host_and_code(
     calls: dict[str, object] = {}
 
     class FakeInstance:
-        def exec(self, skill_code: str, *, timeout: float, queue: bool) -> Result:
+        def exec(
+            self,
+            skill_code: str,
+            *,
+            timeout: float | None,
+            queue: bool,
+        ) -> Result:
             calls["skill_code"] = skill_code
             calls["timeout"] = timeout
             calls["queue"] = queue
@@ -599,6 +617,7 @@ def test_cli_exec_without_config_uses_host_and_code(
     assert calls["instance_code"] == "ABCD-2345"
     assert calls["instance_label"] is None
     assert calls["skill_code"] == "1 + 2"
+    assert calls["timeout"] is None
     assert calls["closed"] is True
 
 
@@ -732,7 +751,13 @@ def test_cli_exec_without_config_uses_local_and_code(
     calls: dict[str, object] = {}
 
     class FakeInstance:
-        def exec(self, skill_code: str, *, timeout: float, queue: bool) -> Result:
+        def exec(
+            self,
+            skill_code: str,
+            *,
+            timeout: float | None,
+            queue: bool,
+        ) -> Result:
             calls["skill_code"] = skill_code
             calls["timeout"] = timeout
             calls["queue"] = queue
@@ -766,7 +791,25 @@ def test_cli_exec_without_config_uses_local_and_code(
     assert calls["instance_code"] == "ABCD-2345"
     assert calls["instance_label"] is None
     assert calls["skill_code"] == "1 + 2"
+    assert calls["timeout"] is None
     assert calls["closed"] is True
+
+    assert (
+        main(
+            [
+                "exec",
+                "--local",
+                "--code",
+                "ABCD-2345",
+                "--timeout",
+                "12.5",
+                "1 + 2",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert calls["timeout"] == 12.5
 
 
 def test_cli_local_and_host_are_mutually_exclusive() -> None:

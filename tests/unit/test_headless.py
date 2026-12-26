@@ -169,6 +169,7 @@ def test_headless_resolves_explicit_command_over_profile_and_passes_env(
             log_max_bytes=4096,
             log_code=False,
             startup_timeout=5.0,
+            timeout=12.5,
         )
         try:
             assert captured["template"] == "explicit -load {script}"
@@ -182,6 +183,7 @@ def test_headless_resolves_explicit_command_over_profile_and_passes_env(
             assert env[headless.ENV_LOG_MAX_BYTES] == "4096"
             assert env[headless.ENV_LOG_CODE] == "0"
             assert inst.code == env[headless.ENV_CODE]
+            assert inst.timeout == 12.5
             assert isinstance(inst._headless, _FakeLaunch)
             assert inst._headless is not None
         finally:
@@ -238,6 +240,10 @@ def test_headless_rejects_missing_or_invalid_options(tmp_path: Path) -> None:
             client.headless("x {script}", startup_timeout=True)  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="startup_timeout"):
             client.headless("x {script}", startup_timeout=0)
+        with pytest.raises(TypeError, match="timeout"):
+            client.headless("x {script}", timeout=True)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="timeout"):
+            client.headless("x {script}", timeout=0)
         with pytest.raises(ValueError, match="log_level"):
             client.headless("x {script}", log_level="verbose")
         with pytest.raises(ValueError, match="log_max_bytes"):

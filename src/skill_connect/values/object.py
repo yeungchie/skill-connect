@@ -181,7 +181,12 @@ class _SkillView:
         object.__setattr__(self, "_obj", obj)
         object.__setattr__(self, "_names", None)
 
-    def attributes(self, *, queue: bool = True, timeout: float = 30.0) -> list[Symbol]:
+    def attributes(
+        self,
+        *,
+        queue: bool = True,
+        timeout: float | None = None,
+    ) -> list[Symbol]:
         names = self._names
         if names is None:
             raw = self._obj._op("attrs", queue=queue, timeout=timeout) or []
