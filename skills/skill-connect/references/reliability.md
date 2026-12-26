@@ -27,7 +27,7 @@
   3. 收到最终 `ok` / `error` 回执后按该结果处理；超过回执保留时间或 `query` 返回 `RECEIPT_NOT_FOUND` 仍未知时，把 `request_id` 和未决状态报告给用户，不要盲重重发。
 - `Result` 中重点看 `status`、`executed`、`retryable`、`request_id`。`retryable` 只是信息，不构成自动重试的许可。`UncertainError` 带 `request_id`；`SkillTimeout` 没有可查的迟到结果（未执行）。
 - `inst.query(request_id)` 只读已有回执；Agent 只在内存中保留最近回执：约 10 分钟、每实例最多 100 条，Agent 重启即丢失。
-- 当前没有阻塞式 `wait` 接口，也没有取消已投递给 CIW 的在途请求的能力；客户端断开只能取消尚未被 Worker 取出的排队请求。
+- 当前没有按 `request_id` 阻塞等待的接口，也没有取消已投递给 CIW 的在途请求的能力；客户端断开只能取消尚未被 Worker 取出的排队请求。进程内的 `Job.wait()` / `Job.result()` 只等待本地后台任务，不改变这一语义。
 - 分块传输的大结果只发送一次；完成后 `query()` 的回执带 `chunked=True` 且 `value=None`，不会重放内容。
 
 一个有限次查询的示例：
@@ -43,6 +43,16 @@ for _ in range(10):
     time.sleep(2.0)
     receipt = inst.query(request_id)
 ```
+
+## 客户端后台任务
+
+- `client.submit(fn, *args, **kwargs)` 在当前 Python 进程的守护线程中执行 `fn`，立即返回 `Job`；不单独建立连接、不新增协议消息、不改变原会话。
+- `Job` 仅在当前进程内有效；`Client` / `Instance` 必须保持存活。进程退出或 CLI 单次调用结束后不能恢复 Job。
+- 任务本身没有执行 deadline；`fn` 内的 SKILL 调用仍按所属 `Instance` 的 `timeout` 运行（默认 `None` 表示不限时）。`job.wait(timeout)` / `job.result(timeout)` 只限制本地等待，不取消后台任务。
+- 运行中不能取消：`job.close()` 只允许在任务结束后释放结果、异常与活引用，运行中抛 `JobRunning`；关闭后取结果抛 `JobClosed`。
+- 每次 SKILL 调用等待结果时持有 `Instance` 锁，同一 Instance 的普通请求在该调用期间会等待；调用之间仍可能被其它请求穿插。可继续使用 `session.x11()`；建议每个 Instance 同时只保留一个活跃 Job。
+- `Instance.close()` / `Client.close()` 会让任务内阻塞中的连接调用以 `SessionGone` / `ClientClosed` 结束，不调用客户端 API 的纯 Python 代码仍会运行到自然结束；不自动重试。
+- 结果为原始 Python 对象；活引用在原会话存活期间有效，`job.close()` 或丢弃 Job 后按引用回收规则释放。跨会话/跨进程不保留活引用。
 
 ## 连接与断线
 

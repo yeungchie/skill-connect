@@ -10,6 +10,9 @@
 | `AmbiguousInstance` | 多个实例使用同一 `label` | 改用 `code` |
 | `InstanceAlreadyActive` | 远程 `Client` 已有活跃实例 | 先 `inst.close()`；需要并发多实例时使用多个 `Client` |
 | `ClientClosed` | Client 已关闭或已失效 | 重新创建 Client；不要在关闭后的对象上继续调用 |
+| `JobRunning` | 试图关闭仍在运行的后台任务 | 不能取消；等待 `job.wait()` 完成后再 `close()`，或关闭 Client/Instance 结束其连接等待 |
+| `JobClosed` | 对已关闭的 Job 取结果 | 结果已释放；需要时重新执行原任务 |
+| `TimeoutError`（`Job.result`）或 `Job.wait()` 返回 `False` | 本地等待时间到期，后台任务仍未完成 | 任务未取消；继续轮询 `job.status()` / `job.wait()`，或先检查 X11 弹窗 |
 | `SessionGone` / `SESSION_GONE` | 连接会话已断开或实例绑定已释放 | 重新建立 Client/Instance；原引用和游标不可续用 |
 | `InstanceGone` / `INSTANCE_GONE` | CIW 或 Agent 在请求完成前消失 | 不要自动重试；向用户报告实例失联 |
 | `BusyError` / `status == "busy"` | 队列忙（`queue=False` 快速失败或队列达到上限） | 该结果表示未执行；确认无副作用冲突后可显式重试或改用 `queue=True` |
@@ -52,7 +55,8 @@
 
 - X11 只提供侧路只读 `diagnose()` / `screenshot()` 与显式单步 `close_window()` / `key()` / `click()`；没有自动恢复、图像识别、语义按钮或自动重试。CIW 被模态对话框/死锁堵住时不要假设进程已死或强制 `exit()`；按 `recipes.md` 的独立优先级闭环处理：查看优先 `diagnose()`、按需才 `screenshot()`；操作优先 `close_window()`、其次 `key()`、最后 `click()`；长请求用 `inst.query(request_id)` 取回迟到回执。
 - 没有变量成员枚举，也没有所有命名空间的函数枚举；`dir(inst.namespace().func)` 只覆盖 IL 官方函数补全缓存。需要发现函数时查 `fn.__doc__`，按前缀搜索用 `inst.namespace().func.listFunctions("prefix")`；不要用 `exec` 拼接这些已有 API。
-- 同一 `Instance` 的公开请求串行；没有阻塞等待 `wait`、没有取消已投递的在途请求、没有流式输出 API。
+- 同一 `Instance` 的公开请求串行；没有按 `request_id` 阻塞等待或取消已投递请求的能力，也没有流式输出 API。`client.submit()` 的 `Job` 只管理当前进程内的后台调用，不能取消任务。
+- `x11.keys()` 只列当前 keymap 的基础层键名；`x11.key()` 不支持 Shift 和组合键。需要其他键名时先 `x11.keys()` 确认当前 Agent display 的可用集合。
 - 远程 `Client` 同时最多一个活跃实例；本地 `Client` 可多实例。需要多个远程实例时使用多个 Client。
 - `SkillTable` 的 `key in tb` 查找是 O(n)；活列表按索引访问是 O(n) 级别；`copy()` / `list()` / `sort()` 会物化完整列表。大列表优先用 `SkillListIter`、`copy()` 或 SKILL 侧批量操作。
 - `SkillList` 不是 `list` 子类，没有 `clear()`；原地修改无法把非空链表变为空。

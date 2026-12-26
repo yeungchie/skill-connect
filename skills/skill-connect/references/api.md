@@ -35,6 +35,7 @@ client.run(args, *, input=None, timeout=None, check=False, text=None,
 client.open(file, mode="r", buffering=-1, encoding=None, errors=None,
             newline=None)
 client.x11(code=None, *, label=None) -> X11Session
+client.submit(fn, *args, **kwargs) -> Job
 client.headless(command=None, *, code=None, label=None, runtime=None,
                 log_dir=None, log_level=None, log_max_bytes=None,
                 log_code=None, cwd=None, startup_timeout=60.0,
@@ -47,6 +48,12 @@ client.close() -> None
 - `client.sessions` 已过滤确认不可用的实例，只返回当前存活实例；正常返回项中 `agent_alive` / `ciw_alive` 均为真，字段用于诊断和展示。`SessionInfo` 是查询时快照；不要长期缓存旧快照，重新查询 `sessions` 或使用 `session.instance()` 都会重新校验。
 - `check_connection()` 首次会建立并完成连接握手；成功后保留连接。失败不会自动重连。
 - 远程首次操作才懒建连；一个远程 Client 共用一条 SSH/Bridge。`close()` 或退出 `with` 会使在途请求失败。
+
+### `Client.submit()`
+
+- `client.submit(fn, *args, **kwargs) -> Job` 在守护线程中执行普通 Python 可调用对象 `fn`，立即返回 `Job`；不单独建立连接，不改变当前会话。
+- `Job` 是进程内对象；跨工具调用需要常驻进程并保持 `Client` / `Instance` 存活。`Client.close()` 或 `Instance.close()` 会让阻塞中的连接调用以 `SessionGone` / `ClientClosed` 结束，但不会强杀纯 Python 代码。
+- `fn` 内部 SKILL 调用仍遵循所属 `Instance` 的 `timeout`；`Job` 本身没有执行 deadline。每次 SKILL 调用等待结果时持有 `Instance` 锁，调用之间可能被其它请求穿插；运行期间不要对同一 Instance 发普通 SKILL / `query` / `busy` 请求（可能等待 `Instance` 锁），可继续用 `session.x11()`；同一 Instance 建议只保留一个活跃 Job。
 
 ### `Client.x11()`
 
@@ -136,6 +143,7 @@ inst.flush_releases() -> None
 ```python
 x11.wait_modal(timeout=8.0) -> WindowInfo | None
 x11.diagnose(timeout=5.0) -> Diagnosis
+x11.keys(timeout=5.0) -> tuple[str, ...]
 x11.screenshot(scope="window", window_id=None, margin=0, include_cursor=True,
                timeout=10.0) -> Screenshot
 shot.click(x11, px, py, *, button="left", timeout=5.0) -> None
@@ -147,6 +155,7 @@ x11.close() -> None
 
 - X11 请求走 Agent 侧路，不进入 CIW 队列、不获取 `Instance._lock`；CIW 被模态弹窗阻塞时仍可用。`X11Session` 不占用远程 Client 的活跃实例名额。
 - `wait_modal(timeout=8.0)` 轮询 `diagnose()` 等待模态窗口，返回优先活动/聚焦的 `WindowInfo`，超时返回 `None`；不截图。
+- `keys(timeout=5.0)` 经 Agent 侧路读取当前 X keymap，返回 `key()` 可直接使用的无修饰键 keysym 名称（排序去重）；不进入 CIW 队列、不取 `Instance._lock`，弹窗阻塞时仍可查询。当前不支持 Shift/组合键；需要 Shift 的符号不会作为基础键列出。
 - 查看与操作分开：查看优先 `diagnose()`（属性/状态），属性不足以判断画面内容时才 `screenshot()`；操作优先 `close_window()`（协议事件）→ `key()`（键盘事件）→ `click()`（鼠标事件）。两者在循环中交替，每次动作后重新查看确认。
 - `Diagnosis` 字段：`agent_alive`、`ciw_alive`、`queue_depth`、`running_request`、`x11_state`、`x11_error`、`display`、`windows`、`active_window_id`、`focused_window_id`、`hint`、`observed_at`；`hint` 为 `suspected_modal_dialog` / `operation_in_progress` / `None`。
 - `WindowInfo` 字段：`window_id`、`frame_window_id`、`title`、`wm_class`、`pid`、`client_rect`、`frame_rect`、`window_types`、`states`、`transient_for`、`resource_base`、`viewable`、`active`、`focused`、`modal`、`fingerprint`、`protocols`（`WM_PROTOCOLS` 声明的协议名元组）。
@@ -190,11 +199,29 @@ running_request: str | None
 waited_ms: int
 ```
 
+### `Job` / `JobStatus`
+
+```python
+job.job_id: str
+job.status() -> JobStatus
+job.wait(timeout=None) -> bool
+job.result(timeout=None) -> Any
+job.close() -> None
+```
+
+`JobStatus` 字段：`job_id`、`state`（`running` / `finished` / `failed` / `closed`）、`done`、`started_at`、`finished_at`、`duration_ms`、`error_type`、`error_code`、`error_message`。
+
+- `wait()` / `result(timeout=...)` 的 `timeout` 只限制本地等待；到期时 `wait()` 返回 `False`，`result()` 抛 `TimeoutError`，均不取消后台任务。
+- `result()` 在任务失败时重新抛出原异常；任务正常返回但内部 `Result.status` 为错误时，`Job` 仍是 `finished`，需检查返回值。
+- 不能取消运行中任务；`close()` 仅释放已完成任务的结果、异常与活引用，运行中调用抛 `JobRunning`，关闭后取结果抛 `JobClosed`。
+- 结果中的活引用仍绑定当前 Client/Instance 会话；会话关闭即失效。
+
 ## 异常
 
 从 `skill_connect.errors` 导入；统一基类是 `SkillConnectError`，它带 `code`、`message`、`details`、`request_id`、`retryable`。
 
 - 协议/传输：`ProtocolError`、`WireError`、`FrameTooLarge`、`HandshakeError`、`TransportError`、`ConnectionClosed`、`ClientClosed`。
+- 客户端任务：`JobRunning`、`JobClosed`。
 - 连接与实例：`SessionGone`、`InstanceGone`（继承 `SessionGone`）、`InstanceNotFound`、`AmbiguousInstance`、`InstanceAlreadyActive`、`NamespaceNotFound`。
 - SKILL 执行：`SkillError`、`SkillEvalError`、`SkillTimeout`、`BusyError`、`UncertainError`、`UnboundVariable`、`FunctionNotFound`、`AttributeNotFound`、`MethodNotFound`、`RefInvalid`、`RefExpired`、`ArgTooLarge`、`TableKeyNotConvertible`、`DPLFormatError`、`ListIndexError`、`ListValueError`、`ListTargetInvalid`。
 - X11 与截图：`X11Error`、`X11Unavailable`、`X11Disabled`、`X11CaptureFailed`、`X11TargetGone`、`X11OwnershipMismatch`、`X11NotActive`、`X11FingerprintMismatch`、`X11InvalidPoint`、`X11ActionFailed`、`X11Busy`、`X11Timeout`、`ScreenshotTooLarge`。
@@ -204,7 +231,7 @@ waited_ms: int
 
 ```python
 from skill_connect import (
-    Client, LocalClient, RemoteClient, Instance, Result,
+    Client, LocalClient, RemoteClient, Instance, Job, JobStatus, Result,
     NamespaceCollection, SkillNamespace, SkillList, SkillListIter,
     SkillTable, SkillObject, SkillPlist, DPL, Symbol, RemoteRef,
     Diagnosis, WindowInfo, Screenshot, X11Session,

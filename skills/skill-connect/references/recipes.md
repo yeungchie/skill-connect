@@ -288,7 +288,40 @@ with Client.from_config() as client:
 - 如果弹窗处理规则能完全写死在脚本里，脚本内部可以在后台线程执行阻塞调用、主线程用 X11 自动处置；那不是 LLM 在一次同步工具调用中的介入方式。
 - `x11.wait_modal()` 返回结构化的 `WindowInfo`，AI 可先按 `protocols/states/focused` 等事实决策；只有需要画面信息时才 `screenshot()`，并用 `shot.click(x11, px, py)` 点击截图目标窗口。
 - 每次动作前都会重新校验窗口归属与指纹；`close_window()` 还要求窗口声明 `WM_DELETE_WINDOW`，`click()` / `key()` 还会校验焦点/活动状态与坐标。状态变化时抛 `X11FingerprintMismatch`、`X11NotActive` 等，重新 `diagnose()` 再判断。
+- 不确定 `key()` 该传什么名字时，先调用 `x11.keys(timeout=5.0)`：返回当前 Agent keymap 基础层可用的 keysym 名称元组（排序去重），且不受 CIW 弹窗阻塞影响；当前只支持单个无修饰键。
 - CIW 在脚本启动前就已被弹窗阻塞时，只需要 X11 观测可直接 `session.x11()`（或 `client.x11(...)`）；若还需 `Instance` 句柄且不需要执行 SKILL，可用 `session.instance(lazy_init=True)`（或 `client.instance(code, lazy_init=True)`）跳过绑定阶段初始化。
+
+## 后台 Job 与 X11 并行
+
+同一进程里需要保留多步 Python 调用栈时，用 `client.submit(fn, ...)` 把流程放到后台线程：
+
+```python
+def work(inst):
+    inst.exec("step1()")
+    value = inst.namespace().func.some_blocking_function()
+    inst.exec("step3()")
+    return value
+
+job = client.submit(work, inst)
+
+with session.x11() as x11:
+    dialog = x11.wait_modal(timeout=8.0)
+    if dialog is not None:
+        if "WM_DELETE_WINDOW" in dialog.protocols:
+            x11.close_window(dialog.window_id, expect_fingerprint=dialog.fingerprint)
+        else:
+            x11.key(dialog.window_id, "Escape", expect_fingerprint=dialog.fingerprint)
+
+if job.wait(2.0):
+    print(job.result())
+else:
+    print(job.job_id, job.status().state)
+```
+
+- `job.wait(timeout)` / `job.result(timeout)` 超时只结束本地等待，不取消任务；后台脚本会在弹窗解除后从原调用处继续。
+- `Job` 只存在于当前进程，必须保持 `Client` / `Instance` 会话存活；没有取消接口，`job.close()` 仅在结束后释放结果与活引用。
+- 阻塞期间不要对同一 Instance 发普通 SKILL 请求或 `busy()` / `query()`（会等待 `Instance` 锁）；同一 Instance 同时只保留一个活跃 Job。
+- 结果中的活引用仍属于原会话；需要跨 MCP 工具调用保留 Job 时，由常驻适配层持有 `Job`（当前尚未提供 MCP 任务工具）。
 
 ## 忙闲、超时查询与退出
 

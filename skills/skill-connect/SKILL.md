@@ -58,7 +58,8 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 | plist / DPL | `ns.plist`、`ns.dpl`、`Symbol("name")`；直接在活映射上读写 | 把它们当普通 Python dict/list，或拼 `get` / `putprop` 字符串 |
 | 无对应 API 的原始 SKILL | `inst.exec(code, timeout=..., queue=...)`，结果用 `Result` 检查 | 用它代替常规变量、函数、list/table/object 访问 |
 | 忙闲 / 超时后续查 | `inst.busy()`；`inst.query(request_id)` | 发 `1 + 1` 探测；盲目重发可能已执行的操作 |
-| CIW 阻塞诊断与弹窗 | `session.x11()`（或 `client.x11(...)`）的 `wait_modal()` / `diagnose()` / `close_window()` / `key()` / `screenshot()` / `click()`；截图点击用 `shot.click(x11, px, py)`；闭环见 `references/recipes.md` | 假设进程已死、直接 `inst.exit()`、杀进程或重发可能已执行的长请求；默认先截图点鼠标 |
+| 后台长流程 | `client.submit(fn, *args, **kwargs)` 返回 `Job`；用 `job.status()` / `wait(timeout)` / `result(timeout)` / `close()`，期间可继续 `session.x11()` | 把不可中断的多步流程拆散后反复重发；误以为 CLI 单次调用能保留 Job |
+| CIW 阻塞诊断与弹窗 | `session.x11()`（或 `client.x11(...)`）的 `wait_modal()` / `diagnose()` / `keys()` / `close_window()` / `key()` / `screenshot()` / `click()`；截图点击用 `shot.click(x11, px, py)`；闭环见 `references/recipes.md` | 假设进程已死、直接 `inst.exit()`、杀进程或重发可能已执行的长请求；默认先截图点鼠标 |
 | 文件读写 | `client.open(path, ...)`（相对目标账号 HOME）或 `inst.open(path, ...)`（相对 Virtuoso 当前工作目录） | 用 `client.run(["cat", ...])`、base64 或手工重定向 |
 | 服务端普通命令 | `client.run([...], ...)`，需要 shell 语法时 `shell=True` | 用 `inst.exec("system(...)")` 或另起 SSH |
 | 启动无头 CIW | `client.headless(command, ...)`，配合 `with` 自动退出；命令模板必须包含 `{script}` | 自己拼 `load.il` 路径或直接手写启动脚本 |
@@ -71,7 +72,8 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 - `inst.exec(code)` 返回 `Result` 包装，不会自动抛业务异常。先看 `result.ok` 或 `status`：`ok` / `error` / `busy` / `timeout` / `uncertain` / `rejected`；需要异常时调用 `result.raise_for_status()`。
   - 关键字段：`value`、`error`（`code`、`message`、`details`、`retryable`）、`request_id`、`executed`、`retryable`、耗时字段、`chunked`。
 - 执行超时按 `Instance` 配置：`session.instance(timeout=...)`、`client.instance(..., timeout=...)`、`client.headless(..., timeout=...)`；默认不限制。`inst.exec(..., timeout=...)` 可单次覆盖。`timeout` 包含排队时间；`queue=True`（默认）等待队列，`queue=False` 在队列非空或 CIW 不空闲时快速返回 `busy`。Agent 队列有容量上限。
-- 未设置超时时，请求不会因等待时间产生 `timeout` 或 `uncertain`；CIW 被弹窗堵住会一直等待，应通过 X11 侧路解除阻塞，或关闭 Instance/Client 结束等待。设置超时后先看 `status` 和 `executed`：`timeout` 且 `executed=False` 表示 deadline 前未执行（可在确认后显式重发）；`uncertain`（通常 `executed=True`）表示已投递但结果未知，绝不能自动重试，应先 `inst.query(request_id)` 查询迟到回执。回执只由 Agent 保存在内存中（约 10 分钟、每实例最多 100 条），Agent 重启即丢失；当前没有阻塞 `wait` 或取消已投递给 CIW 的在途请求的能力。`query` 仍不确定时按合理间隔有限次轮询；超过保留期或返回 `RECEIPT_NOT_FOUND` 仍未知时，把 `request_id` 报告给用户，不要重发。
+- 未设置超时时，请求不会因等待时间产生 `timeout` 或 `uncertain`；CIW 被弹窗堵住会一直等待，应通过 X11 侧路解除阻塞，或关闭 Instance/Client 结束等待。设置超时后先看 `status` 和 `executed`：`timeout` 且 `executed=False` 表示 deadline 前未执行（可在确认后显式重发）；`uncertain`（通常 `executed=True`）表示已投递但结果未知，绝不能自动重试，应先 `inst.query(request_id)` 查询迟到回执。回执只由 Agent 保存在内存中（约 10 分钟、每实例最多 100 条），Agent 重启即丢失；当前没有按 `request_id` 阻塞等待的接口，也没有取消已投递给 CIW 的在途请求的能力。`query` 仍不确定时按合理间隔有限次轮询；超过保留期或返回 `RECEIPT_NOT_FOUND` 仍未知时，把 `request_id` 报告给用户，不要重发。
+- 需要让同步调用立即返回、同时保留原 Python 调用栈时，用 `client.submit(fn, *args, **kwargs)` 返回 `Job`：`fn` 是 Python 可调用对象，不是 SKILL 代码字符串。后台任务阻塞时用 `session.x11()` 查看/处理弹窗，再 `job.wait(timeout)` / `job.result(timeout)` 取结果；`wait` / `result` 的超时只是本地等待，不取消任务。`Job` 仅存在于当前进程，且必须保持 Client/Instance 会话存活；不能取消，`job.close()` 只在完成后释放结果。每次 SKILL 调用等待结果时持有 Instance 锁，期间同 Instance 普通请求会等待，调用间隙也可能被其它请求穿插；同一 Instance 同时只保留一个活跃 Job，运行中不要对该 Instance 发普通 SKILL 请求或 `query()` / `busy()`。
 - `inst.busy()` 返回 `BusyStatus(state, queue_depth, running_request, waited_ms)`；`state` 为 `idle` / `busy` / `unknown`。`unknown` 表示 CIW 未在探测时限内响应，不代表进程已退出。
 - `INSTANCE_GONE` / `InstanceGone`：CIW 或 Agent 已失联；`exec()` 在 `Result` 中给出错误码，结构化接口直接抛异常，不会自动重绑或重试。
 - 详见 `references/reliability.md` 与 `references/troubleshooting.md`。
@@ -101,6 +103,7 @@ with session.x11() as x11:
 
 - 已有 `SessionInfo` 用 `session.x11()`；只有已知 `code`/`label` 时用 `client.x11(...)`。`wait_modal(timeout=8.0)` 返回活动/聚焦的模态 `WindowInfo` 或 `None`，不截图。
 - `diagnose()` 返回 `x11_state`、`hint`（`suspected_modal_dialog` / `operation_in_progress`）、窗口/焦点/队列/存活事实；`WindowInfo` 含 `protocols`、`states`、`fingerprint` 等。
+- 不确定 `key()` 参数时先用 `x11.keys(timeout=5.0)` 查询当前 Agent keymap 的基础键名（排序去重的名称元组）；这是只读侧路，CIW 被弹窗阻塞时仍可用。`key()` 当前只支持单个无修饰键，不支持 Shift 或 `Ctrl+C` 组合。
 - `screenshot()` 返回 `Screenshot`（`png`、`capture_rect`、`window_fingerprint` 等）；`shot.click(x11, px, py)` 按截图内像素坐标点击目标窗口。核心库不做图像识别，决策由你根据结构化事实或截图完成。
 - 所有动作带 `expect_fingerprint`（来自 `WindowInfo.fingerprint` 或 `shot.window_fingerprint`）；服务端重新校验归属/指纹，`click`/`key` 还校验活动/聚焦与坐标范围，失败不重试。`close_window()` 要求窗口声明 `WM_DELETE_WINDOW`，不要求活动/聚焦。
 - 若还需 `Instance` 句柄而 CIW 可能已阻塞，用 `session.instance(lazy_init=True)` 跳过 `official_functions` 预加载；完整的三次工具调用示例见 `references/recipes.md`。`ns.func` 结构化调用抛 `UncertainError`，`inst.exec` 返回 `Result`；不要混淆这两种入口。

@@ -28,6 +28,21 @@
   解除阻塞，或 `inst.close()` / `client.close()` 让等待中的调用以 `SessionGone` 结束；实例/CIW
   消失仍会尽快返回 `INSTANCE_GONE` / `InstanceGone`。
 
+## 客户端后台任务
+
+- `client.submit(fn, *args, **kwargs)` 在当前 Python 进程的守护线程中执行 `fn`，立即返回
+  `Job`；不单独建立连接，不改变原 Client/Instance 会话，也不经过新的协议路径。
+- `Job` 是进程内对象，不入库、不跨进程恢复。`Client`/`Instance` 必须保持存活；关闭会话会
+  让任务内阻塞中的连接调用以 `SessionGone` / `ClientClosed` 失败，但不会强杀任意 Python
+  代码，也没有取消接口。
+- 后台任务本身没有执行 deadline；任务内 SKILL 调用仍遵循所属 `Instance` 的 `timeout`。
+  `wait(timeout)` / `result(timeout)` 只限制本地等待时间，不修改或中断任务。
+- 任务每次 SKILL 调用等待结果时持有 `Instance._lock`，同一 Instance 的普通请求会在该
+  调用期间等待；调用间隙仍可能被其它请求穿插。`X11Session` 侧路不获取该锁，可继续诊断
+  和解除弹窗；建议每个 Instance 同时只保留一个活跃任务。
+- 任务结果保存在 `Job` 中：活引用在会话存活期间继续有效，`job.close()` 在任务结束后
+  释放结果/异常/活引用。运行中不能 `close()`，也不能取消。
+
 ## 断线与会话
 
 - SSH 断开或 Bridge 退出 → 该会话的引用、传输游标与大参数由 Agent/CIW 释放。

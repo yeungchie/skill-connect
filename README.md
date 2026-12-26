@@ -205,6 +205,54 @@ with sessions[0].instance(timeout=600) as inst:
 默认 `lazy_init=False` 保持原有行为。CIW 阻塞时如果只需要一个不执行 SKILL 的
 `Instance` 控制句柄，可使用该参数。
 
+## 后台任务
+
+`client.submit(fn, *args, **kwargs)` 在守护线程中执行普通 Python 可调用对象并立即返回
+`Job`。任务复用当前进程的 `Client`/`Instance` 会话，不单独建立连接：
+
+```python
+from skill_connect import Client
+
+def work(inst):
+    inst.exec("step1()")
+    value = inst.namespace().func.some_blocking_function()
+    inst.exec("step3()")
+    return value
+
+with Client.from_config() as client:
+    session = client.sessions[0]
+    inst = session.instance()
+    try:
+        job = client.submit(work, inst)
+        # 后台任务阻塞时，另一线程或工具调用可用 session.x11() 查看并处理弹窗
+        print(job.job_id, job.status().state)
+        print(job.result())  # 等待任务结束；期间保持 Client/Instance 会话存活
+    finally:
+        inst.close()
+```
+
+- `Job` 提供 `job_id`、`status()`（返回 `JobStatus`）、`wait(timeout=None)`、
+  `result(timeout=None)` 与 `close()`；`Job`、`JobStatus` 也可从 `skill_connect` 顶层导入。
+- `JobStatus` 的 `state` 为 `running` / `finished` / `failed` / `closed`，并包含耗时与
+  异常摘要字段（`error_type`、`error_code`、`error_message`）。
+- `wait()` 返回是否已完成；`result(timeout=...)` 在等待超时抛 `TimeoutError`，任务失败时
+  重新抛出原异常。等待超时只限制本地等待，不取消或中断后台任务。
+- 任务没有自己的执行 deadline；`fn` 内部的 SKILL 调用仍遵循所属 `Instance` 的 `timeout`。
+  需要不限时执行时使用默认的 `Instance(timeout=None)`。
+- 不能取消运行中的任务，也不能强制结束后台线程；`job.close()` 仅在任务结束后释放结果、
+  异常与活引用，运行中调用抛 `JobRunning`，关闭后取结果抛 `JobClosed`。
+- `Job` 是当前 Python 进程内对象：必须保持 `Client` / `Instance` 会话存活。进程退出或
+  每次 CLI 单独起进程时 Job 不会保留；跨工具调用需要常驻进程（例如后续 MCP 适配层）。
+  关闭 `Instance` / `Client` 会让阻塞中的连接调用以 `SessionGone` / `ClientClosed` 结束，
+  不调用客户端 API 的纯 Python 代码会继续运行至自然结束；不会自动重试。
+- 同一 `Instance` 的普通请求由 `Instance` 锁按次串行；后台任务只在每次 SKILL 调用等待
+  结果时持有该锁，不同调用之间仍可能被其它请求穿插。为避免脚本被穿插，同一 Instance
+  建议同时只保留一个活跃任务，任务运行期间不要对同一 Instance 发起普通 SKILL 调用或
+  `query()` / `busy()`（可能等待），但可继续使用 `session.x11()`。本地 Client 的不同
+  Instance 可并行。
+- 任务结果中的活引用仍绑定当前会话；只要 `Instance`/`Client` 未关闭就继续有效，
+  `job.close()` 或丢弃 Job 后按引用回收规则释放。跨进程/跨会话不保留活引用。
+
 ## 执行服务端命令
 
 `client.run()` 对齐 `subprocess.run` 的常用参数、返回值和异常语义：
@@ -441,6 +489,7 @@ with Client.from_config() as client:
 - `session.x11()`（或仅有 code/label 时 `client.x11(code=..., label=...)`）返回 `X11Session`，支持 `with`；不创建 `Instance`、不触发 `official_functions`、不占用 `RemoteClient` 单活跃 Instance 名额。
 - `x11.wait_modal(timeout=8.0)` 轮询 `diagnose()`，返回活动/聚焦的模态 `WindowInfo`，超时返回 `None`。
 - `x11.diagnose(timeout=5.0)` 返回 `Diagnosis`：存活/队列/当前请求、X11 状态/错误、`DISPLAY`、窗口列表、活动与聚焦窗口、`hint`（`suspected_modal_dialog` / `operation_in_progress` / `None`）；窗口带 `protocols`、`states`、`fingerprint`、`title`、几何等属性。缺少 `DISPLAY` 或 `python-xlib` 时 `x11_state="unavailable"`，不抛异常。
+- `x11.keys(timeout=5.0)` 返回当前 Agent X display 上 `key()` 可直接使用的无修饰键 keysym 名称元组（排序、去重，例如 `Escape`、`Tab`、`Return`、`Left`、`F1`、`a`）；只读侧路，CIW 被弹窗阻塞时仍可查询，keymap 变化后重新查询即可。当前 `key()` 不支持 Shift 和组合键。
 - `x11.screenshot(scope="window", window_id=None, margin=0, include_cursor=True, timeout=10.0)` 返回 `Screenshot`（`png`、尺寸、`capture_rect`、窗口矩形、光标位置、`window_fingerprint` 等，`save(path)` 保存文件）；`scope` 支持 `window`/`content`/`screen`，`margin` 向外扩展，`include_cursor` 尝试叠加鼠标指针。显式 `window_id` 必须属于当前 CIW，否则抛 `X11OwnershipMismatch` 或 `X11TargetGone`。
 - `shot.click(x11, px, py, *, button="left", timeout=5.0)` 直接按截图内像素坐标点击该截图的目标窗口，自动换算根坐标并携带截图指纹；屏幕截图没有目标窗口时抛 `ValueError`，仍可用 `x11.click()`。
 - `x11.click(window_id, x, y, *, button="left", expect_fingerprint=..., timeout=5.0)` 使用根坐标；`x11.key(window_id, key, *, expect_fingerprint=..., timeout=5.0)` 发送单个 keysym（如 `Escape`/`Tab`/`Return`）；`x11.close_window(window_id, *, expect_fingerprint=..., timeout=5.0)` 发送 ICCCM `WM_DELETE_WINDOW` ClientMessage（要求窗口声明该协议，不要求活动/聚焦；不是强杀）。
