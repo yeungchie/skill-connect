@@ -40,6 +40,7 @@ class SidebandTransport:
         self.silent_diagnose = silent_diagnose
         self.diagnose_value = diagnose_value
         self.screenshot_fault = screenshot_fault
+        self.action_frames: list[dict[str, Any]] = []
         self.sessions = [{"instance_id": "AAAA0001", "label": "main#1"}]
         self.screenshot_png = b"\x89PNG\r\n\x1a\nfake-png-data"
         self.screenshot_meta: dict[str, Any] = {
@@ -54,6 +55,7 @@ class SidebandTransport:
             "client_rect": [443, 830, 204, 82],
             "frame_rect": [440, 801, 210, 114],
             "cursor_position": [600, 840],
+            "window_fingerprint": "abc123",
         }
         self.screenshot_seq: list[int] = []
 
@@ -188,6 +190,17 @@ class SidebandTransport:
                     "sha256": "0" * 64 if bad_digest else hashlib.sha256(data).hexdigest(),
                 }
             )
+            return
+        if kind in {protocol.X11_CLICK, protocol.X11_KEY, protocol.X11_CLOSE_WINDOW}:
+            self.action_frames.append(message)
+            self.replies.deliver(
+                {
+                    "type": protocol.RES_DATA,
+                    "request_id": message.get("request_id"),
+                    "status": "ok",
+                    "value": None,
+                }
+            )
 
     def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
         return self.replies.recv(timeout)
@@ -304,6 +317,8 @@ def test_diagnosis_maps_window_fields() -> None:
                     "active": True,
                     "focused": True,
                     "modal": True,
+                    "fingerprint": "win-fp",
+                    "protocols": ["WM_DELETE_WINDOW", "WM_TAKE_FOCUS"],
                 }
             ],
             "active_window_id": 0x2E001D3,
@@ -332,6 +347,127 @@ def test_diagnosis_maps_window_fields() -> None:
         assert window.active is True
         assert window.focused is True
         assert window.modal is True
+        assert window.fingerprint == "win-fp"
+        assert window.protocols == ("WM_DELETE_WINDOW", "WM_TAKE_FOCUS")
+    finally:
+        client.close()
+
+
+def _modal_diagnosis_value() -> dict[str, Any]:
+    return {
+        "agent_alive": True,
+        "ciw_alive": True,
+        "queue_depth": 0,
+        "running_request": "r_modal",
+        "x11_state": "ok",
+        "x11_error": None,
+        "display": ":0.0",
+        "windows": [
+            {
+                "window_id": 0x2E001D3,
+                "frame_window_id": 0xDCF630,
+                "title": "q",
+                "wm_class": ["virtuoso", "virtuoso"],
+                "pid": 17449,
+                "client_rect": [443, 830, 204, 82],
+                "frame_rect": [440, 801, 210, 114],
+                "window_types": ["DIALOG"],
+                "states": ["MODAL", "FOCUSED"],
+                "transient_for": 0x2E0000A,
+                "resource_base": 0x2E00000,
+                "viewable": True,
+                "active": True,
+                "focused": True,
+                "modal": True,
+                "fingerprint": "win-fp",
+                "protocols": ["WM_DELETE_WINDOW"],
+            }
+        ],
+        "active_window_id": 0x2E001D3,
+        "focused_window_id": 0x2E001D3,
+        "hint": "suspected_modal_dialog",
+        "observed_at": 1234.5,
+    }
+
+
+def test_wait_modal_returns_modal_window() -> None:
+    transport = SidebandTransport(diagnose_value=_modal_diagnosis_value())
+    client = Client._for_transport(transport)
+    try:
+        window = client.x11("AAAA0001").wait_modal(timeout=0.5)
+        assert window is not None
+        assert window.window_id == 0x2E001D3
+        assert window.fingerprint == "win-fp"
+        assert window.protocols == ("WM_DELETE_WINDOW",)
+    finally:
+        client.close()
+
+
+def test_wait_modal_returns_none_on_timeout() -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        started = time.monotonic()
+        assert client.x11("AAAA0001").wait_modal(timeout=0.08) is None
+        assert time.monotonic() - started < 0.5
+        assert sum(1 for frame in transport.sent if frame.get("type") == protocol.X11_DIAGNOSE) >= 1
+    finally:
+        client.close()
+
+
+def test_screenshot_click_uses_screenshot_coordinates_and_fingerprint() -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        shot = x11.screenshot(scope="window", timeout=2.0)
+        shot.click(x11, 10, 20, button="right", timeout=2.0)
+        click = transport.action_frames[-1]
+        assert click["type"] == protocol.X11_CLICK
+        assert click["window_id"] == 0x2E001D3
+        assert click["x"] == 450
+        assert click["y"] == 821
+        assert click["button"] == "right"
+        assert click["expect_fingerprint"] == "abc123"
+        assert click["timeout"] == 2.0
+    finally:
+        client.close()
+
+
+def test_screenshot_click_validates_bounds_and_target() -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        shot = x11.screenshot(scope="window", timeout=2.0)
+        before = len(transport.action_frames)
+        with pytest.raises(TypeError):
+            shot.click(x11, True, 0)
+        with pytest.raises(ValueError):
+            shot.click(x11, 204, 0)
+        with pytest.raises(ValueError):
+            shot.click(x11, 0, 82)
+        with pytest.raises(ValueError):
+            shot.click(x11, -1, 0)
+        assert len(transport.action_frames) == before
+
+        screen = Screenshot(
+            png=b"png",
+            width=100,
+            height=80,
+            captured_at=1.0,
+            scope="screen",
+            include_cursor=False,
+            window_id=None,
+            frame_window_id=None,
+            capture_rect=(0, 0, 100, 80),
+            client_rect=None,
+            frame_rect=None,
+            cursor_position=None,
+            window_fingerprint=None,
+        )
+        with pytest.raises(ValueError, match="no target window"):
+            screen.click(x11, 10, 10)
     finally:
         client.close()
 
@@ -415,6 +551,7 @@ def test_screenshot_assembles_binary_chunks_and_saves(tmp_path) -> None:
         assert shot.client_rect == (443, 830, 204, 82)
         assert shot.frame_rect == (440, 801, 210, 114)
         assert shot.cursor_position == (600, 840)
+        assert shot.window_fingerprint == "abc123"
         shot.save(target)
         assert target.read_bytes() == transport.screenshot_png
         request = [item for item in transport.sent if item.get("type") == protocol.X11_SCREENSHOT][
@@ -501,6 +638,10 @@ def test_screenshot_error_mid_stream_maps_to_x11_capture_failed() -> None:
         ("X11_CAPTURE_FAILED", "X11CaptureFailed"),
         ("X11_TARGET_GONE", "X11TargetGone"),
         ("X11_OWNERSHIP_MISMATCH", "X11OwnershipMismatch"),
+        ("X11_NOT_ACTIVE", "X11NotActive"),
+        ("X11_FINGERPRINT_MISMATCH", "X11FingerprintMismatch"),
+        ("X11_INVALID_POINT", "X11InvalidPoint"),
+        ("X11_ACTION_FAILED", "X11ActionFailed"),
         ("X11_BUSY", "X11Busy"),
         ("X11_TIMEOUT", "X11Timeout"),
         ("SCREENSHOT_TOO_LARGE", "ScreenshotTooLarge"),
@@ -611,5 +752,179 @@ def test_x11_session_context_manager_closes() -> None:
             assert isinstance(x11, X11Session)
         with pytest.raises(SessionGone, match="X11 session is closed"):
             x11.diagnose()
+    finally:
+        client.close()
+
+
+def test_x11_click_and_key_send_action_frames() -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        assert (
+            x11.click(
+                0x2E001D3,
+                600,
+                840,
+                button="right",
+                expect_fingerprint="win-fp",
+                timeout=2.0,
+            )
+            is None
+        )
+        assert (
+            x11.key(
+                0x2E001D3,
+                "Escape",
+                expect_fingerprint="win-fp",
+                timeout=2.0,
+            )
+            is None
+        )
+        assert [frame["type"] for frame in transport.action_frames] == [
+            protocol.X11_CLICK,
+            protocol.X11_KEY,
+        ]
+        click, key = transport.action_frames
+        assert click["instance"] == "AAAA-0001"
+        assert click["window_id"] == 0x2E001D3
+        assert click["x"] == 600
+        assert click["y"] == 840
+        assert click["button"] == "right"
+        assert click["expect_fingerprint"] == "win-fp"
+        assert click["timeout"] == 2.0
+        assert key["window_id"] == 0x2E001D3
+        assert key["key"] == "Escape"
+        assert key["expect_fingerprint"] == "win-fp"
+        assert key["timeout"] == 2.0
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error_type"),
+    [
+        ({"window_id": 0}, ValueError),
+        ({"window_id": True}, TypeError),
+        ({"x": -1}, ValueError),
+        ({"x": 1.5}, TypeError),
+        ({"y": -1}, ValueError),
+        ({"button": "bogus"}, ValueError),
+        ({"button": 1}, TypeError),
+        ({"expect_fingerprint": ""}, ValueError),
+        ({"expect_fingerprint": 1}, TypeError),
+        ({"timeout": 0}, ValueError),
+    ],
+)
+def test_x11_click_validates_arguments_before_sending(
+    kwargs: dict[str, Any],
+    error_type: type[BaseException],
+) -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        args: dict[str, Any] = {
+            "window_id": 0x2E001D3,
+            "x": 600,
+            "y": 840,
+            "expect_fingerprint": "win-fp",
+        }
+        args.update(kwargs)
+        before = len(transport.sent)
+        with pytest.raises(error_type):
+            x11.click(**args)
+        assert len(transport.sent) == before
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error_type"),
+    [
+        ({"window_id": 0}, ValueError),
+        ({"window_id": True}, TypeError),
+        ({"key": ""}, ValueError),
+        ({"key": 1}, TypeError),
+        ({"expect_fingerprint": ""}, ValueError),
+        ({"expect_fingerprint": 1}, TypeError),
+        ({"timeout": 0}, ValueError),
+    ],
+)
+def test_x11_key_validates_arguments_before_sending(
+    kwargs: dict[str, Any],
+    error_type: type[BaseException],
+) -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        args: dict[str, Any] = {
+            "window_id": 0x2E001D3,
+            "key": "Escape",
+            "expect_fingerprint": "win-fp",
+        }
+        args.update(kwargs)
+        before = len(transport.sent)
+        with pytest.raises(error_type):
+            x11.key(**args)
+        assert len(transport.sent) == before
+    finally:
+        client.close()
+
+
+def test_x11_close_window_sends_protocol_frame() -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        assert (
+            x11.close_window(
+                0x2E001D3,
+                expect_fingerprint="win-fp",
+                timeout=2.0,
+            )
+            is None
+        )
+        assert [frame["type"] for frame in transport.action_frames] == [protocol.X11_CLOSE_WINDOW]
+        close = transport.action_frames[0]
+        assert close["instance"] == "AAAA-0001"
+        assert close["window_id"] == 0x2E001D3
+        assert close["expect_fingerprint"] == "win-fp"
+        assert close["timeout"] == 2.0
+        assert "x" not in close
+        assert "y" not in close
+        assert "key" not in close
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error_type"),
+    [
+        ({"window_id": 0}, ValueError),
+        ({"window_id": True}, TypeError),
+        ({"expect_fingerprint": ""}, ValueError),
+        ({"expect_fingerprint": 1}, TypeError),
+        ({"timeout": 0}, ValueError),
+    ],
+)
+def test_x11_close_window_validates_arguments_before_sending(
+    kwargs: dict[str, Any],
+    error_type: type[BaseException],
+) -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        args: dict[str, Any] = {
+            "window_id": 0x2E001D3,
+            "expect_fingerprint": "win-fp",
+        }
+        args.update(kwargs)
+        before = len(transport.sent)
+        with pytest.raises(error_type):
+            x11.close_window(**args)
+        assert len(transport.sent) == before
     finally:
         client.close()

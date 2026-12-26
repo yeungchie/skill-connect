@@ -70,6 +70,7 @@ class BridgeFakeAgent:
         self.server.listen(1)
         self.port = self.server.getsockname()[1]
         self.png = b"\x89PNG\r\n\x1a\n" + b"bridge-payload" * 64
+        self.actions: list[dict[str, Any]] = []
         self.meta = {
             "width": 10,
             "height": 8,
@@ -122,6 +123,21 @@ class BridgeFakeAgent:
                             "request_id": request_id,
                             "status": protocol.STATUS_OK,
                             "value": [],
+                        }
+                    )
+                    continue
+                if kind in {
+                    protocol.X11_CLICK,
+                    protocol.X11_KEY,
+                    protocol.X11_CLOSE_WINDOW,
+                }:
+                    self.actions.append(message)
+                    writer.write(
+                        {
+                            "type": protocol.RES_DATA,
+                            "request_id": request_id,
+                            "status": protocol.STATUS_OK,
+                            "value": None,
                         }
                     )
                     continue
@@ -266,6 +282,45 @@ def test_bridge_reports_instance_gone_when_agent_drops_mid_stream(
         with pytest.raises(InstanceGone):
             client.x11("ABCD2345").screenshot(timeout=5.0)
         assert time.monotonic() - started < 2.0
+    finally:
+        client.close()
+        agent_server.close()
+
+
+def test_bridge_forwards_x11_click_and_key_frames(tmp_path: Path) -> None:
+    agent_server = BridgeFakeAgent("ok")
+    transport, _ = _start_bridge(tmp_path, agent_server)
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("ABCD2345")
+        x11.click(
+            0x2E00008,
+            10,
+            20,
+            expect_fingerprint="fp",
+            timeout=2.0,
+        )
+        x11.key(
+            0x2E00008,
+            "Escape",
+            expect_fingerprint="fp",
+            timeout=2.0,
+        )
+        x11.close_window(
+            0x2E00008,
+            expect_fingerprint="fp",
+            timeout=2.0,
+        )
+        assert [item["type"] for item in agent_server.actions] == [
+            protocol.X11_CLICK,
+            protocol.X11_KEY,
+            protocol.X11_CLOSE_WINDOW,
+        ]
+        assert agent_server.actions[0]["x"] == 10
+        assert agent_server.actions[0]["y"] == 20
+        assert agent_server.actions[1]["key"] == "Escape"
+        assert agent_server.actions[2]["window_id"] == 0x2E00008
+        assert agent_server.actions[2]["expect_fingerprint"] == "fp"
     finally:
         client.close()
         agent_server.close()

@@ -183,6 +183,22 @@ class X11OwnershipMismatch(X11Error):
     code = "X11_OWNERSHIP_MISMATCH"
 
 
+class X11NotActive(X11Error):
+    code = "X11_NOT_ACTIVE"
+
+
+class X11FingerprintMismatch(X11Error):
+    code = "X11_FINGERPRINT_MISMATCH"
+
+
+class X11InvalidPoint(X11Error):
+    code = "X11_INVALID_POINT"
+
+
+class X11ActionFailed(X11Error):
+    code = "X11_ACTION_FAILED"
+
+
 class X11Busy(X11Error):
     code = "X11_BUSY"
     retryable = True
@@ -236,6 +252,10 @@ _BY_CODE: dict[str, type[SkillConnectError]] = {
         X11CaptureFailed,
         X11TargetGone,
         X11OwnershipMismatch,
+        X11NotActive,
+        X11FingerprintMismatch,
+        X11InvalidPoint,
+        X11ActionFailed,
         X11Busy,
         X11Timeout,
         ScreenshotTooLarge,

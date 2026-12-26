@@ -53,6 +53,9 @@ PENDING_REQUEST_KINDS = {
     protocol.BUSY,
     protocol.X11_DIAGNOSE,
     protocol.X11_SCREENSHOT,
+    protocol.X11_CLICK,
+    protocol.X11_KEY,
+    protocol.X11_CLOSE_WINDOW,
 }
 PENDING_ARGUMENT_KINDS = {protocol.ARG_CHUNK, protocol.ARG_END}
 ARGUMENT_KINDS = {

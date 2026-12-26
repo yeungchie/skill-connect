@@ -1730,7 +1730,13 @@ class Agent:
 
     def handle(self, session: Session, message: dict[str, Any]) -> None:
         kind = message.get("type")
-        if kind in {protocol.X11_DIAGNOSE, protocol.X11_SCREENSHOT}:
+        if kind in {
+            protocol.X11_DIAGNOSE,
+            protocol.X11_SCREENSHOT,
+            protocol.X11_CLICK,
+            protocol.X11_KEY,
+            protocol.X11_CLOSE_WINDOW,
+        }:
             request_id = str(message.get("request_id") or protocol.new_request_id())
             try:
                 timeout = _number_field(

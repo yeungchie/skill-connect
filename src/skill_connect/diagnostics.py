@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .errors import ProtocolError
+
+if TYPE_CHECKING:
+    from .x11 import X11Session
 
 
 def _as_bool(value: Any, field: str) -> bool:
@@ -84,6 +87,8 @@ class WindowInfo:
     active: bool
     focused: bool
     modal: bool
+    fingerprint: str = ""
+    protocols: tuple[str, ...] = ()
 
     @classmethod
     def from_wire(cls, value: Any) -> WindowInfo:
@@ -117,6 +122,8 @@ class WindowInfo:
             active=_as_bool(value.get("active"), "windows.active"),
             focused=_as_bool(value.get("focused"), "windows.focused"),
             modal=_as_bool(value.get("modal"), "windows.modal"),
+            fingerprint=str(value.get("fingerprint") or ""),
+            protocols=_as_text_tuple(value.get("protocols", []), "windows.protocols"),
         )
 
 
@@ -180,6 +187,7 @@ class Screenshot:
     client_rect: tuple[int, int, int, int] | None
     frame_rect: tuple[int, int, int, int] | None
     cursor_position: tuple[int, int] | None
+    window_fingerprint: str | None = None
 
     @classmethod
     def from_png_meta(cls, png: bytes, meta: Any) -> Screenshot:
@@ -219,10 +227,48 @@ class Screenshot:
                 meta.get("cursor_position"),
                 "screenshot.cursor_position",
             ),
+            window_fingerprint=_as_optional_text(
+                meta.get("window_fingerprint"),
+                "screenshot.window_fingerprint",
+            ),
         )
 
     def save(self, path: str | Path) -> None:
         Path(path).write_bytes(self.png)
+
+    def click(
+        self,
+        x11: X11Session,
+        px: int,
+        py: int,
+        *,
+        button: str = "left",
+        timeout: float = 5.0,
+    ) -> None:
+        """Click at screenshot pixel coordinates on this screenshot's target window."""
+
+        if self.window_id is None or not self.window_fingerprint:
+            raise ValueError(
+                "screenshot has no target window/fingerprint; "
+                "use X11Session.click() with an explicit target"
+            )
+        if (
+            isinstance(px, bool)
+            or not isinstance(px, int)
+            or isinstance(py, bool)
+            or not isinstance(py, int)
+        ):
+            raise TypeError("px and py must be integers")
+        if not (0 <= px < self.width and 0 <= py < self.height):
+            raise ValueError("px and py must be within screenshot bounds")
+        x11.click(
+            self.window_id,
+            self.capture_rect[0] + px,
+            self.capture_rect[1] + py,
+            button=button,
+            expect_fingerprint=self.window_fingerprint,
+            timeout=timeout,
+        )
 
     def __repr__(self) -> str:
         return (

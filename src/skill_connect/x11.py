@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import protocol
 from ._runtime import normalize_code
-from .diagnostics import Diagnosis, Screenshot
+from .diagnostics import Diagnosis, Screenshot, WindowInfo
 from .errors import (
     InstanceGone,
     ProtocolError,
@@ -60,6 +60,28 @@ class X11Session:
         reply = self._sideband_request(protocol.X11_DIAGNOSE, timeout=value)
         return Diagnosis.from_wire(reply.get("value"))
 
+    def wait_modal(self, timeout: float = 8.0) -> WindowInfo | None:
+        """Poll diagnose() until a modal window appears; return None on timeout."""
+
+        total = _validate_timeout(timeout)
+        deadline = time.monotonic() + total
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            diagnosis = self.diagnose(timeout=min(3.0, remaining))
+            modal_windows = [window for window in diagnosis.windows if window.modal]
+            if modal_windows:
+                active = next(
+                    (window for window in modal_windows if window.active or window.focused),
+                    None,
+                )
+                return active or modal_windows[0]
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            time.sleep(min(0.05, remaining))
+
     def screenshot(
         self,
         scope: str = "window",
@@ -96,6 +118,112 @@ class X11Session:
                 "include_cursor": include_cursor,
             },
             binary=True,
+        )
+
+    def click(
+        self,
+        window_id: int,
+        x: int,
+        y: int,
+        *,
+        button: str = "left",
+        expect_fingerprint: str,
+        timeout: float = 5.0,
+    ) -> None:
+        """Inject one left/middle/right click at root coordinates."""
+
+        if isinstance(window_id, bool) or not isinstance(window_id, int):
+            raise TypeError("window_id must be an integer")
+        if window_id <= 0:
+            raise ValueError("window_id must be positive")
+        if (
+            isinstance(x, bool)
+            or not isinstance(x, int)
+            or isinstance(y, bool)
+            or not isinstance(y, int)
+        ):
+            raise TypeError("x and y must be integers")
+        if x < 0 or y < 0:
+            raise ValueError("x and y must be non-negative")
+        if not isinstance(button, str):
+            raise TypeError("button must be a string")
+        if button not in {"left", "middle", "right"}:
+            raise ValueError("button must be 'left', 'middle', or 'right'")
+        if not isinstance(expect_fingerprint, str):
+            raise TypeError("expect_fingerprint must be a string")
+        if not expect_fingerprint:
+            raise ValueError("expect_fingerprint must not be empty")
+        value = _validate_timeout(timeout)
+        self._sideband_request(
+            protocol.X11_CLICK,
+            timeout=value,
+            extra={
+                "window_id": window_id,
+                "x": x,
+                "y": y,
+                "button": button,
+                "expect_fingerprint": expect_fingerprint,
+            },
+        )
+
+    def key(
+        self,
+        window_id: int,
+        key: str,
+        *,
+        expect_fingerprint: str,
+        timeout: float = 5.0,
+    ) -> None:
+        """Inject one X11 keysym press/release to the focused target window."""
+
+        if isinstance(window_id, bool) or not isinstance(window_id, int):
+            raise TypeError("window_id must be an integer")
+        if window_id <= 0:
+            raise ValueError("window_id must be positive")
+        if not isinstance(key, str):
+            raise TypeError("key must be a string")
+        if not key:
+            raise ValueError("key must not be empty")
+        if not isinstance(expect_fingerprint, str):
+            raise TypeError("expect_fingerprint must be a string")
+        if not expect_fingerprint:
+            raise ValueError("expect_fingerprint must not be empty")
+        value = _validate_timeout(timeout)
+        self._sideband_request(
+            protocol.X11_KEY,
+            timeout=value,
+            extra={
+                "window_id": window_id,
+                "key": key,
+                "expect_fingerprint": expect_fingerprint,
+            },
+        )
+
+    def close_window(
+        self,
+        window_id: int,
+        *,
+        expect_fingerprint: str,
+        timeout: float = 5.0,
+    ) -> None:
+        """Send WM_DELETE_WINDOW to ask the target window to close gracefully."""
+
+        if isinstance(window_id, bool) or not isinstance(window_id, int):
+            raise TypeError("window_id must be an integer")
+        if window_id <= 0:
+            raise ValueError("window_id must be positive")
+        if not isinstance(expect_fingerprint, str):
+            raise TypeError("expect_fingerprint must be a string")
+        if not expect_fingerprint:
+            raise ValueError("expect_fingerprint must not be empty")
+        value = _validate_timeout(timeout)
+        self._sideband_request(
+            protocol.X11_CLOSE_WINDOW,
+            timeout=value,
+            extra={
+                "window_id": window_id,
+                "expect_fingerprint": expect_fingerprint,
+            },
         )
 
     def _sideband_request(

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import queue
 import struct
@@ -22,9 +23,13 @@ from typing import Any, Callable
 from .. import protocol
 from ..errors import (
     ScreenshotTooLarge,
+    X11ActionFailed,
     X11CaptureFailed,
     X11Disabled,
     X11Error,
+    X11FingerprintMismatch,
+    X11InvalidPoint,
+    X11NotActive,
     X11OwnershipMismatch,
     X11TargetGone,
     X11Unavailable,
@@ -38,6 +43,7 @@ _RESOURCE_BASE_MASK = ~0x1FFFFF
 class X11Config:
     screenshot_enabled: bool = True
     screen_scope_enabled: bool = True
+    actions_enabled: bool = True
     max_pixels: int = 16_777_216
     max_bytes: int = 33_554_432
 
@@ -59,6 +65,7 @@ class X11Config:
         return cls(
             screenshot_enabled=read_bool("x11_screenshot", default.screenshot_enabled),
             screen_scope_enabled=read_bool("x11_screen_scope", default.screen_scope_enabled),
+            actions_enabled=read_bool("x11_actions", default.actions_enabled),
             max_pixels=read_positive_int("x11_max_pixels", default.max_pixels),
             max_bytes=read_positive_int("x11_max_bytes", default.max_bytes),
         )
@@ -80,6 +87,7 @@ class RawWindow:
     transient_for: int | None
     resource_base: int | None
     viewable: bool
+    protocols: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -151,6 +159,26 @@ def owned_windows(
     return result
 
 
+def window_fingerprint(window: RawWindow) -> str:
+    payload = {
+        "window_id": window.window_id,
+        "frame_window_id": window.frame_window_id,
+        "title": window.title,
+        "wm_class": list(window.wm_class),
+        "pid": window.pid,
+        "client_rect": list(window.client_rect) if window.client_rect is not None else None,
+        "frame_rect": list(window.frame_rect) if window.frame_rect is not None else None,
+        "window_types": list(window.window_types),
+        "states": list(window.states),
+        "transient_for": window.transient_for,
+        "resource_base": window.resource_base,
+        "viewable": window.viewable,
+        "protocols": list(window.protocols),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
+
+
 def _window_mapping(
     window: RawWindow,
     *,
@@ -174,6 +202,8 @@ def _window_mapping(
         "active": active_window_id in {window.window_id, window.frame_window_id},
         "focused": focused_window_id in {window.window_id, window.frame_window_id},
         "modal": modal,
+        "fingerprint": window_fingerprint(window),
+        "protocols": list(window.protocols),
     }
 
 
@@ -301,6 +331,7 @@ def capture_screenshot(
     frame_rect: tuple[int, int, int, int] | None = None
     selected_window_id: int | None = None
     selected_frame_id: int | None = None
+    selected_fingerprint: str | None = None
 
     if scope == "screen":
         if not snapshot.screen_width or not snapshot.screen_height:
@@ -348,6 +379,7 @@ def capture_screenshot(
         frame_rect = selected.frame_rect or selected.client_rect
         selected_window_id = selected.window_id
         selected_frame_id = selected.frame_window_id
+        selected_fingerprint = window_fingerprint(selected)
         if scope == "content":
             if client_rect is None:
                 raise X11TargetGone("target window has no client rectangle")
@@ -395,6 +427,7 @@ def capture_screenshot(
         "client_rect": list(client_rect) if client_rect is not None else None,
         "frame_rect": list(frame_rect) if frame_rect is not None else None,
         "cursor_position": list(cursor_position) if cursor_position is not None else None,
+        "window_fingerprint": selected_fingerprint,
     }
     return ScreenshotResult(png=png, meta=meta)
 
@@ -447,8 +480,10 @@ class X11Service:
         self._stopping = threading.Event()
         self._diagnose_queue: queue.Queue[_Task | None] = queue.Queue(maxsize=X11_QUEUE_SIZE)
         self._screenshot_queue: queue.Queue[_Task | None] = queue.Queue(maxsize=X11_QUEUE_SIZE)
+        self._action_queue: queue.Queue[_Task | None] = queue.Queue(maxsize=X11_QUEUE_SIZE)
         self._diagnose_backend: Any | None = None
         self._screenshot_backend: Any | None = None
+        self._action_backend: Any | None = None
         self._threads = [
             threading.Thread(
                 target=self._worker_loop,
@@ -460,6 +495,12 @@ class X11Service:
                 target=self._worker_loop,
                 args=("screenshot", self._screenshot_queue),
                 name="x11-screenshot",
+                daemon=True,
+            ),
+            threading.Thread(
+                target=self._worker_loop,
+                args=("action", self._action_queue),
+                name="x11-action",
                 daemon=True,
             ),
         ]
@@ -479,6 +520,8 @@ class X11Service:
             target = self._diagnose_queue
         elif kind == protocol.X11_SCREENSHOT:
             target = self._screenshot_queue
+        elif kind in {protocol.X11_CLICK, protocol.X11_KEY, protocol.X11_CLOSE_WINDOW}:
+            target = self._action_queue
         else:
             session.send(
                 _error_frame(request_id, "PROTOCOL_ERROR", f"unsupported X11 kind: {kind}"),
@@ -511,12 +554,12 @@ class X11Service:
         if self._stopping.is_set():
             return
         self._stopping.set()
-        for target in (self._diagnose_queue, self._screenshot_queue):
+        for target in (self._diagnose_queue, self._screenshot_queue, self._action_queue):
             with contextlib.suppress(queue.Full):
                 target.put_nowait(None)
         for thread in self._threads:
             thread.join(timeout=1.0)
-        for attr in ("_diagnose_backend", "_screenshot_backend"):
+        for attr in ("_diagnose_backend", "_screenshot_backend", "_action_backend"):
             backend = getattr(self, attr)
             setattr(self, attr, None)
             if backend is not None:
@@ -536,15 +579,27 @@ class X11Service:
             try:
                 if task.kind == protocol.X11_DIAGNOSE:
                     self._run_diagnose(task)
-                else:
+                elif task.kind == protocol.X11_SCREENSHOT:
                     self._run_screenshot(task)
+                else:
+                    self._run_action(task)
             except Exception:  # pragma: no cover - worker must survive task failures
                 if not task.session.closed.is_set():
+                    code = (
+                        "X11_ACTION_FAILED"
+                        if task.kind
+                        in {
+                            protocol.X11_CLICK,
+                            protocol.X11_KEY,
+                            protocol.X11_CLOSE_WINDOW,
+                        }
+                        else "X11_CAPTURE_FAILED"
+                    )
                     with contextlib.suppress(Exception):
                         task.session.send(
                             _error_frame(
                                 task.request_id,
-                                "X11_CAPTURE_FAILED",
+                                code,
                                 "internal X11 worker failure",
                             )
                         )
@@ -833,6 +888,229 @@ class X11Service:
             },
         )
 
+    def _run_action(self, task: _Task) -> None:
+        if time.monotonic() > task.deadline:
+            self._send(
+                task,
+                _error_frame(
+                    task.request_id,
+                    "X11_TIMEOUT",
+                    "X11 action timed out",
+                    retryable=True,
+                ),
+            )
+            return
+        if not self.config.actions_enabled:
+            self._send(
+                task,
+                _error_frame(
+                    task.request_id,
+                    "X11_DISABLED",
+                    "X11 actions are disabled by server configuration",
+                ),
+            )
+            return
+
+        kind = task.kind
+        window_id = task.message.get("window_id")
+        if isinstance(window_id, bool) or not isinstance(window_id, int) or window_id <= 0:
+            self._send(
+                task,
+                _error_frame(
+                    task.request_id,
+                    "PROTOCOL_ERROR",
+                    "window_id must be a positive integer",
+                ),
+            )
+            return
+        expect = task.message.get("expect_fingerprint")
+        if not isinstance(expect, str) or not expect:
+            self._send(
+                task,
+                _error_frame(
+                    task.request_id,
+                    "PROTOCOL_ERROR",
+                    "expect_fingerprint must be a non-empty string",
+                ),
+            )
+            return
+
+        x: int | None = None
+        y: int | None = None
+        button: str | None = None
+        key: str | None = None
+        if kind == protocol.X11_CLICK:
+            raw_x = task.message.get("x")
+            raw_y = task.message.get("y")
+            if (
+                isinstance(raw_x, bool)
+                or not isinstance(raw_x, int)
+                or isinstance(raw_y, bool)
+                or not isinstance(raw_y, int)
+                or raw_x < 0
+                or raw_y < 0
+            ):
+                self._send(
+                    task,
+                    _error_frame(
+                        task.request_id,
+                        "PROTOCOL_ERROR",
+                        "x and y must be non-negative integers",
+                    ),
+                )
+                return
+            x, y = raw_x, raw_y
+            button_value = task.message.get("button", "left")
+            if not isinstance(button_value, str) or button_value not in {
+                "left",
+                "middle",
+                "right",
+            }:
+                self._send(
+                    task,
+                    _error_frame(
+                        task.request_id,
+                        "PROTOCOL_ERROR",
+                        "button must be 'left', 'middle', or 'right'",
+                    ),
+                )
+                return
+            button = button_value
+        elif kind == protocol.X11_KEY:
+            key_value = task.message.get("key")
+            if not isinstance(key_value, str) or not key_value:
+                self._send(
+                    task,
+                    _error_frame(
+                        task.request_id,
+                        "PROTOCOL_ERROR",
+                        "key must be a non-empty string",
+                    ),
+                )
+                return
+            key = key_value
+        elif kind != protocol.X11_CLOSE_WINDOW:
+            self._send(
+                task,
+                _error_frame(
+                    task.request_id,
+                    "PROTOCOL_ERROR",
+                    f"unsupported X11 action: {kind}",
+                ),
+            )
+            return
+
+        try:
+            backend = self._ensure_backend("_action_backend")
+            snapshot = backend.snapshot()
+            found = None
+            for item in snapshot.windows:
+                if item.window_id == window_id or item.frame_window_id == window_id:
+                    found = item
+                    break
+            if found is None or not found.viewable:
+                raise X11TargetGone(f"window {window_id} is not a viewable target")
+            owned = {item.window_id for item in owned_windows(snapshot, self.ciw_pid)}
+            if found.window_id not in owned:
+                raise X11OwnershipMismatch(f"window {window_id} does not belong to this CIW")
+            current_fingerprint = window_fingerprint(found)
+            if current_fingerprint != expect:
+                raise X11FingerprintMismatch(
+                    f"window {window_id} fingerprint changed: "
+                    f"expected {expect}, got {current_fingerprint}"
+                )
+            if kind == protocol.X11_CLOSE_WINDOW:
+                if "WM_DELETE_WINDOW" not in found.protocols:
+                    raise X11ActionFailed(
+                        f"window {found.window_id} does not support WM_DELETE_WINDOW"
+                    )
+            else:
+                active_ids = {found.window_id, found.frame_window_id}
+                active_id = snapshot.active_window_id
+                focused_id = snapshot.focused_window_id
+                is_active = active_id is not None and active_id in active_ids
+                is_focused = focused_id is not None and focused_id in active_ids
+                if kind == protocol.X11_KEY:
+                    if not is_focused:
+                        raise X11NotActive(f"window {window_id} does not have input focus")
+                elif not (is_active or is_focused):
+                    raise X11NotActive(f"window {window_id} is not the active or focused window")
+                if kind == protocol.X11_CLICK:
+                    assert x is not None and y is not None
+                    rect = found.frame_rect or found.client_rect
+                    if rect is None:
+                        raise X11TargetGone("target window has no rectangle")
+                    rx, ry, rw, rh = rect
+                    if not (rx <= x < rx + rw and ry <= y < ry + rh):
+                        raise X11InvalidPoint(
+                            f"point ({x}, {y}) is outside window {found.window_id} bounds"
+                        )
+                    if not (0 <= x < snapshot.screen_width and 0 <= y < snapshot.screen_height):
+                        raise X11InvalidPoint(f"point ({x}, {y}) is outside the screen")
+            if time.monotonic() > task.deadline:
+                self._send(
+                    task,
+                    _error_frame(
+                        task.request_id,
+                        "X11_TIMEOUT",
+                        "X11 action timed out",
+                        retryable=True,
+                    ),
+                )
+                return
+            if kind == protocol.X11_CLOSE_WINDOW:
+                backend.request_close(found.window_id)
+            elif kind == protocol.X11_CLICK:
+                assert x is not None and y is not None and button is not None
+                backend.click(x, y, button)
+            else:
+                assert key is not None
+                backend.key(key)
+        except X11Error as exc:
+            if not isinstance(
+                exc,
+                (
+                    X11Unavailable,
+                    X11Disabled,
+                    X11TargetGone,
+                    X11OwnershipMismatch,
+                    X11FingerprintMismatch,
+                    X11NotActive,
+                    X11InvalidPoint,
+                ),
+            ):
+                self._reset_backend("_action_backend")
+            self._send(
+                task,
+                _error_frame(
+                    task.request_id,
+                    exc.code,
+                    str(exc),
+                    retryable=bool(exc.retryable),
+                ),
+            )
+            return
+        except Exception as exc:  # noqa: BLE001 - report action failure to client
+            self._reset_backend("_action_backend")
+            self._send(
+                task,
+                _error_frame(
+                    task.request_id,
+                    "X11_ACTION_FAILED",
+                    f"{type(exc).__name__}: {exc}",
+                ),
+            )
+            return
+        self._send(
+            task,
+            {
+                "type": protocol.RES_DATA,
+                "request_id": task.request_id,
+                "status": protocol.STATUS_OK,
+                "value": None,
+            },
+        )
+
     def _send(self, task: _Task, frame: dict[str, Any] | protocol.BinaryFrame) -> bool:
         if task.session.closed.is_set():
             return False
@@ -885,6 +1163,7 @@ class XlibBackend:
         self._byte_order = connection.display.info.image_byte_order
         self._atom_cache: dict[str, int] = {}
         self._cursor_supported: bool | None = None
+        self._xtest_module: Any | None = None
 
     def _atom(self, name: str) -> int:
         cached = self._atom_cache.get(name)
@@ -1073,6 +1352,7 @@ class XlibBackend:
             transient_for=self._read_int_property(window, "WM_TRANSIENT_FOR"),
             resource_base=resource_base(window_id),
             viewable=getattr(attrs, "map_state", None) == self._X.IsViewable,
+            protocols=self._read_atom_names(window, "WM_PROTOCOLS", ""),
         )
 
     def _resolve_focus(self, client_ids: set[int]) -> int | None:
@@ -1223,6 +1503,76 @@ class XlibBackend:
             )
         except Exception:  # noqa: BLE001
             return None
+
+    def _ensure_xtest(self) -> Any:
+        if self._xtest_module is not None:
+            return self._xtest_module
+        try:
+            from Xlib.ext import xtest
+
+            if not self._display.query_extension("XTEST"):
+                raise X11Unavailable("XTEST extension is not available on this X display")
+        except X11Error:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise X11Unavailable(f"XTEST extension is not available: {exc}") from exc
+        self._xtest_module = xtest
+        return xtest
+
+    def click(self, x: int, y: int, button: str = "left") -> None:
+        xtest = self._ensure_xtest()
+        detail = {"left": 1, "middle": 2, "right": 3}.get(button)
+        if detail is None:
+            raise X11ActionFailed(f"unsupported mouse button: {button!r}")
+        try:
+            xtest.fake_input(self._display, self._X.MotionNotify, x=int(x), y=int(y))
+            self._display.sync()
+            xtest.fake_input(self._display, self._X.ButtonPress, detail)
+            self._display.sync()
+            xtest.fake_input(self._display, self._X.ButtonRelease, detail)
+            self._display.sync()
+        except Exception as exc:  # noqa: BLE001 - Xlib transport errors
+            raise X11ActionFailed(f"XTest click failed: {exc}") from exc
+
+    def key(self, name: str) -> None:
+        xtest = self._ensure_xtest()
+        try:
+            from Xlib import XK
+
+            keysym = XK.string_to_keysym(name)
+            if not keysym:
+                raise X11ActionFailed(f"unknown X11 keysym: {name!r}")
+            keycode = self._display.keysym_to_keycode(keysym)
+            if not keycode:
+                raise X11ActionFailed(f"no keycode for X11 keysym: {name!r}")
+            xtest.fake_input(self._display, self._X.KeyPress, keycode)
+            self._display.sync()
+            xtest.fake_input(self._display, self._X.KeyRelease, keycode)
+            self._display.sync()
+        except X11Error:
+            raise
+        except Exception as exc:  # noqa: BLE001 - Xlib transport errors
+            raise X11ActionFailed(f"XTest key failed: {exc}") from exc
+
+    def request_close(self, window_id: int) -> None:
+        try:
+            from Xlib.protocol import event as xevent
+
+            close_atom = self._atom("WM_DELETE_WINDOW")
+            protocols_atom = self._atom("WM_PROTOCOLS")
+            message = xevent.ClientMessage(
+                window=int(window_id),
+                client_type=protocols_atom,
+                data=(32, [close_atom, self._X.CurrentTime, 0, 0, 0]),
+            )
+            self._display.create_resource_object("window", int(window_id)).send_event(
+                message,
+                event_mask=0,
+                propagate=False,
+            )
+            self._display.sync()
+        except Exception as exc:  # noqa: BLE001 - Xlib transport errors
+            raise X11ActionFailed(f"X11 close request failed: {exc}") from exc
 
     def close(self) -> None:
         with contextlib.suppress(Exception):

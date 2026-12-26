@@ -19,6 +19,7 @@ from .errors import (
 if TYPE_CHECKING:
     from .client import Client
     from .instance import Instance
+    from .x11 import X11Session
 
 
 @dataclass
@@ -94,6 +95,13 @@ class SessionInfo:
         if self._client is None:
             raise TypeError("session is not bound to a client")
         return self._client.instance(self.code, lazy_init=lazy_init)
+
+    def x11(self) -> X11Session:
+        """返回该会话对应的 X11 旁路句柄；等价于 ``client.x11(session.code)``。"""
+
+        if self._client is None:
+            raise TypeError("session is not bound to a client")
+        return self._client.x11(self.code)
 
 
 @dataclass

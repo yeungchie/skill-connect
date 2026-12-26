@@ -17,12 +17,17 @@ from skill_connect.agent.x11 import (
     X11Config,
     X11Image,
     X11Snapshot,
+    window_fingerprint,
 )
 from skill_connect.client import Client
 from skill_connect.errors import (
     ScreenshotTooLarge,
+    X11ActionFailed,
     X11Busy,
     X11Disabled,
+    X11FingerprintMismatch,
+    X11InvalidPoint,
+    X11NotActive,
     X11OwnershipMismatch,
     X11TargetGone,
     X11Unavailable,
@@ -50,6 +55,9 @@ class FakeX11Backend:
         self.snapshot_value = snapshot
         self.closed = False
         self.image_rects: list[tuple[int, int, int, int]] = []
+        self.clicks: list[tuple[int, int, str]] = []
+        self.keys: list[str] = []
+        self.close_requests: list[int] = []
         self.snapshot_calls = 0
         self.solid_rgb = solid_rgb
         self.cursor_image = cursor_image
@@ -71,6 +79,15 @@ class FakeX11Backend:
     def cursor(self) -> CursorImage | None:
         return self.cursor_image
 
+    def click(self, x: int, y: int, button: str = "left") -> None:
+        self.clicks.append((x, y, button))
+
+    def key(self, name: str) -> None:
+        self.keys.append(name)
+
+    def request_close(self, window_id: int) -> None:
+        self.close_requests.append(window_id)
+
     def close(self) -> None:
         self.closed = True
 
@@ -87,6 +104,7 @@ def _window(
     states: tuple[str, ...] = (),
     window_types: tuple[str, ...] = ("NORMAL",),
     viewable: bool = True,
+    protocols: tuple[str, ...] = (),
 ) -> RawWindow:
     return RawWindow(
         window_id=window_id,
@@ -101,6 +119,7 @@ def _window(
         transient_for=None,
         resource_base=resource_base,
         viewable=viewable,
+        protocols=protocols,
     )
 
 
@@ -792,5 +811,438 @@ def test_agent_screenshot_queue_full_returns_x11_busy(
     finally:
         backend.release.set()
         client.close()
+        agent._cleanup()
+        ciw.stop()
+
+
+def _action_snapshot(
+    pid: int,
+    *,
+    active: int | None = 0x2E00008,
+    focused: int | None = 0x2E00008,
+    protocols: tuple[str, ...] = ("WM_DELETE_WINDOW",),
+) -> X11Snapshot:
+    return X11Snapshot(
+        screen_width=100,
+        screen_height=80,
+        active_window_id=active,
+        focused_window_id=focused,
+        windows=(
+            _window(
+                0x2E00008,
+                pid=pid,
+                rect=(20, 20, 30, 20),
+                frame_rect=(18, 18, 34, 24),
+                frame_window_id=0xDC0001,
+                title="dialog",
+                states=("MODAL",),
+                window_types=("DIALOG",),
+                protocols=protocols,
+            ),
+        ),
+    )
+
+
+def test_window_fingerprint_is_stable_and_sensitive_to_changes() -> None:
+    original = _window(
+        0x2E00008,
+        pid=1001,
+        rect=(20, 20, 30, 20),
+        states=("MODAL",),
+    )
+    fingerprint = window_fingerprint(original)
+    assert len(fingerprint) == 16
+    assert window_fingerprint(original) == fingerprint
+    assert (
+        window_fingerprint(
+            _window(
+                0x2E00008,
+                pid=1001,
+                rect=(20, 20, 30, 20),
+                states=("MODAL",),
+                title="changed",
+            )
+        )
+        != fingerprint
+    )
+    assert window_fingerprint(_window(0x2E00008, pid=1001, rect=(21, 20, 30, 20))) != fingerprint
+    assert (
+        window_fingerprint(
+            _window(
+                0x2E00008,
+                pid=1001,
+                rect=(20, 20, 30, 20),
+                states=("MODAL",),
+                protocols=("WM_DELETE_WINDOW",),
+            )
+        )
+        != fingerprint
+    )
+    assert (
+        window_fingerprint(
+            _window(
+                0x2E00008,
+                pid=1001,
+                rect=(20, 20, 30, 20),
+                states=("MODAL",),
+                viewable=False,
+            )
+        )
+        != fingerprint
+    )
+
+
+def test_client_x11_click_and_key_inject_single_actions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":99")
+    backend = FakeX11Backend(_action_snapshot(os.getpid()))
+    agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
+    client = Client.local(runtime=tmp_path)
+    try:
+        x11 = client.x11("AAAA0001")
+        dialog = x11.diagnose(timeout=2.0).windows[0]
+        assert dialog.fingerprint
+
+        shot = x11.screenshot(
+            scope="content",
+            window_id=dialog.window_id,
+            include_cursor=False,
+            timeout=2.0,
+        )
+        assert shot.window_fingerprint == dialog.fingerprint
+
+        x11.click(
+            dialog.window_id,
+            25,
+            30,
+            button="left",
+            expect_fingerprint=dialog.fingerprint,
+            timeout=2.0,
+        )
+        x11.click(
+            dialog.window_id,
+            30,
+            32,
+            button="right",
+            expect_fingerprint=dialog.fingerprint,
+            timeout=2.0,
+        )
+        x11.key(
+            dialog.window_id,
+            "Escape",
+            expect_fingerprint=dialog.fingerprint,
+            timeout=2.0,
+        )
+        assert backend.clicks == [
+            (25, 30, "left"),
+            (30, 32, "right"),
+        ]
+        assert backend.keys == ["Escape"]
+    finally:
+        client.close()
+        agent._cleanup()
+        ciw.stop()
+
+
+def test_client_x11_action_rejects_stale_or_invalid_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":99")
+    pid = os.getpid()
+    backend = FakeX11Backend(_action_snapshot(pid))
+    agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
+    client = Client.local(runtime=tmp_path)
+    try:
+        x11 = client.x11("AAAA0001")
+        dialog = x11.diagnose(timeout=2.0).windows[0]
+        fingerprint = dialog.fingerprint
+
+        with pytest.raises(X11FingerprintMismatch):
+            x11.click(
+                dialog.window_id,
+                25,
+                30,
+                expect_fingerprint="stale",
+                timeout=2.0,
+            )
+        with pytest.raises(X11InvalidPoint):
+            x11.click(
+                dialog.window_id,
+                2,
+                2,
+                expect_fingerprint=fingerprint,
+                timeout=2.0,
+            )
+        with pytest.raises(X11TargetGone):
+            x11.click(
+                0xDEADBEEF,
+                25,
+                30,
+                expect_fingerprint=fingerprint,
+                timeout=2.0,
+            )
+
+        foreign = _window(0x3A00001, pid=pid + 12345, rect=(0, 0, 50, 50))
+        backend.snapshot_value = X11Snapshot(
+            screen_width=100,
+            screen_height=80,
+            active_window_id=0x3A00001,
+            focused_window_id=0x3A00001,
+            windows=(*_action_snapshot(pid).windows, foreign),
+        )
+        with pytest.raises(X11OwnershipMismatch):
+            x11.click(
+                foreign.window_id,
+                10,
+                10,
+                expect_fingerprint=window_fingerprint(foreign),
+                timeout=2.0,
+            )
+
+        backend.snapshot_value = _action_snapshot(pid, active=None, focused=None)
+        with pytest.raises(X11NotActive):
+            x11.click(
+                dialog.window_id,
+                25,
+                30,
+                expect_fingerprint=fingerprint,
+                timeout=2.0,
+            )
+        with pytest.raises(X11NotActive):
+            x11.key(
+                dialog.window_id,
+                "Escape",
+                expect_fingerprint=fingerprint,
+                timeout=2.0,
+            )
+        assert backend.clicks == []
+        assert backend.keys == []
+    finally:
+        client.close()
+        agent._cleanup()
+        ciw.stop()
+
+
+def test_client_x11_close_window_sends_protocol_request(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":99")
+    backend = FakeX11Backend(_action_snapshot(os.getpid(), active=None, focused=None))
+    agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
+    client = Client.local(runtime=tmp_path)
+    try:
+        x11 = client.x11("AAAA0001")
+        dialog = x11.diagnose(timeout=2.0).windows[0]
+        assert dialog.protocols == ("WM_DELETE_WINDOW",)
+
+        with pytest.raises(X11FingerprintMismatch):
+            x11.close_window(
+                dialog.window_id,
+                expect_fingerprint="stale",
+                timeout=2.0,
+            )
+        assert backend.close_requests == []
+
+        x11.close_window(
+            dialog.window_id,
+            expect_fingerprint=dialog.fingerprint,
+            timeout=2.0,
+        )
+        assert backend.close_requests == [dialog.window_id]
+    finally:
+        client.close()
+        agent._cleanup()
+        ciw.stop()
+
+
+def test_client_x11_close_window_requires_wm_delete_protocol(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":99")
+    backend = FakeX11Backend(_action_snapshot(os.getpid(), protocols=()))
+    agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
+    client = Client.local(runtime=tmp_path)
+    try:
+        x11 = client.x11("AAAA0001")
+        dialog = x11.diagnose(timeout=2.0).windows[0]
+        assert dialog.protocols == ()
+        with pytest.raises(X11ActionFailed):
+            x11.close_window(
+                dialog.window_id,
+                expect_fingerprint=dialog.fingerprint,
+                timeout=2.0,
+            )
+        assert backend.close_requests == []
+    finally:
+        client.close()
+        agent._cleanup()
+        ciw.stop()
+
+
+def test_client_x11_actions_disabled_and_failure_not_retried(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":99")
+    pid = os.getpid()
+    snapshot = _action_snapshot(pid)
+
+    backend = FakeX11Backend(snapshot)
+    agent, ciw = _start_agent(
+        tmp_path,
+        "AAAA0001",
+        backend,
+        config=X11Config(actions_enabled=False),
+    )
+    client = Client.local(runtime=tmp_path)
+    try:
+        x11 = client.x11("AAAA0001")
+        dialog = x11.diagnose(timeout=2.0).windows[0]
+        with pytest.raises(X11Disabled):
+            x11.click(
+                dialog.window_id,
+                25,
+                30,
+                expect_fingerprint=dialog.fingerprint,
+                timeout=2.0,
+            )
+        with pytest.raises(X11Disabled):
+            x11.close_window(
+                dialog.window_id,
+                expect_fingerprint=dialog.fingerprint,
+                timeout=2.0,
+            )
+    finally:
+        client.close()
+        agent._cleanup()
+        ciw.stop()
+
+    failing = FakeX11Backend(snapshot)
+    calls = []
+
+    def fail_click(x: int, y: int, button: str = "left") -> None:
+        calls.append((x, y, button))
+        raise X11ActionFailed("injected failure")
+
+    failing.click = fail_click  # type: ignore[method-assign]
+    runtime = tmp_path / "failure"
+    agent, ciw = _start_agent(runtime, "AAAA0002", failing)
+    client = Client.local(runtime=runtime)
+    try:
+        x11 = client.x11("AAAA0002")
+        dialog = x11.diagnose(timeout=2.0).windows[0]
+        with pytest.raises(X11ActionFailed):
+            x11.click(
+                dialog.window_id,
+                25,
+                30,
+                expect_fingerprint=dialog.fingerprint,
+                timeout=2.0,
+            )
+        assert calls == [(25, 30, "left")]
+    finally:
+        client.close()
+        agent._cleanup()
+        ciw.stop()
+
+
+def test_client_x11_click_while_ciw_blocked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":99")
+    backend = FakeX11Backend(_action_snapshot(os.getpid()))
+    agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
+    client = Client.local(runtime=tmp_path)
+    errors: list[BaseException] = []
+    worker: threading.Thread | None = None
+    try:
+        instance = client.instance("AAAA0001")
+        x11 = client.x11("AAAA0001")
+
+        def hang_exec() -> None:
+            try:
+                instance.exec("hang", timeout=5.0)
+            except BaseException as exc:  # noqa: BLE001 - test thread reports failure
+                errors.append(exc)
+
+        worker = threading.Thread(target=hang_exec, daemon=True)
+        worker.start()
+        deadline = time.monotonic() + 2.0
+        while not ciw.pending and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert ciw.pending
+
+        dialog = x11.diagnose(timeout=2.0).windows[0]
+        started = time.monotonic()
+        x11.click(
+            dialog.window_id,
+            25,
+            30,
+            expect_fingerprint=dialog.fingerprint,
+            timeout=2.0,
+        )
+        assert time.monotonic() - started < 0.5
+        assert backend.clicks == [(25, 30, "left")]
+    finally:
+        client.close()
+        if worker is not None:
+            worker.join(timeout=2.0)
+        agent._cleanup()
+        ciw.stop()
+    assert errors
+
+
+def test_client_x11_click_while_namespace_op_blocked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":99")
+    backend = FakeX11Backend(_action_snapshot(os.getpid()))
+    agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
+    ciw.slow_delay = 1.0
+    client = Client.local(runtime=tmp_path)
+    errors: list[BaseException] = []
+    worker: threading.Thread | None = None
+    try:
+        instance = client.instance("AAAA0001")
+        x11 = client.x11("AAAA0001")
+
+        def slow_op() -> None:
+            try:
+                instance.namespace().func.slow()
+            except BaseException as exc:  # noqa: BLE001 - test thread reports failure
+                errors.append(exc)
+
+        worker = threading.Thread(target=slow_op, daemon=True)
+        worker.start()
+        deadline = time.monotonic() + 2.0
+        while not any(line.startswith("OP ") and "call_func" in line for line in ciw.lines):
+            if time.monotonic() > deadline:
+                raise AssertionError("OP did not reach FakeCiw")
+            time.sleep(0.01)
+
+        dialog = x11.diagnose(timeout=2.0).windows[0]
+        started = time.monotonic()
+        x11.click(
+            dialog.window_id,
+            25,
+            30,
+            expect_fingerprint=dialog.fingerprint,
+            timeout=2.0,
+        )
+        assert time.monotonic() - started < 0.5
+        assert backend.clicks == [(25, 30, "left")]
+        worker.join(2.0)
+        assert errors == []
+    finally:
+        client.close()
+        if worker is not None:
+            worker.join(timeout=2.0)
         agent._cleanup()
         ciw.stop()

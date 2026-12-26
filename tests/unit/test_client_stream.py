@@ -189,6 +189,25 @@ def test_session_instance_delegates_to_client() -> None:
         SessionInfo(code="ABCD-2345").instance()
 
 
+def test_session_x11_delegates_to_client() -> None:
+    class FakeClient:
+        def __init__(self) -> None:
+            self.codes: list[str] = []
+
+        def x11(self, code: str) -> tuple[str, str]:
+            self.codes.append(code)
+            return ("x11", code)
+
+    fake = FakeClient()
+    session = SessionInfo(code="ABCD-2345", label="main#1", _client=fake)
+
+    assert session.x11() == ("x11", "ABCD-2345")
+    assert fake.codes == ["ABCD-2345"]
+
+    with pytest.raises(TypeError):
+        SessionInfo(code="ABCD-2345").x11()
+
+
 def test_client_context_manager_closes() -> None:
     with Client.local() as client:
         assert client._closed is False
