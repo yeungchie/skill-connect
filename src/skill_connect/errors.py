@@ -81,6 +81,14 @@ class ClientClosed(SkillConnectError):
     code = "CLIENT_CLOSED"
 
 
+class JobRunning(SkillConnectError):
+    code = "JOB_RUNNING"
+
+
+class JobClosed(SkillConnectError):
+    code = "JOB_CLOSED"
+
+
 class InstanceAlreadyActive(SkillConnectError):
     code = "INSTANCE_ALREADY_ACTIVE"
 
@@ -227,6 +235,8 @@ _BY_CODE: dict[str, type[SkillConnectError]] = {
         InstanceNotFound,
         AmbiguousInstance,
         ClientClosed,
+        JobRunning,
+        JobClosed,
         InstanceAlreadyActive,
         NamespaceNotFound,
         SkillError,

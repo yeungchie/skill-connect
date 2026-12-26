@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from .client import Client
     from .diagnostics import Diagnosis, Screenshot, WindowInfo
     from .instance import Instance
+    from .job import Job, JobStatus
     from .local_client import LocalClient
     from .remote_client import RemoteClient
     from .result import Result
@@ -39,6 +40,8 @@ __all__ = [
     "RemoteClient",
     "DPL",
     "Instance",
+    "Job",
+    "JobStatus",
     "NamespaceCollection",
     "RemoteRef",
     "Result",
@@ -61,6 +64,8 @@ _LAZY_EXPORTS = {
     "LocalClient": ".local_client",
     "RemoteClient": ".remote_client",
     "Instance": ".instance",
+    "Job": ".job",
+    "JobStatus": ".job",
     "Result": ".result",
     "Screenshot": ".diagnostics",
     "DPL": ".values",

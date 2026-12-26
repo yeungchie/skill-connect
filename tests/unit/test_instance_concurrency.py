@@ -248,6 +248,49 @@ def test_close_wakes_unbounded_exec_waiter() -> None:
         client.close()
 
 
+def test_reuse_instance_does_not_block_on_cached_init_during_exec() -> None:
+    transport = GateTransport(block_exec=True)
+    client = Client._for_transport(transport)
+    job = None
+    try:
+        instance = client.instance("AAAA0001")
+        job = client.submit(instance.exec, "1")
+        assert transport.started.wait(2.0)
+        reused: list[Instance] = []
+        worker = threading.Thread(
+            target=lambda: reused.append(client.instance("AAAA0001")),
+            daemon=True,
+        )
+        worker.start()
+        worker.join(1.0)
+        assert not worker.is_alive()
+        assert reused == [instance]
+        transport.release_exec.set()
+        result = job.result(timeout=2.0)
+        assert result.value == 1
+    finally:
+        if job is not None and job.status().state == "running":
+            transport.release_exec.set()
+            job.wait(2.0)
+        client.close()
+
+
+def test_job_fails_when_instance_closes() -> None:
+    transport = SilentExecTransport()
+    client = Client._for_transport(transport)
+    try:
+        instance = client.instance("AAAA0001")
+        job = client.submit(instance.exec, "1")
+        assert transport.started.wait(2.0)
+        instance.close()
+        assert job.wait(2.0) is True
+        with pytest.raises(SessionGone):
+            job.result()
+        assert job.status().state == "failed"
+    finally:
+        client.close()
+
+
 def test_check_connection_connects_and_reuses_transport() -> None:
     transport = GateTransport()
     client = Client._for_transport(transport)

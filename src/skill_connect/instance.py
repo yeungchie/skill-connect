@@ -110,6 +110,9 @@ class Instance:
     def _load_official_functions(self) -> tuple[str, ...]:
         """拉取并缓存 IL 官方函数名，供本地补全使用。"""
 
+        cached = self._official_functions
+        if cached is not None:
+            return cached
         with self._lock:
             cached = self._official_functions
             if cached is not None:

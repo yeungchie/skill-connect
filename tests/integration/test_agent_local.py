@@ -5,7 +5,7 @@ import time
 import pytest
 
 from skill_connect.client import Client
-from skill_connect.errors import SkillConnectError, SkillEvalError, SkillTimeout
+from skill_connect.errors import SessionGone, SkillConnectError, SkillEvalError, SkillTimeout
 from skill_connect.values import SkillList, SkillListIter, SkillTable
 
 
@@ -65,6 +65,64 @@ def test_exec_default_has_no_deadline(stack) -> None:
         assert not worker.is_alive()
         assert not errors
         assert results and results[0].ok and results[0].value == 42
+    finally:
+        client.close()
+
+
+def test_submit_job_resumes_after_blocked_exec_with_live_list(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        ciw.live_lists = True
+        inst = client.instance("ABCD2345")
+        ns = inst.namespace()
+
+        def script():
+            first = inst.exec("hang")
+            ns.var.items = [1, 2, 3]
+            return first.value, ns.var.items
+
+        job = client.submit(script)
+        deadline = time.monotonic() + 2.0
+        while not ciw.pending and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert ciw.pending
+        assert job.wait(0) is False
+        assert job.status().state == "running"
+
+        request_id = next(iter(ciw.pending))
+        ciw.respond_late(request_id, 42)
+        value, live = job.result(timeout=2.0)
+        assert value == 42
+        assert isinstance(live, SkillList)
+        assert list(live) == [1, 2, 3]
+        assert live[0] == 1
+        assert job.status().state == "finished"
+        job.close()
+    finally:
+        client.close()
+
+
+def test_client_close_fails_running_job(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        job = client.submit(lambda: inst.exec("hang"))
+        deadline = time.monotonic() + 2.0
+        while not ciw.pending and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert ciw.pending
+        assert job.status().state == "running"
+
+        client.close()
+        assert job.wait(2.0) is True
+        with pytest.raises(SessionGone):
+            job.result()
+        status = job.status()
+        assert status.state == "failed"
+        assert status.error_type == "SessionGone"
+        assert status.error_code == "SESSION_GONE"
     finally:
         client.close()
 

@@ -33,6 +33,7 @@ from .errors import (
 )
 from .instance import Instance
 from .instance import _validate_timeout as _validate_instance_timeout
+from .job import Job
 from .result import SessionInfo, _int_or_none, _session_from_registry
 from .transport import LocalTransport, ParamikoTransport, SSHTransport, Transport
 from .transport._target import validate_destination
@@ -1218,6 +1219,20 @@ class Client:
                 lazy_init=lazy_init,
                 timeout=timeout_value,
             )
+
+    def submit(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Job:
+        """在后台线程执行 ``fn(*args, **kwargs)`` 并立即返回 Job 句柄。
+
+        任务沿用当前进程中的 Client/Instance 会话；``Client.close()`` 或
+        ``Instance.close()`` 会让阻塞中的连接调用以 ``SessionGone`` 结束。
+        """
+
+        if not callable(fn):
+            raise TypeError("fn must be callable")
+        with self._bind_lock:
+            if self._closed:
+                raise ClientClosed("client is closed")
+            return Job(fn, *args, **kwargs)
 
     def x11(self, code: str | None = None, *, label: str | None = None) -> X11Session:
         """返回指定实例的 X11 旁路句柄；不创建 Instance，也不占用活跃实例名额。"""
