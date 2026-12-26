@@ -1,6 +1,6 @@
 ---
 name: skill-connect
-description: 通过 skill-connect 的 Python API 操作运行中的 Cadence Virtuoso/CIW：发现并绑定实例、调用 SKILL 函数、读写 SKILL 变量、操作活 list/table/数据库对象、执行原始 SKILL 或副作用操作，以及使用文件、服务端命令与无头实例等现有能力。只要任务涉及用 Python 通过 skill-connect 操控 Virtuoso、CIW、cellview 或 SKILL 数据，就应使用本 skill，而不是自己拼 SSH、socket 或 exec 绕路。
+description: 通过 skill-connect 的 Python API 操作运行中的 Cadence Virtuoso/CIW：发现并绑定实例、调用 SKILL 函数、读写 SKILL 变量、操作活 list/table/数据库对象、在无对应结构化 API 时执行原始 SKILL 兜底，以及使用文件、服务端命令与无头实例等现有能力。只要任务涉及用 Python 通过 skill-connect 操控 Virtuoso、CIW、cellview 或 SKILL 数据，就应使用本 skill，而不是自己拼 SSH、socket 或 exec 绕路。
 ---
 
 # skill-connect 使用指南
@@ -11,7 +11,7 @@ description: 通过 skill-connect 的 Python API 操作运行中的 Cadence Virt
 
 - `Client` 是连接入口，`Instance` 对应一个运行中的 Virtuoso CIW。同一 CIW 串行执行 SKILL 请求；`timeout` 是包含排队时间的端到端期限。
 - 调用链为 Python → 本地 socket 或 SSH/Bridge → Agent → CIW。`SkillList`、`SkillTable`、`SkillObject` 等是留在 CIW 的活引用，客户端只保存代理。
-- 常规操作使用结构化访问器；`inst.exec()` 只用于原始 SKILL 代码或只关心副作用的场合。循环、条件和局部逻辑写在 Python 侧。
+- **首选原则**：常规操作一律通过 `ns.func` / `ns.var` / 活引用 / 专用方法等结构化 API 完成；`inst.exec()` 只是在没有对应结构化 API 时的最后兜底，绝不能为了调用已有函数或读写变量去拼接 SKILL 字符串。循环、条件和局部逻辑写在 Python 侧。
 - 远程 `Client` 有一条 SSH，同时最多绑定一个活跃 `Instance`；需要互不影响的多个远端实例时创建多个 `Client`。本地 `Client` 可以同时绑定多个实例。
 - 当前没有 X11 诊断/截图或 MCP 工具。CIW 被模态窗口堵住时，`busy()` 可能是 `unknown`，请求可能 `timeout` 或 `uncertain`；进程仍可能存活，不要假设已经死亡。
 
@@ -49,13 +49,13 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 | 查连接与实例 | `client.check_connection()`、`client.sessions`、`session.instance()`、`client.instance(code, label=...)`、`client.active_instances` | 扫描 runtime 目录或日志、发空请求探测 |
 | 选命名空间 | `inst.namespace()` 是默认 `IL`；`inst.namespace("ycGeom")`、`inst.namespace.ycGeom`、`inst.namespace["ycGeom"]` 等价；`ns.func` / `ns.var` 是 `.function` / `.variable` 的短别名 | 在已绑定命名空间里写 `ns.func["ycGeom::Point"]`，或嵌套命名空间 |
 | 调用 SKILL 函数 | `ns.func.name(...)` 或 `ns.func["name"](...)`；同一命名空间的函数对象会复用；SKILL `alias` 定义的名字也可直接调用 | 拼 `inst.exec("name(...)")` 字符串 |
-| 发现函数 / 查文档 | `fn.__doc__` 按需查询并缓存；`dir(inst.namespace().func)` 给出 IL 官方补全名；必要时才用 `inst.exec('listFunctions("prefix")')` 或 `help(...)` | 把 `dir()` 当作全部函数范围；编造未确认的函数名或签名 |
+| 发现函数 / 查文档 | `fn.__doc__` 按需查询并缓存；`dir(inst.namespace().func)` 给出 IL 官方补全名；按前缀搜索用 `inst.namespace().func.listFunctions("prefix")` | 把 `dir()` 当作全部函数范围；编造未确认的函数名或签名；用 `exec` 拼 `listFunctions`/`help` |
 | 读写变量 | `ns.var.x`、`ns.var["_x"]`、`ns.var.x = ...`、`del ns.var.x`；`_is_bound(name)` / `_get(name, default)` | 用 `exec("x = ...")` 代替变量访问器 |
 | 操作 list | `SkillList` 的索引/切片/方法；大列表迭代用 `SkillListIter(items, page_size=N)`；需要快照时 `copy()` / `list(items)` | 用 `exec("nth ...")` 逐个拼索引；一次性物化大列表 |
 | 操作 table | `tb[key]`、`tb.symbol_key`、`tb[key] = ...`、`del tb[key]`、`key in tb`；辅助接口 `_get` / `_keys` / `_values` / `_items` / `_to_entries` / `_to_dict` / `_refresh` / `_release_now` | 用 `exec("assoc ...")`；混用 `tb.a` 与 `tb["a"]` |
 | 访问对象 | `obj.attr`、`obj["attr"]`、`obj.__skill__`（`has` / `call` / `printself` / `attributes` / `refresh` 等）、`obj.__db__` | 用 `exec("obj->attr")`；用 `hasattr()` 判断属性是否存在 |
 | plist / DPL | `ns.plist`、`ns.dpl`、`Symbol("name")`；直接在活映射上读写 | 把它们当普通 Python dict/list，或拼 `get` / `putprop` 字符串 |
-| 原始 SKILL / 只关心副作用 | `inst.exec(code, timeout=..., queue=...)`，结果用 `Result` 检查 | 用它代替常规变量和函数访问 |
+| 无对应 API 的原始 SKILL | `inst.exec(code, timeout=..., queue=...)`，结果用 `Result` 检查 | 用它代替常规变量、函数、list/table/object 访问 |
 | 忙闲 / 超时后续查 | `inst.busy()`；`inst.query(request_id)` | 发 `1 + 1` 探测；盲目重发可能已执行的操作 |
 | 文件读写 | `client.open(path, ...)`（相对目标账号 HOME）或 `inst.open(path, ...)`（相对 Virtuoso 当前工作目录） | 用 `client.run(["cat", ...])`、base64 或手工重定向 |
 | 服务端普通命令 | `client.run([...], ...)`，需要 shell 语法时 `shell=True` | 用 `inst.exec("system(...)")` 或另起 SSH |

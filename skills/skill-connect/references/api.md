@@ -111,7 +111,7 @@ inst.flush_releases() -> None
 ```
 
 - `inst.namespace` 不是命名空间本身，而是集合：`inst.namespace()` 返回默认 `IL`；`inst.namespace("ycGeom")`、`.ycGeom`、`["ycGeom"]` 返回命名空间作用域。详见 `values.md`。
-- `inst.exec()` 把 `code` 作为 SKILL 代码执行（默认用 `progn(...)` 包裹）；返回 `Result`，不自动抛业务异常。`queue=False` 时队列忙/CIW 不空闲会立即返回 `busy`。
+- `inst.exec()` 仅在没有对应结构化 API 时作为原始 SKILL 兜底；它把 `code` 作为 SKILL 代码执行（默认用 `progn(...)` 包裹），返回 `Result`，不自动抛业务异常。常规函数、变量、list/table/object 操作应使用 `ns.func` / `ns.var` / 活引用 API，不要用 `exec` 拼接。`queue=False` 时队列忙/CIW 不空闲会立即返回 `busy`。
 - `inst.exec(..., wrap=True)`（默认）会把代码包进 `progn(...)`，这是普通使用的正确选择，适合多语句或赋值；`wrap=False` 原样发送，只在代码已经自行用 `progn(...)` 包好、或确实需要发送原始单个 SKILL 表达式时使用；拿不准时保持默认 `True`。
 - `inst.busy()` 返回 `BusyStatus`；会先向 CIW 发一次 `PING`，1 秒内无响应为 `unknown`。
 - `inst.query(request_id)` 查询同一请求的已有迟到回执；不阻塞等待，也不会重新执行。

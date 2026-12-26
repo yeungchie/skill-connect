@@ -149,18 +149,20 @@ assert inst.exec("get(sc_dpl 'x)").value == 15
 
 plist/DPL 的属性名是 SKILL symbol；以下划线开头的属性用 `d["_x"]` 或 `Symbol`。DPL 变量未绑定或格式非法会立即报错。
 
-## 原始 SKILL 与副作用
+## 无对应 API 的原始 SKILL 兜底
 
 ```python
 ns = inst.namespace()
 ns.var.sc_flag = 1
+ns.var.sc_flag = ns.var.sc_flag + 1      # 常规读写走结构化访问器
 
+# 仅当没有对应结构化 API 时才用 inst.exec 作为兜底
 result = inst.exec("sc_flag = sc_flag + 1", timeout=10.0)
 result.raise_for_status()
-assert ns.var.sc_flag == 2
+assert ns.var.sc_flag == 3
 ```
 
-- 只关心副作用时用 `inst.exec()`；不要用它代替 `ns.var` / `ns.func`。
+- 只有确实没有对应结构化 API 时才使用 `inst.exec()`；不要用它代替 `ns.var` / `ns.func` / 活引用方法，也不要用它拼接已有函数调用。
 - 如果 `inst.exec` 的结果是 `uncertain`，不要重发，先用 `inst.query(result.request_id)` 查同一请求。
 
 ## 函数文档与发现
@@ -171,11 +173,12 @@ print("dbCreateRect" in dir(ns.func))   # 仅 IL 官方补全缓存
 print(ns.func.dbCreateRect.__doc__)     # 无文档、实例忙或超时时可能为 None
 
 # 需要更完整的发现时，用 SKILL 侧函数；结果按 live 值处理
-names = inst.exec('listFunctions("db")').value
+names = ns.func.listFunctions("db")
 ```
 
 - `fn.__doc__` 会按需查询并缓存；用户过程与 `yc*` 函数通常没有 cdsFinder 文档，返回 `None`。
 - 不要仅凭 `dir()` 判断函数是否存在或可调用，它只是 IL 官方补全列表。
+- 函数搜索同样优先走 `ns.func.listFunctions(...)`；`listFunctions` 结果按活引用处理，需要普通 Python 列表时再 `list(names)`。
 
 ## 文件、服务端命令与无头实例
 

@@ -46,7 +46,7 @@
 ## 已知限制
 
 - 当前没有 X11 旁路诊断、截图或自动恢复能力。CIW 被模态对话框/死锁堵住时只能看到 `timeout`、`uncertain` 或 `busy() == unknown`；不要假设进程已死或强制 `exit()`。
-- 没有变量成员枚举，也没有所有命名空间的函数枚举；`dir(inst.namespace().func)` 只覆盖 IL 官方函数补全缓存。需要发现函数时查 `__doc__` 或通过 `inst.exec` 调用 SKILL 侧 `listFunctions` / `help`。
+- 没有变量成员枚举，也没有所有命名空间的函数枚举；`dir(inst.namespace().func)` 只覆盖 IL 官方函数补全缓存。需要发现函数时查 `fn.__doc__`，按前缀搜索用 `inst.namespace().func.listFunctions("prefix")`；不要用 `exec` 拼接这些已有 API。
 - 同一 `Instance` 的公开请求串行；没有阻塞等待 `wait`、没有取消已投递的在途请求、没有流式输出 API。
 - 远程 `Client` 同时最多一个活跃实例；本地 `Client` 可多实例。需要多个远程实例时使用多个 Client。
 - `SkillTable` 的 `key in tb` 查找是 O(n)；活列表按索引访问是 O(n) 级别；`copy()` / `list()` / `sort()` 会物化完整列表。大列表优先用 `SkillListIter`、`copy()` 或 SKILL 侧批量操作。
