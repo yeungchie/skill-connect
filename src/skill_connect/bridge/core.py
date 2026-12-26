@@ -51,6 +51,8 @@ PENDING_REQUEST_KINDS = {
     protocol.XFER_GET,
     protocol.QUERY,
     protocol.BUSY,
+    protocol.X11_DIAGNOSE,
+    protocol.X11_SCREENSHOT,
 }
 PENDING_ARGUMENT_KINDS = {protocol.ARG_CHUNK, protocol.ARG_END}
 ARGUMENT_KINDS = {
@@ -65,6 +67,7 @@ TERMINAL_FRAME_KINDS = {
     protocol.ERROR,
     protocol.BUSY,
     protocol.ACK,
+    protocol.RES_BINARY_END,
     "ARG_ABORT",
 }
 
@@ -163,8 +166,11 @@ class AgentLink:
                 message = self.reader.read()
                 if message is None:
                     break
-                if not isinstance(message, dict):
-                    raise protocol.WireError("binary frame is not allowed on agent link")
+                if isinstance(message, protocol.BinaryFrame):
+                    if message.meta.get("type") != protocol.RES_BINARY_CHUNK:
+                        raise protocol.WireError("unsupported binary frame on agent link")
+                elif not isinstance(message, dict):
+                    raise protocol.WireError("invalid frame on agent link")
                 self._forget_pending(message)
                 self.emit(message)
         except (OSError, protocol.WireError, protocol.FrameTooLarge):
@@ -187,12 +193,13 @@ class AgentLink:
             return str(message.get("arg_id") or "")
         return ""
 
-    def _forget_pending(self, message: dict[str, Any]) -> None:
-        kind = str(message.get("type") or "")
+    def _forget_pending(self, message: dict[str, Any] | protocol.BinaryFrame) -> None:
+        meta = protocol.frame_meta(message)
+        kind = str(meta.get("type") or "")
         if kind == "ARG_ACK":
-            key = str(message.get("arg_id") or "")
+            key = str(meta.get("arg_id") or "")
         elif kind in TERMINAL_FRAME_KINDS:
-            key = str(message.get("request_id") or "")
+            key = str(meta.get("request_id") or "")
         else:
             return
         if not key:

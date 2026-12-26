@@ -7,7 +7,9 @@
 CIW 里的 Agent，由 SKILL 执行并返回活引用。
 
 服务端运行期要求 Python 3.8+；Python 3.8–3.10 通过 `tomli` 读取 TOML，3.11+ 不再需要它。
-客户端第三方依赖在 `full` extra 中。
+可选依赖按能力拆分：`ssh-password`（`paramiko`，SSH 密码认证）、`config`（`tomlkit`，
+CLI 编辑 `skill-connect.toml`）、`x11`（`python-xlib`，服务端 X11 侧路）；`full` 是
+一次性安装全部可选依赖的便捷入口。
 服务端要求 Virtuoso 侧加载 `skill-oo` 与 `skill-connect`；`skill-oo` 随 `skill-connect` 一起安装，
 安装器生成的 `~/.skill-connect/server/skill/load.il` 会依次加载两者。
 
@@ -21,6 +23,10 @@ CIW 里的 Agent，由 SKILL 执行并返回活引用。
 python -m pip install --user skill-connect
 python -m skill_connect.server install
 ```
+
+需要 X11 诊断与截图时，安装带 `x11` extra 的包（把基础安装替换为
+`python -m pip install --user 'skill-connect[x11]'`；或安装 `skill-connect[full]` 一次性带上
+全部可选依赖）；未安装时相关 API 会明确降级或返回 `X11Unavailable`。
 
 `install` 会把执行 install 的当前 Python 解释器与 `sys.path` 固化到
 `server/run-python.sh`，因此请在希望服务端长期使用的环境（venv、uv tool 或系统
@@ -53,10 +59,24 @@ ycSkillConnect::Serve(?timeout 60)
 
 ## 客户端安装
 
+基础安装即可使用本机模式、SSH 公钥/agent 认证与只读配置读取：
+
+```bash
+uv sync
+# 或
+python -m pip install skill-connect
+```
+
+需要对应的可选能力时再安装指定 extra，或使用 `full` 一次安装全部可选依赖：
+
 ```bash
 uv sync --extra full
 # 或
 python -m pip install 'skill-connect[full]'
+
+# 仅需要单项能力时：
+python -m pip install 'skill-connect[ssh-password]'   # SSH 密码认证
+python -m pip install 'skill-connect[config]'         # CLI 编辑 skill-connect.toml
 ```
 
 安装后 `skill-connect` 与 `python -m skill_connect` 等价。
@@ -354,6 +374,46 @@ headless_command = "dbAccess -load {script}"
 实例在结果返回前退出时，客户端尽快得到 `INSTANCE_GONE`，不会等到请求超时。
 `inst.exec()` 通过 `Result` 返回（`ok`、`error.code`、`raise_for_status()`），
 结构化接口直接抛 `InstanceGone`；实例消失后不会自动重试。
+
+## X11 诊断与截图
+
+当 CIW 被模态对话框或其它界面操作卡住时，可通过 Agent 的 X11 侧路读取现场，
+不进入 SKILL 队列，也不获取 `Instance._lock`。因此另一个线程中的 `ns.func.xxx()`
+请求或 `inst.exec()` 正在等待时，`diagnose()` / `screenshot()` 仍可调用：
+
+```python
+diag = inst.diagnose(timeout=5.0)
+print(diag.x11_state, diag.hint)
+for window in diag.windows:
+    print(hex(window.window_id), window.title, window.client_rect, window.states)
+
+shot = inst.screenshot(scope="window", margin=0, include_cursor=True, timeout=10.0)
+shot.save("ciw.png")
+```
+
+- `inst.diagnose(timeout=5.0)` 返回 `Diagnosis`：包含 Agent/CIW 存活、SKILL 队列深度、
+  当前请求 ID、X11 状态与错误、`DISPLAY`、当前 CIW 的顶层窗口信息、活动/焦点窗口 ID
+  以及保守提示 `hint`（`suspected_modal_dialog` / `operation_in_progress` / `None`）。
+  缺少 `DISPLAY` 或 `python-xlib` 时仍返回诊断对象，`x11_state="unavailable"`，不抛异常。
+- `inst.screenshot(scope="window", window_id=None, margin=0, include_cursor=True, timeout=10.0)`
+  返回 `Screenshot`：`png` 为完整 PNG 字节，带宽度、高度、实际裁剪矩形（根坐标）、
+  客户端/frame 矩形、光标位置和采集时间；`save(path)` 直接写入文件。
+- `scope` 支持 `window`（含窗口管理器边框/标题栏）、`content`（仅客户端内容区）和
+  `screen`（整屏）；`margin` 向外扩展并裁剪到屏幕范围。不传 `window_id` 时优先选择
+  本 CIW 的活动/聚焦窗口，否则选择最大的可见普通窗口；显式 `window_id` 必须属于当前
+  CIW，否则抛 `X11OwnershipMismatch` 或 `X11TargetGone`。
+- `include_cursor=True` 时尝试通过 XFIXES 叠加鼠标指针；XFIXES 不可用只跳过指针，
+  不影响截图。文本光标（caret）属于应用内容，只有当前可见时才会出现在截图里。
+- 侧路请求仍复用当前连接与 `request_id` 路由；关闭 Instance/Client 会让等待中的侧路
+  请求以 `SessionGone` 结束，超时抛 `X11Timeout`。X11 不可用、被配置禁用、截图过大、
+  服务端正忙分别有对应异常：`X11Unavailable`、`X11Disabled`、`ScreenshotTooLarge`、
+  `X11Busy`、`X11CaptureFailed`。
+- 服务端需在运行 Agent 的 Python 环境中安装可选的 `x11` extra（`skill-connect[x11]`，提供
+  `python-xlib`；`full` 包含全部可选依赖）；未安装时诊断降级为
+  `x11_state="unavailable"`，截图抛 `X11Unavailable`。阶段一只提供只读诊断与截图，
+  不提供点击/按键/自动恢复。服务端上限与开关在 `~/.skill-connect/server/config.toml`
+  的 `[server]` 中配置：`x11_screenshot`（默认 `true`）、`x11_screen_scope`（默认
+  `true`）、`x11_max_pixels`（默认 `16777216`）、`x11_max_bytes`（默认 `33554432`）。
 
 ## CLI
 

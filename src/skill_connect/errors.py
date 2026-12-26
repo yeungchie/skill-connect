@@ -159,6 +159,44 @@ class ListTargetInvalid(SkillError):
     code = "LIST_TARGET_INVALID"
 
 
+class X11Error(SkillConnectError):
+    code = "X11_ERROR"
+
+
+class X11Unavailable(X11Error):
+    code = "X11_UNAVAILABLE"
+
+
+class X11Disabled(X11Error):
+    code = "X11_DISABLED"
+
+
+class X11CaptureFailed(X11Error):
+    code = "X11_CAPTURE_FAILED"
+
+
+class X11TargetGone(X11Error):
+    code = "X11_TARGET_GONE"
+
+
+class X11OwnershipMismatch(X11Error):
+    code = "X11_OWNERSHIP_MISMATCH"
+
+
+class X11Busy(X11Error):
+    code = "X11_BUSY"
+    retryable = True
+
+
+class X11Timeout(X11Error):
+    code = "X11_TIMEOUT"
+    retryable = True
+
+
+class ScreenshotTooLarge(X11Error):
+    code = "SCREENSHOT_TOO_LARGE"
+
+
 _BY_CODE: dict[str, type[SkillConnectError]] = {
     cls.code: cls
     for cls in (
@@ -192,6 +230,15 @@ _BY_CODE: dict[str, type[SkillConnectError]] = {
         ListIndexError,
         ListValueError,
         ListTargetInvalid,
+        X11Error,
+        X11Unavailable,
+        X11Disabled,
+        X11CaptureFailed,
+        X11TargetGone,
+        X11OwnershipMismatch,
+        X11Busy,
+        X11Timeout,
+        ScreenshotTooLarge,
     )
 }
 

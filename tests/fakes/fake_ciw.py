@@ -273,11 +273,18 @@ class FakeCiw:
             body = {"status": "ok", "value": to_wire(page)}
             self._send(f"RES_DATA {request_id} {json.dumps(body)}")
             return
-        if op == "call_func" and payload.get("name") == "list":
-            value = [_resolve(item, self) for item in payload.get("args") or []]
-            body = {"status": "ok", "value": to_wire(value)}
-            self._send(f"RES_DATA {request_id} {json.dumps(body)}")
-            return
+        if op == "call_func":
+            name = payload.get("name")
+            if name == "slow":
+                time.sleep(self.slow_delay)
+                body = {"status": "ok", "value": to_wire(1)}
+                self._send(f"RES_DATA {request_id} {json.dumps(body)}")
+                return
+            if name == "list":
+                value = [_resolve(item, self) for item in payload.get("args") or []]
+                body = {"status": "ok", "value": to_wire(value)}
+                self._send(f"RES_DATA {request_id} {json.dumps(body)}")
+                return
         body = {
             "status": "error",
             "error": {"code": "SKILL_EVAL_ERROR", "message": f"unsupported OP {op}"},

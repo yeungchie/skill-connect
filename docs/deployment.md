@@ -9,6 +9,9 @@
   `skill-connect`，因此 `ycPathLib` / `ycIO` / `ycLang` / `ycJson` / `ycCodec` / `ycSubProcess` /
   `ycDateTime` / `ycException` / `ycUtf8` / `ycString` / `ycToml` 可用。
 - 服务端代码由服务端自己安装或检出；客户端不上传代码、不修改服务端配置。
+- 可选的 X11 诊断与截图需要在服务端解释器环境中安装 `skill-connect[x11]` extra
+  （提供 `python-xlib`；安装 `full` 也可）；未安装时基础功能仍可用，X11 诊断返回
+  `x11_state="unavailable"`，截图抛 `X11Unavailable`。
 
 ## 安装
 
@@ -111,6 +114,10 @@ log_dir = "/home/virtuoso-user/.skill-connect/logs"
 # log_max_bytes = 52428800
 # log_code = true
 # function_cache_prefixes = ["db", "ge"]
+# x11_screenshot = true
+# x11_screen_scope = true
+# x11_max_pixels = 16777216
+# x11_max_bytes = 33554432
 runtime_dir = "/run/user/1001/skill-connect"
 ```
 
@@ -125,6 +132,15 @@ runtime_dir = "/run/user/1001/skill-connect"
 为字面前缀的 IL 官方函数名；省略、空列表或配置文件缺失时缓存全部官方函数。服务端
 在首次 `Start()` 或首次收到 `official_functions` 时扫描 `listFunctions("^")` 并清洗为
 小写字母开头的合法标识符，缓存跨 `Stop()` / `Start()` 保留，配置变化时重建。
+
+`x11_screenshot`、`x11_screen_scope`、`x11_max_pixels`、`x11_max_bytes` 控制可选的
+X11 诊断与截图侧路：分别为截图总开关、是否允许 `scope="screen"`、最大像素数与编码
+后的最大字节数。`x11_screenshot=false` 只禁用截图，不影响 `diagnose()`。侧路依赖
+服务端解释器环境中的 `x11` extra（`skill-connect[x11]`，提供 `python-xlib`）；
+未安装或 `DISPLAY` 不可用时，
+`diagnose()` 仍返回 `x11_state="unavailable"` 的诊断对象，`screenshot()` 抛
+`X11Unavailable`。安装该 extra 时使用与服务端 `run-python.sh` 相同的 Python 解释器
+（无需重新执行 `install`）。
 
 `config.toml` 只在首次 `install` 时创建，之后不会被覆盖；修改后无需重新安装，
 下一次启动 Agent/Bridge 时生效。

@@ -6,6 +6,8 @@ import queue
 import threading
 from typing import Any
 
+from skill_connect import protocol
+
 
 class RoutedReplies:
     """按 request_id / arg_id 分发回复，与 ReaderPump 的路由行为保持一致。"""
@@ -25,10 +27,11 @@ class RoutedReplies:
         with self._lock:
             self._routes.pop(key, None)
 
-    def deliver(self, message: dict[str, Any] | None) -> None:
+    def deliver(self, message: dict[str, Any] | protocol.BinaryFrame | None) -> None:
         key = None
         if message is not None:
-            key = message.get("request_id") or message.get("arg_id")
+            meta = protocol.frame_meta(message)
+            key = meta.get("request_id") or meta.get("arg_id")
         target = None
         if key:
             with self._lock:
@@ -45,7 +48,10 @@ class RoutedReplies:
             target.put(error)
         self.default.put(error)
 
-    def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
+    def recv(
+        self,
+        timeout: float | None = None,
+    ) -> dict[str, Any] | protocol.BinaryFrame | None:
         try:
             item = self.default.get(timeout=timeout)
         except queue.Empty:

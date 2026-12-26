@@ -9,6 +9,7 @@ from .protocol import PROTOCOL_VERSION
 
 if TYPE_CHECKING:
     from .client import Client
+    from .diagnostics import Diagnosis, Screenshot, WindowInfo
     from .instance import Instance
     from .local_client import LocalClient
     from .remote_client import RemoteClient
@@ -32,6 +33,7 @@ __all__ = [
     "__version__",
     "PROTOCOL_VERSION",
     "Client",
+    "Diagnosis",
     "LocalClient",
     "RemoteClient",
     "DPL",
@@ -39,6 +41,7 @@ __all__ = [
     "NamespaceCollection",
     "RemoteRef",
     "Result",
+    "Screenshot",
     "SkillNamespace",
     "SkillList",
     "SkillListIter",
@@ -46,15 +49,18 @@ __all__ = [
     "SkillPlist",
     "SkillTable",
     "Symbol",
+    "WindowInfo",
 ]
 
 
 _LAZY_EXPORTS = {
     "Client": ".client",
+    "Diagnosis": ".diagnostics",
     "LocalClient": ".local_client",
     "RemoteClient": ".remote_client",
     "Instance": ".instance",
     "Result": ".result",
+    "Screenshot": ".diagnostics",
     "DPL": ".values",
     "NamespaceCollection": ".values",
     "RemoteRef": ".values",
@@ -65,6 +71,7 @@ _LAZY_EXPORTS = {
     "SkillPlist": ".values",
     "SkillTable": ".values",
     "Symbol": ".values",
+    "WindowInfo": ".diagnostics",
 }
 
 

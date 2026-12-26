@@ -39,6 +39,7 @@ from ..i18n import (
     resolve_language,
     strings_for,
 )
+from .x11 import X11Config, X11Service
 
 VERSION = "0.1.0"
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
@@ -397,7 +398,10 @@ class Session:
         self.writer = protocol.FrameWriter(conn.makefile("wb"), lock=threading.Lock())
         self.closed = threading.Event()
         self.released = threading.Event()
-        self._out: queue.Queue[dict[str, Any] | _Drain | None] = queue.Queue(maxsize=16)
+        self.chunk = protocol.DEFAULT_CHUNK_SIZE
+        self._out: queue.Queue[dict[str, Any] | protocol.BinaryFrame | _Drain | None] = queue.Queue(
+            maxsize=16
+        )
         self._xfer_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self._writer = threading.Thread(target=self._write_loop, daemon=True)
         self._writer.start()
@@ -408,18 +412,26 @@ class Session:
         )
         self._xfer_worker.start()
 
-    def send(self, message: dict[str, Any]) -> None:
-        deadline = time.monotonic() + 30.0
+    def send(
+        self,
+        message: dict[str, Any] | protocol.BinaryFrame,
+        *,
+        timeout: float = 30.0,
+        close_on_timeout: bool = True,
+    ) -> bool:
+        deadline = time.monotonic() + timeout
         while not self.closed.is_set():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                self.close()
-                return
+                if close_on_timeout:
+                    self.close()
+                return False
             try:
                 self._out.put(message, timeout=min(0.2, remaining))
-                return
+                return True
             except queue.Full:
                 continue
+        return False
 
     def _write_loop(self) -> None:
         while True:
@@ -604,6 +616,8 @@ class Agent:
         log_level: str | None = None,
         log_max_bytes: int | None = None,
         log_code: bool | None = None,
+        x11_config: X11Config | None = None,
+        x11_backend_factory: Callable[[], Any] | None = None,
     ) -> None:
         requested = normalize_code(code) if code else None
         # 显式 code 先记住，真正的唯一性裁决要等 start() 在 flock 内完成。
@@ -648,6 +662,13 @@ class Agent:
         self.socket_path = ""
         self.server: socket.socket | None = None
         self._instance_file: Path | None = None
+        self.x11 = X11Service(
+            self.ciw_pid,
+            config=x11_config,
+            backend_factory=x11_backend_factory,
+            is_ciw_alive=self._ciw_alive,
+            queue_facts=self._x11_queue_facts,
+        )
 
     # ---------- lifecycle ----------
 
@@ -930,6 +951,7 @@ class Agent:
             if self.stopping.is_set():
                 return
             self.stopping.set()
+            self.x11.close()
             # 先摘掉实例注册，Bridge/CLI 之后就不会再发现这个 Agent。
             self._remove_runtime_files()
             if self.server is not None:
@@ -978,6 +1000,11 @@ class Agent:
             return True
         current = process_start_ticks(self.ciw_pid)
         return current is None or current == self._ciw_start_ticks
+
+    def _x11_queue_facts(self) -> tuple[int, str | None]:
+        with self.lock:
+            running = self.running.message.get("request_id") if self.running is not None else None
+        return self.jobs.qsize(), running
 
     def _watch_ciw(self) -> None:
         # Virtuoso 退出时内核会关闭 CIW 管道；PID 检查是管道未及时断开的兜底。
@@ -1703,6 +1730,39 @@ class Agent:
 
     def handle(self, session: Session, message: dict[str, Any]) -> None:
         kind = message.get("type")
+        if kind in {protocol.X11_DIAGNOSE, protocol.X11_SCREENSHOT}:
+            request_id = str(message.get("request_id") or protocol.new_request_id())
+            try:
+                timeout = _number_field(
+                    message.get("timeout"),
+                    default=5.0,
+                    field="timeout",
+                )
+            except ValueError as exc:
+                session.send(
+                    {
+                        "type": protocol.ERROR,
+                        "request_id": request_id,
+                        "status": protocol.STATUS_REJECTED,
+                        "error": {"code": "PROTOCOL_ERROR", "message": str(exc)},
+                    }
+                )
+                return
+            if timeout <= 0:
+                session.send(
+                    {
+                        "type": protocol.ERROR,
+                        "request_id": request_id,
+                        "status": protocol.STATUS_REJECTED,
+                        "error": {
+                            "code": "PROTOCOL_ERROR",
+                            "message": "timeout must be greater than zero",
+                        },
+                    }
+                )
+                return
+            self.x11.submit(session, message, request_id=request_id, timeout=timeout)
+            return
         if kind in {protocol.EXEC, protocol.OP, protocol.EXIT}:
             request_id = str(message.get("request_id") or protocol.new_request_id())
             message["request_id"] = request_id
@@ -1964,6 +2024,7 @@ class Agent:
     def _apply_session_limits(self, session: Session, hello: dict[str, Any]) -> tuple[int, int]:
         inline = protocol.clamp_inline_budget(hello.get("inline"))
         chunk = protocol.clamp_chunk_size(hello.get("chunk"))
+        session.chunk = chunk
         self.ciw.send_line(f"INLINE {session.session_id} {inline}")
         self.ciw.send_line(f"CHUNK {session.session_id} {chunk}")
         return inline, chunk
@@ -2061,6 +2122,7 @@ def main(argv: list[str] | None = None) -> int:
             "SKILL_CONNECT_LOG_CODE",
             config.get("log_code"),
         ),
+        x11_config=X11Config.from_mapping(config),
     )
 
     def _graceful(signum: int, frame: object) -> None:

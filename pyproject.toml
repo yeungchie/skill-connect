@@ -16,8 +16,18 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+config = [
+    "tomlkit>=0.13",
+]
+ssh-password = [
+    "paramiko>=3.5",
+]
+x11 = [
+    "python-xlib>=0.33",
+]
 full = [
     "paramiko>=3.5",
+    "python-xlib>=0.33",
     "tomlkit>=0.13",
 ]
 

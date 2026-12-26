@@ -49,7 +49,7 @@ def test_paramiko_rejects_proxyjump_before_connecting(monkeypatch: pytest.Monkey
         paramiko_transport.ParamikoTransport("lab", password="secret")
 
 
-def test_paramiko_missing_dependency_mentions_full_extra(
+def test_paramiko_missing_dependency_mentions_ssh_password_extra(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def fail_import(name: str) -> object:
@@ -61,9 +61,10 @@ def test_paramiko_missing_dependency_mentions_full_extra(
         paramiko_transport.ParamikoTransport("host", password="secret")
 
     message = str(excinfo.value)
-    assert "full" in message
-    assert "pip install 'skill-connect[full]'" in message
-    assert "uv sync --extra full" in message
+    assert "ssh-password" in message
+    assert "pip install 'skill-connect[ssh-password]'" in message
+    assert "uv sync --extra ssh-password" in message
+    assert "skill-connect[full]" in message
 
 
 def test_paramiko_authentication_failure_mentions_mfa(monkeypatch: pytest.MonkeyPatch) -> None:

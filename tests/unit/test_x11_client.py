@@ -1,0 +1,518 @@
+from __future__ import annotations
+
+import hashlib
+import threading
+import time
+from typing import Any
+
+import pytest
+from fakes.routed import RoutedReplies
+
+from skill_connect import Client, Diagnosis, Screenshot, protocol
+from skill_connect import instance as instance_module
+from skill_connect.errors import ProtocolError, SessionGone, X11Timeout
+
+
+class SidebandTransport:
+    """Fake Agent transport with a blocking EXEC and a JSON sideband reply."""
+
+    def __init__(
+        self,
+        *,
+        diagnose_error: dict[str, Any] | None = None,
+        silent_diagnose: bool = False,
+        diagnose_value: dict[str, Any] | None = None,
+        screenshot_fault: str | None = None,
+    ) -> None:
+        self.sent: list[dict[str, Any]] = []
+        self.replies = RoutedReplies()
+        self.exec_started = threading.Event()
+        self.release_exec = threading.Event()
+        self.diagnose_started = threading.Event()
+        self.closed = threading.Event()
+        self.diagnose_error = diagnose_error
+        self.silent_diagnose = silent_diagnose
+        self.diagnose_value = diagnose_value
+        self.screenshot_fault = screenshot_fault
+        self.sessions = [{"instance_id": "AAAA0001", "label": "main#1"}]
+        self.screenshot_png = b"\x89PNG\r\n\x1a\nfake-png-data"
+        self.screenshot_meta: dict[str, Any] = {
+            "width": 204,
+            "height": 82,
+            "captured_at": 1234.5,
+            "scope": "window",
+            "include_cursor": True,
+            "window_id": 0x2E001D3,
+            "frame_window_id": 0xDCF630,
+            "capture_rect": [440, 801, 210, 114],
+            "client_rect": [443, 830, 204, 82],
+            "frame_rect": [440, 801, 210, 114],
+            "cursor_position": [600, 840],
+        }
+        self.screenshot_seq: list[int] = []
+
+    def send(self, message: dict[str, Any]) -> None:
+        self.sent.append(message)
+        kind = message.get("type")
+        if kind == protocol.HELLO:
+            self.replies.deliver(
+                {
+                    "type": protocol.HELLO_ACK,
+                    "protocol": protocol.PROTOCOL_VERSION,
+                    "session_id": "s_fake",
+                }
+            )
+            return
+        if kind == protocol.LIST:
+            self.replies.deliver(
+                {
+                    "type": protocol.LIST_RESULT,
+                    "request_id": message.get("request_id"),
+                    "instances": self.sessions,
+                }
+            )
+            return
+        if kind == protocol.OP and message.get("op") == "official_functions":
+            self.replies.deliver(
+                {
+                    "type": protocol.RES_DATA,
+                    "request_id": message.get("request_id"),
+                    "status": "ok",
+                    "value": [],
+                }
+            )
+            return
+        if kind == protocol.EXEC:
+            self.exec_started.set()
+            self.release_exec.wait(timeout=5.0)
+            self.replies.deliver(
+                {
+                    "type": protocol.RES_DATA,
+                    "request_id": message.get("request_id"),
+                    "status": "ok",
+                    "value": 1,
+                }
+            )
+            return
+        if kind == protocol.X11_DIAGNOSE:
+            self.diagnose_started.set()
+            if self.silent_diagnose:
+                return
+            if self.diagnose_error is not None:
+                self.replies.deliver(
+                    {
+                        "type": protocol.ERROR,
+                        "request_id": message.get("request_id"),
+                        "status": protocol.STATUS_REJECTED,
+                        "error": self.diagnose_error,
+                    }
+                )
+                return
+            value = self.diagnose_value or {
+                "agent_alive": True,
+                "ciw_alive": True,
+                "queue_depth": 1,
+                "running_request": "r_blocked",
+                "x11_state": "ok",
+                "x11_error": None,
+                "display": ":0.0",
+                "windows": [],
+                "active_window_id": 0x2E00008,
+                "focused_window_id": 0x2E00008,
+                "hint": "suspected_modal_dialog",
+                "observed_at": 1234.5,
+            }
+            self.replies.deliver(
+                {
+                    "type": protocol.RES_DATA,
+                    "request_id": message.get("request_id"),
+                    "status": "ok",
+                    "value": value,
+                }
+            )
+            return
+        if kind == protocol.X11_SCREENSHOT:
+            data = self.screenshot_png
+            self.replies.deliver(
+                {
+                    "type": protocol.RES_BINARY_BEGIN,
+                    "request_id": message.get("request_id"),
+                    "total": len(data),
+                    "meta": self.screenshot_meta,
+                }
+            )
+            split = max(1, len(data) // 2)
+            for seq, start in enumerate(range(0, len(data), split)):
+                if self.screenshot_fault == "error_mid" and seq == 1:
+                    self.replies.deliver(
+                        {
+                            "type": protocol.ERROR,
+                            "request_id": message.get("request_id"),
+                            "status": protocol.STATUS_ERROR,
+                            "error": {
+                                "code": "X11_CAPTURE_FAILED",
+                                "message": "capture failed",
+                                "retryable": False,
+                            },
+                        }
+                    )
+                    return
+                self.screenshot_seq.append(seq)
+                chunk_seq = seq
+                if self.screenshot_fault == "bad_seq" and seq == 1:
+                    chunk_seq = 5
+                self.replies.deliver(
+                    protocol.BinaryFrame(
+                        {
+                            "type": protocol.RES_BINARY_CHUNK,
+                            "request_id": message.get("request_id"),
+                            "seq": chunk_seq,
+                        },
+                        data[start : start + split],
+                    )
+                )
+            bad_digest = self.screenshot_fault == "bad_sha"
+            bad_count = self.screenshot_fault == "bad_count"
+            self.replies.deliver(
+                {
+                    "type": protocol.RES_BINARY_END,
+                    "request_id": message.get("request_id"),
+                    "status": protocol.STATUS_OK,
+                    "bytes": len(data) + (1 if bad_count else 0),
+                    "sha256": "0" * 64 if bad_digest else hashlib.sha256(data).hexdigest(),
+                }
+            )
+
+    def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
+        return self.replies.recv(timeout)
+
+    def expect(self, key: str) -> Any:
+        return self.replies.expect(key)
+
+    def release(self, key: str) -> None:
+        self.replies.release(key)
+
+    def close(self) -> None:
+        self.closed.set()
+        self.release_exec.set()
+        self.replies.close(None)
+
+
+def test_diagnose_bypasses_blocked_instance_lock() -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    instance = client.instance("AAAA0001")
+    exec_errors: list[BaseException] = []
+
+    def blocked_exec() -> None:
+        try:
+            instance.exec("block", timeout=5.0)
+        except BaseException as exc:  # noqa: BLE001 - test thread must return real failures
+            exec_errors.append(exc)
+
+    worker = threading.Thread(target=blocked_exec, daemon=True)
+    worker.start()
+    try:
+        assert transport.exec_started.wait(2.0)
+        timer = threading.Timer(1.0, transport.release_exec.set)
+        timer.start()
+        started = time.monotonic()
+        diagnosis = instance.diagnose(timeout=2.0)
+        elapsed = time.monotonic() - started
+        timer.cancel()
+        transport.release_exec.set()
+        worker.join(timeout=2.0)
+
+        assert elapsed < 0.5
+        assert isinstance(diagnosis, Diagnosis)
+        assert diagnosis.agent_alive is True
+        assert diagnosis.ciw_alive is True
+        assert diagnosis.queue_depth == 1
+        assert diagnosis.running_request == "r_blocked"
+        assert diagnosis.x11_state == "ok"
+        assert diagnosis.x11_error is None
+        assert diagnosis.display == ":0.0"
+        assert diagnosis.windows == ()
+        assert diagnosis.active_window_id == 0x2E00008
+        assert diagnosis.focused_window_id == 0x2E00008
+        assert diagnosis.hint == "suspected_modal_dialog"
+        assert diagnosis.observed_at == 1234.5
+        diagnose_frames = [
+            item for item in transport.sent if item.get("type") == protocol.X11_DIAGNOSE
+        ]
+        assert len(diagnose_frames) == 1
+        assert diagnose_frames[0]["instance"] == "AAAA-0001"
+        assert diagnose_frames[0]["timeout"] == 2.0
+        assert exec_errors == []
+    finally:
+        transport.release_exec.set()
+        client.close()
+
+
+def test_old_agent_unsupported_diagnose_maps_to_x11_unavailable() -> None:
+    from skill_connect.errors import X11Unavailable
+
+    transport = SidebandTransport(
+        diagnose_error={
+            "code": "PROTOCOL_ERROR",
+            "message": "unsupported message type: X11_DIAGNOSE",
+            "retryable": False,
+        }
+    )
+    client = Client._for_transport(transport)
+    try:
+        instance = client.instance("AAAA0001")
+        with pytest.raises(X11Unavailable, match="restart"):
+            instance.diagnose()
+    finally:
+        client.close()
+
+
+def test_diagnosis_maps_window_fields() -> None:
+    transport = SidebandTransport(
+        diagnose_value={
+            "agent_alive": True,
+            "ciw_alive": True,
+            "queue_depth": 0,
+            "running_request": None,
+            "x11_state": "ok",
+            "x11_error": None,
+            "display": ":0.0",
+            "windows": [
+                {
+                    "window_id": 0x2E001D3,
+                    "frame_window_id": 0xDCF630,
+                    "title": "q",
+                    "wm_class": ["virtuoso", "virtuoso"],
+                    "pid": 17449,
+                    "client_rect": [443, 830, 795, 193],
+                    "frame_rect": [440, 801, 801, 225],
+                    "window_types": ["DIALOG"],
+                    "states": ["MODAL", "FOCUSED"],
+                    "transient_for": 0x2E0000A,
+                    "resource_base": 0x2E00000,
+                    "viewable": True,
+                    "active": True,
+                    "focused": True,
+                    "modal": True,
+                }
+            ],
+            "active_window_id": 0x2E001D3,
+            "focused_window_id": 0x2E001D3,
+            "hint": "suspected_modal_dialog",
+            "observed_at": 1234.5,
+        }
+    )
+    client = Client._for_transport(transport)
+    try:
+        diagnosis = client.instance("AAAA0001").diagnose()
+        assert len(diagnosis.windows) == 1
+        window = diagnosis.windows[0]
+        assert window.window_id == 0x2E001D3
+        assert window.frame_window_id == 0xDCF630
+        assert window.title == "q"
+        assert window.wm_class == ("virtuoso", "virtuoso")
+        assert window.pid == 17449
+        assert window.client_rect == (443, 830, 795, 193)
+        assert window.frame_rect == (440, 801, 801, 225)
+        assert window.window_types == ("DIALOG",)
+        assert window.states == ("MODAL", "FOCUSED")
+        assert window.transient_for == 0x2E0000A
+        assert window.resource_base == 0x2E00000
+        assert window.viewable is True
+        assert window.active is True
+        assert window.focused is True
+        assert window.modal is True
+    finally:
+        client.close()
+
+
+def test_diagnose_timeout_maps_to_x11_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(instance_module, "_SIDEBAND_RESPONSE_GRACE", 0.05, raising=False)
+    transport = SidebandTransport(silent_diagnose=True)
+    client = Client._for_transport(transport)
+    try:
+        instance = client.instance("AAAA0001")
+        started = time.monotonic()
+        with pytest.raises(X11Timeout):
+            instance.diagnose(timeout=0.05)
+        assert time.monotonic() - started < 0.4
+    finally:
+        client.close()
+
+
+def test_instance_close_wakes_waiting_diagnose() -> None:
+    transport = SidebandTransport(silent_diagnose=True)
+    client = Client._for_transport(transport)
+    instance = client.instance("AAAA0001")
+    errors: list[BaseException] = []
+
+    def wait_diagnose() -> None:
+        try:
+            instance.diagnose(timeout=5.0)
+        except BaseException as exc:  # noqa: BLE001 - test thread must return real failures
+            errors.append(exc)
+
+    worker = threading.Thread(target=wait_diagnose, daemon=True)
+    worker.start()
+    try:
+        assert transport.diagnose_started.wait(2.0)
+        started = time.monotonic()
+        instance.close()
+        worker.join(1.0)
+        assert worker.is_alive() is False
+        assert time.monotonic() - started < 0.5
+        assert len(errors) == 1
+        assert isinstance(errors[0], SessionGone)
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("value", [True, 0, -1, float("nan"), float("inf"), "1"])
+def test_diagnose_rejects_invalid_timeout(value: Any) -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        instance = client.instance("AAAA0001")
+        with pytest.raises((TypeError, ValueError)):
+            instance.diagnose(timeout=value)
+    finally:
+        client.close()
+
+
+def test_screenshot_assembles_binary_chunks_and_saves(tmp_path) -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    target = tmp_path / "shot.png"
+    try:
+        instance = client.instance("AAAA0001")
+        shot = instance.screenshot(
+            scope="window",
+            window_id=0x2E001D3,
+            margin=4,
+            include_cursor=True,
+            timeout=3.0,
+        )
+        assert isinstance(shot, Screenshot)
+        assert shot.png == transport.screenshot_png
+        assert shot.width == 204
+        assert shot.height == 82
+        assert shot.captured_at == 1234.5
+        assert shot.scope == "window"
+        assert shot.include_cursor is True
+        assert shot.window_id == 0x2E001D3
+        assert shot.frame_window_id == 0xDCF630
+        assert shot.capture_rect == (440, 801, 210, 114)
+        assert shot.client_rect == (443, 830, 204, 82)
+        assert shot.frame_rect == (440, 801, 210, 114)
+        assert shot.cursor_position == (600, 840)
+        shot.save(target)
+        assert target.read_bytes() == transport.screenshot_png
+        request = [item for item in transport.sent if item.get("type") == protocol.X11_SCREENSHOT][
+            0
+        ]
+        assert request["scope"] == "window"
+        assert request["window_id"] == 0x2E001D3
+        assert request["margin"] == 4
+        assert request["include_cursor"] is True
+        assert request["timeout"] == 3.0
+        assert transport.screenshot_seq == [0, 1, 2]
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error_type"),
+    [
+        ({"scope": "bogus"}, ValueError),
+        ({"scope": 1}, TypeError),
+        ({"window_id": 0}, ValueError),
+        ({"window_id": True}, TypeError),
+        ({"margin": -1}, ValueError),
+        ({"margin": 1.5}, TypeError),
+        ({"include_cursor": 1}, TypeError),
+    ],
+)
+def test_screenshot_validates_arguments_before_sending(
+    kwargs: dict[str, Any],
+    error_type: type[BaseException],
+) -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        instance = client.instance("AAAA0001")
+        before = len(transport.sent)
+        with pytest.raises(error_type):
+            instance.screenshot(**kwargs)
+        assert len(transport.sent) == before
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize(
+    ("fault", "error_type"),
+    [
+        ("bad_sha", ProtocolError),
+        ("bad_count", ProtocolError),
+        ("bad_seq", ProtocolError),
+    ],
+)
+def test_screenshot_rejects_corrupt_stream(
+    fault: str,
+    error_type: type[BaseException],
+) -> None:
+    transport = SidebandTransport(screenshot_fault=fault)
+    client = Client._for_transport(transport)
+    try:
+        instance = client.instance("AAAA0001")
+        with pytest.raises(error_type):
+            instance.screenshot(timeout=1.0)
+    finally:
+        client.close()
+
+
+def test_screenshot_error_mid_stream_maps_to_x11_capture_failed() -> None:
+    from skill_connect.errors import X11CaptureFailed
+
+    transport = SidebandTransport(screenshot_fault="error_mid")
+    client = Client._for_transport(transport)
+    try:
+        instance = client.instance("AAAA0001")
+        with pytest.raises(X11CaptureFailed):
+            instance.screenshot(timeout=1.0)
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize(
+    ("code", "error_name"),
+    [
+        ("X11_UNAVAILABLE", "X11Unavailable"),
+        ("X11_DISABLED", "X11Disabled"),
+        ("X11_CAPTURE_FAILED", "X11CaptureFailed"),
+        ("X11_TARGET_GONE", "X11TargetGone"),
+        ("X11_OWNERSHIP_MISMATCH", "X11OwnershipMismatch"),
+        ("X11_BUSY", "X11Busy"),
+        ("X11_TIMEOUT", "X11Timeout"),
+        ("SCREENSHOT_TOO_LARGE", "ScreenshotTooLarge"),
+    ],
+)
+def test_x11_error_codes_map_to_typed_exceptions(code: str, error_name: str) -> None:
+    import skill_connect.errors as errors
+
+    transport = SidebandTransport(
+        diagnose_error={
+            "code": code,
+            "message": f"failure {code}",
+            "retryable": code in {"X11_BUSY", "X11_TIMEOUT"},
+        }
+    )
+    client = Client._for_transport(transport)
+    try:
+        instance = client.instance("AAAA0001")
+        expected = getattr(errors, error_name)
+        with pytest.raises(expected) as caught:
+            instance.diagnose()
+        assert caught.value.code == code
+    finally:
+        client.close()

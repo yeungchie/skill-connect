@@ -34,7 +34,7 @@ class _SSHTarget:
 def _is_authentication_error(paramiko: Any, exc: Exception) -> bool:
     """判断异常是否来自 Paramiko 的认证阶段。
 
-    Paramiko 是可选的，测试或未安装 full extra 时可能拿到一个替身模块，
+    Paramiko 是可选的，测试或未安装 ssh-password extra 时可能拿到一个替身模块，
     因此这里不直接引用 ``paramiko.AuthenticationException``。
     """
 
@@ -118,7 +118,7 @@ class ParamikoTransport:
     """Run the Bridge over a Paramiko SSH channel.
 
     Paramiko is imported lazily so the standard-library server and the system
-    SSH client remain usable without the optional full extra.
+    SSH client remain usable without the optional ssh-password extra.
     """
 
     def __init__(
@@ -140,10 +140,10 @@ class ParamikoTransport:
             paramiko = importlib.import_module("paramiko")
         except ImportError as exc:
             raise TransportError(
-                "password authentication requires the 'full' extra: "
-                "install with `pip install 'skill-connect[full]'`, "
-                "`uv sync --extra full` in a source checkout, or "
-                "`uv tool install 'skill-connect[full]'`"
+                "password authentication requires the 'ssh-password' extra: "
+                "install with `pip install 'skill-connect[ssh-password]'` or "
+                "`uv sync --extra ssh-password` in a source checkout "
+                "(`skill-connect[full]` installs all optional features)"
             ) from exc
 
         destination = validate_destination(destination)
