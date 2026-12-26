@@ -91,6 +91,55 @@ def test_instance_creation_fetches_official_functions_once(stack) -> None:
         client.close()
 
 
+def test_lazy_init_defers_until_completion(stack) -> None:
+    agent, ciw = stack
+    ciw.official_functions = ["dbCreateRect", "Bad?", "_hidden", "dbCreateRect"]
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345", lazy_init=True)
+        assert inst._official_functions is None
+        assert not any('"op":"official_functions"' in line for line in ciw.lines)
+
+        lazy_via_session = client.sessions[0].instance(lazy_init=True)
+        assert lazy_via_session is inst
+        assert not any('"op":"official_functions"' in line for line in ciw.lines)
+
+        function_dir = dir(inst.namespace().func)
+        assert "dbCreateRect" in function_dir
+        assert "Bad?" not in function_dir
+        assert "_hidden" not in function_dir
+        assert inst._official_functions == ("dbCreateRect",)
+        assert sum('"op":"official_functions"' in line for line in ciw.lines) == 1
+    finally:
+        client.close()
+
+
+def test_default_instance_call_initializes_existing_lazy_instance(stack) -> None:
+    agent, ciw = stack
+    ciw.official_functions = ["dbCreateRect"]
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345", lazy_init=True)
+        assert inst._official_functions is None
+        assert not any('"op":"official_functions"' in line for line in ciw.lines)
+
+        assert client.instance("ABCD2345") is inst
+        assert inst._official_functions == ("dbCreateRect",)
+        assert sum('"op":"official_functions"' in line for line in ciw.lines) == 1
+    finally:
+        client.close()
+
+
+def test_lazy_init_argument_requires_boolean(stack) -> None:
+    agent, _ = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        with pytest.raises(TypeError, match="lazy_init must be a boolean"):
+            client.instance("ABCD2345", lazy_init=1)
+    finally:
+        client.close()
+
+
 def test_busy_reports_idle(stack) -> None:
     agent, _ = stack
     client = Client.local(runtime=agent.runtime)

@@ -179,6 +179,15 @@ with Client.host("eda-01", user="virtuoso-user") as client:
 `inst.close()`，需要同时操作多个远程实例时创建多个 Client。local 模式下每个实例
 一条本地 socket，可以同时绑定多个。
 
+只做 X11 旁路诊断/截图时使用独立的 `client.x11(code, label=...)`；它返回
+`X11Session`，不会创建 `Instance`，不触发官方函数列表初始化，也不占用活跃 Instance
+名额。
+
+`client.instance(code, label=..., lazy_init=True)`（或 `session.instance(lazy_init=True)`）
+可跳过绑定阶段的初始化（当前为 IL 官方函数列表预加载），留到首次需要时再加载；
+默认 `lazy_init=False` 保持原有行为。CIW 阻塞时如果只需要一个不执行 SKILL 的
+`Instance` 控制句柄，可使用该参数。
+
 ## 执行服务端命令
 
 `client.run()` 对齐 `subprocess.run` 的常用参数、返回值和异常语义：
@@ -382,20 +391,25 @@ headless_command = "dbAccess -load {script}"
 请求或 `inst.exec()` 正在等待时，`diagnose()` / `screenshot()` 仍可调用：
 
 ```python
-diag = inst.diagnose(timeout=5.0)
-print(diag.x11_state, diag.hint)
-for window in diag.windows:
-    print(hex(window.window_id), window.title, window.client_rect, window.states)
+with client.x11("7K4M-2XQ9") as x11:   # 也支持 label="..."
+    diag = x11.diagnose(timeout=5.0)
+    print(diag.x11_state, diag.hint)
+    for window in diag.windows:
+        print(hex(window.window_id), window.title, window.client_rect, window.states)
 
-shot = inst.screenshot(scope="window", margin=0, include_cursor=True, timeout=10.0)
-shot.save("ciw.png")
+    shot = x11.screenshot(scope="window", margin=0, include_cursor=True, timeout=10.0)
+    shot.save("ciw.png")
 ```
 
-- `inst.diagnose(timeout=5.0)` 返回 `Diagnosis`：包含 Agent/CIW 存活、SKILL 队列深度、
+- `client.x11(code=None, *, label=None)` 返回 `X11Session`；`code` / `label` 的匹配与
+  `client.instance()` 一致。它只用于 X11 旁路，不创建或注册 `Instance`、不触发
+  `official_functions` 初始化、不占用 `RemoteClient` 的单活跃 Instance 名额；支持
+  `with` 和 `close()`。X11 能力不在 `Instance` 上提供。
+- `x11.diagnose(timeout=5.0)` 返回 `Diagnosis`：包含 Agent/CIW 存活、SKILL 队列深度、
   当前请求 ID、X11 状态与错误、`DISPLAY`、当前 CIW 的顶层窗口信息、活动/焦点窗口 ID
   以及保守提示 `hint`（`suspected_modal_dialog` / `operation_in_progress` / `None`）。
   缺少 `DISPLAY` 或 `python-xlib` 时仍返回诊断对象，`x11_state="unavailable"`，不抛异常。
-- `inst.screenshot(scope="window", window_id=None, margin=0, include_cursor=True, timeout=10.0)`
+- `x11.screenshot(scope="window", window_id=None, margin=0, include_cursor=True, timeout=10.0)`
   返回 `Screenshot`：`png` 为完整 PNG 字节，带宽度、高度、实际裁剪矩形（根坐标）、
   客户端/frame 矩形、光标位置和采集时间；`save(path)` 直接写入文件。
 - `scope` 支持 `window`（含窗口管理器边框/标题栏）、`content`（仅客户端内容区）和
@@ -404,7 +418,7 @@ shot.save("ciw.png")
   CIW，否则抛 `X11OwnershipMismatch` 或 `X11TargetGone`。
 - `include_cursor=True` 时尝试通过 XFIXES 叠加鼠标指针；XFIXES 不可用只跳过指针，
   不影响截图。文本光标（caret）属于应用内容，只有当前可见时才会出现在截图里。
-- 侧路请求仍复用当前连接与 `request_id` 路由；关闭 Instance/Client 会让等待中的侧路
+- 侧路请求仍复用当前连接与 `request_id` 路由；关闭 X11Session/Client 会让等待中的侧路
   请求以 `SessionGone` 结束，超时抛 `X11Timeout`。X11 不可用、被配置禁用、截图过大、
   服务端正忙分别有对应异常：`X11Unavailable`、`X11Disabled`、`ScreenshotTooLarge`、
   `X11Busy`、`X11CaptureFailed`。

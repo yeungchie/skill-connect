@@ -171,17 +171,18 @@ def test_closed_client_rejects_discovery_and_binding() -> None:
 def test_session_instance_delegates_to_client() -> None:
     class FakeClient:
         def __init__(self) -> None:
-            self.codes: list[str] = []
+            self.calls: list[tuple[str, bool]] = []
 
-        def instance(self, code: str) -> tuple[str, str]:
-            self.codes.append(code)
-            return ("instance", code)
+        def instance(self, code: str, *, lazy_init: bool = False) -> tuple[str, str, bool]:
+            self.calls.append((code, lazy_init))
+            return ("instance", code, lazy_init)
 
     fake = FakeClient()
     session = SessionInfo(code="ABCD-2345", label="main#1", _client=fake)
 
-    assert session.instance() == ("instance", "ABCD-2345")
-    assert fake.codes == ["ABCD-2345"]
+    assert session.instance() == ("instance", "ABCD-2345", False)
+    assert session.instance(lazy_init=True) == ("instance", "ABCD-2345", True)
+    assert fake.calls == [("ABCD-2345", False), ("ABCD-2345", True)]
     assert session == SessionInfo(code="ABCD-2345", label="main#1")
 
     with pytest.raises(TypeError):

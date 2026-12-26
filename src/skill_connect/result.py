@@ -88,12 +88,12 @@ class SessionInfo:
     # 参与比较会破坏两处独立查询的相等性，repr 里也不展示实现细节。
     _client: Client | None = field(default=None, repr=False, compare=False)
 
-    def instance(self) -> Instance:
-        """返回该会话对应的实例；等价于 ``client.instance(session.code)``。"""
+    def instance(self, *, lazy_init: bool = False) -> Instance:
+        """返回该会话对应的实例；等价于 ``client.instance(session.code, lazy_init=...)``。"""
 
         if self._client is None:
             raise TypeError("session is not bound to a client")
-        return self._client.instance(self.code)
+        return self._client.instance(self.code, lazy_init=lazy_init)
 
 
 @dataclass

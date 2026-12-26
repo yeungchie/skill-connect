@@ -239,13 +239,11 @@ def test_bridge_forwards_binary_screenshot_frames_and_clears_pending(
     transport, log_dir = _start_bridge(tmp_path, agent_server)
     client = Client._for_transport(transport)
     try:
-        instance = client.instance("ABCD2345")
-        shot = instance.screenshot(timeout=2.0)
+        shot = client.x11("ABCD2345").screenshot(timeout=2.0)
         assert shot.png == agent_server.png
         assert shot.width == 10
         assert shot.height == 8
         assert shot.capture_rect == (1, 2, 10, 8)
-        instance.close()
     finally:
         client.close()
         agent_server.close()
@@ -264,10 +262,9 @@ def test_bridge_reports_instance_gone_when_agent_drops_mid_stream(
     transport, _ = _start_bridge(tmp_path, agent_server)
     client = Client._for_transport(transport)
     try:
-        instance = client.instance("ABCD2345")
         started = time.monotonic()
         with pytest.raises(InstanceGone):
-            instance.screenshot(timeout=5.0)
+            client.x11("ABCD2345").screenshot(timeout=5.0)
         assert time.monotonic() - started < 2.0
     finally:
         client.close()

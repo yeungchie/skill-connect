@@ -26,7 +26,7 @@ Client.host(host, *, user=None, password=None, key=None, port=None,
 
 ```python
 client.sessions -> tuple[SessionInfo, ...]        # 每次访问重新查询
-client.instance(code=None, *, label=None) -> Instance
+client.instance(code=None, *, label=None, lazy_init=False) -> Instance
 client.active_instances -> tuple[Instance, ...]
 client.config -> dict | None                      # from_config 的配置快照（深拷贝）
 client.check_connection(timeout=10.0) -> None
@@ -41,7 +41,7 @@ client.flush_releases(code=None) -> None
 client.close() -> None
 ```
 
-- `client.instance()` 必须给出 `code` 或 `label`；不会读取 `[current].instance`。远程 Client 同时只能有一个活跃 Instance；本地 Client 可多个。
+- `client.instance()` 必须给出 `code` 或 `label`；不会读取 `[current].instance`。远程 Client 同时只能有一个活跃 Instance；本地 Client 可多个。`lazy_init=True` 跳过绑定阶段初始化，留待首次需要时加载；默认 `False`。
 - `client.sessions` 已过滤确认不可用的实例，只返回当前存活实例；正常返回项中 `agent_alive` / `ciw_alive` 均为真，字段用于诊断和展示。`SessionInfo` 是查询时快照；不要长期缓存旧快照，重新查询 `sessions` 或使用 `session.instance()` 都会重新校验。
 - `check_connection()` 首次会建立并完成连接握手；成功后保留连接。失败不会自动重连。
 - 远程首次操作才懒建连；一个远程 Client 共用一条 SSH/Bridge。`close()` 或退出 `with` 会使在途请求失败。
@@ -89,7 +89,7 @@ last_seen: float | None
 agent_version: str
 ```
 
-- `session.instance()` 等价于 `client.instance(session.code)`，并返回绑定的 `Instance`。
+- `session.instance(lazy_init=False)` 等价于 `client.instance(session.code, lazy_init=...)`，并返回绑定的 `Instance`。
 - 这些是查询时快照；再次使用前若担心变化，重新读取 `client.sessions`。
 
 ## Instance

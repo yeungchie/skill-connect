@@ -219,8 +219,8 @@ def test_agent_diagnose_filters_owned_top_level_windows_without_ciw_ping(
     agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
     client = Client.local(runtime=tmp_path)
     try:
-        instance = client.instance("AAAA0001")
-        diagnosis = instance.diagnose(timeout=2.0)
+        x11 = client.x11("AAAA0001")
+        diagnosis = x11.diagnose(timeout=2.0)
         assert diagnosis.x11_state == "ok"
         assert diagnosis.display == ":99"
         assert diagnosis.active_window_id == 0x2E001D3
@@ -264,6 +264,7 @@ def test_agent_diagnose_bypasses_blocked_exec(
     errors: list[BaseException] = []
     try:
         instance = client.instance("AAAA0001")
+        x11 = client.x11("AAAA0001")
 
         def hang_exec() -> None:
             try:
@@ -279,7 +280,7 @@ def test_agent_diagnose_bypasses_blocked_exec(
         assert ciw.pending
 
         started = time.monotonic()
-        diagnosis = instance.diagnose(timeout=2.0)
+        diagnosis = x11.diagnose(timeout=2.0)
         elapsed = time.monotonic() - started
         assert elapsed < 0.5
         assert diagnosis.x11_state == "ok"
@@ -290,6 +291,65 @@ def test_agent_diagnose_bypasses_blocked_exec(
     finally:
         client.close()
         worker.join(timeout=2.0)
+        agent._cleanup()
+        ciw.stop()
+    assert errors
+
+
+def test_lazy_init_and_client_x11_work_while_ciw_blocked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":99")
+    pid = os.getpid()
+    snapshot = X11Snapshot(
+        screen_width=1680,
+        screen_height=1050,
+        windows=(_window(0x2E00008, pid=pid, title="main"),),
+    )
+    backend = FakeX11Backend(snapshot)
+    agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
+    client = Client.local(runtime=tmp_path)
+    x11_client = Client.local(runtime=tmp_path)
+    errors: list[BaseException] = []
+    worker: threading.Thread | None = None
+    try:
+        instance = client.instance("AAAA0001")
+
+        def hang_exec() -> None:
+            try:
+                instance.exec("hang", timeout=5.0)
+            except BaseException as exc:  # noqa: BLE001 - test thread must return real failures
+                errors.append(exc)
+
+        worker = threading.Thread(target=hang_exec, daemon=True)
+        worker.start()
+        deadline = time.monotonic() + 2.0
+        while not ciw.pending and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert ciw.pending
+        before = sum('"op":"official_functions"' in line for line in ciw.lines)
+
+        started = time.monotonic()
+        lazy_instance = x11_client.instance("AAAA0001", lazy_init=True)
+        assert time.monotonic() - started < 0.5
+        assert lazy_instance._official_functions is None
+        assert x11_client.active_instances == (lazy_instance,)
+        assert sum('"op":"official_functions"' in line for line in ciw.lines) == before
+
+        x11 = x11_client.x11("AAAA0001")
+        assert x11_client.active_instances == (lazy_instance,)
+        started = time.monotonic()
+        diagnosis = x11.diagnose(timeout=2.0)
+        assert time.monotonic() - started < 0.5
+        assert diagnosis.x11_state == "ok"
+        assert diagnosis.running_request is not None
+        assert diagnosis.hint == "operation_in_progress"
+    finally:
+        x11_client.close()
+        client.close()
+        if worker is not None:
+            worker.join(timeout=2.0)
         agent._cleanup()
         ciw.stop()
     assert errors
@@ -313,6 +373,7 @@ def test_agent_diagnose_bypasses_blocked_namespace_op(
     errors: list[BaseException] = []
     try:
         instance = client.instance("AAAA0001")
+        x11 = client.x11("AAAA0001")
 
         def slow_op() -> None:
             try:
@@ -329,7 +390,7 @@ def test_agent_diagnose_bypasses_blocked_namespace_op(
             time.sleep(0.01)
 
         started = time.monotonic()
-        diagnosis = instance.diagnose(timeout=2.0)
+        diagnosis = x11.diagnose(timeout=2.0)
         elapsed = time.monotonic() - started
         assert elapsed < 0.5
         assert diagnosis.x11_state == "ok"
@@ -354,8 +415,8 @@ def test_agent_diagnose_without_display_returns_unavailable(
     agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
     client = Client.local(runtime=tmp_path)
     try:
-        instance = client.instance("AAAA0001")
-        diagnosis = instance.diagnose(timeout=2.0)
+        x11 = client.x11("AAAA0001")
+        diagnosis = x11.diagnose(timeout=2.0)
         assert diagnosis.x11_state == "unavailable"
         assert diagnosis.display is None
         assert diagnosis.x11_error is not None
@@ -365,7 +426,7 @@ def test_agent_diagnose_without_display_returns_unavailable(
         assert diagnosis.focused_window_id is None
         assert backend.snapshot_calls == 0
         with pytest.raises(X11Unavailable):
-            instance.screenshot(scope="screen", timeout=2.0)
+            x11.screenshot(scope="screen", timeout=2.0)
         assert backend.snapshot_calls == 0
     finally:
         client.close()
@@ -397,8 +458,8 @@ def test_agent_screenshot_crops_and_encodes_png(
     agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
     client = Client.local(runtime=tmp_path)
     try:
-        instance = client.instance("AAAA0001")
-        shot = instance.screenshot(
+        x11 = client.x11("AAAA0001")
+        shot = x11.screenshot(
             scope="content",
             margin=2,
             include_cursor=False,
@@ -464,13 +525,13 @@ def test_agent_screenshot_selection_scope_and_ownership_errors(
     agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
     client = Client.local(runtime=tmp_path)
     try:
-        instance = client.instance("AAAA0001")
-        default_shot = instance.screenshot(include_cursor=False, timeout=2.0)
+        x11 = client.x11("AAAA0001")
+        default_shot = x11.screenshot(include_cursor=False, timeout=2.0)
         assert default_shot.window_id == 0x2E00009
         assert default_shot.frame_window_id == 0xDC0002
         assert default_shot.capture_rect == (48, 38, 24, 14)
 
-        content = instance.screenshot(
+        content = x11.screenshot(
             scope="content",
             window_id=0x2E00008,
             include_cursor=False,
@@ -480,7 +541,7 @@ def test_agent_screenshot_selection_scope_and_ownership_errors(
         assert content.capture_rect == (20, 20, 30, 20)
         assert content.client_rect == (20, 20, 30, 20)
 
-        screen = instance.screenshot(
+        screen = x11.screenshot(
             scope="screen",
             include_cursor=False,
             timeout=2.0,
@@ -492,9 +553,9 @@ def test_agent_screenshot_selection_scope_and_ownership_errors(
         assert screen.frame_rect is None
 
         with pytest.raises(X11OwnershipMismatch):
-            instance.screenshot(window_id=0x3A00001, include_cursor=False, timeout=2.0)
+            x11.screenshot(window_id=0x3A00001, include_cursor=False, timeout=2.0)
         with pytest.raises(X11TargetGone):
-            instance.screenshot(window_id=0xDEADBEEF, include_cursor=False, timeout=2.0)
+            x11.screenshot(window_id=0xDEADBEEF, include_cursor=False, timeout=2.0)
     finally:
         client.close()
         agent._cleanup()
@@ -523,7 +584,7 @@ def test_agent_screenshot_margin_is_clipped_to_screen(
     agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
     client = Client.local(runtime=tmp_path)
     try:
-        shot = client.instance("AAAA0001").screenshot(
+        shot = client.x11("AAAA0001").screenshot(
             scope="content",
             margin=5,
             include_cursor=False,
@@ -563,9 +624,9 @@ def test_agent_screenshot_config_limits(
     agent, ciw = _start_agent(tmp_path, "AAAA0001", backend, config=config)
     client = Client.local(runtime=tmp_path)
     try:
-        instance = client.instance("AAAA0001")
+        x11 = client.x11("AAAA0001")
         with pytest.raises(error_type):
-            instance.screenshot(scope=scope, include_cursor=False, timeout=2.0)
+            x11.screenshot(scope=scope, include_cursor=False, timeout=2.0)
     finally:
         client.close()
         agent._cleanup()
@@ -592,10 +653,10 @@ def test_agent_screenshot_disabled_still_allows_diagnose(
     )
     client = Client.local(runtime=tmp_path)
     try:
-        instance = client.instance("AAAA0001")
-        assert instance.diagnose(timeout=2.0).x11_state == "ok"
+        x11 = client.x11("AAAA0001")
+        assert x11.diagnose(timeout=2.0).x11_state == "ok"
         with pytest.raises(X11Disabled):
-            instance.screenshot(include_cursor=False, timeout=2.0)
+            x11.screenshot(include_cursor=False, timeout=2.0)
     finally:
         client.close()
         agent._cleanup()
@@ -630,8 +691,8 @@ def test_agent_screenshot_cursor_composition(
     agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
     client = Client.local(runtime=tmp_path)
     try:
-        instance = client.instance("AAAA0001")
-        with_cursor = instance.screenshot(include_cursor=True, timeout=2.0)
+        x11 = client.x11("AAAA0001")
+        with_cursor = x11.screenshot(include_cursor=True, timeout=2.0)
         assert with_cursor.cursor_position == (5, 5)
         _, _, rgb = _decode_png_rgb(with_cursor.png)
         opaque = (4 * 10 + 4) * 3
@@ -639,7 +700,7 @@ def test_agent_screenshot_cursor_composition(
         assert rgb[opaque : opaque + 3] == bytes((200, 100, 50))
         assert rgb[blended : blended + 3] == bytes((105, 60, 40))
 
-        without_cursor = instance.screenshot(include_cursor=False, timeout=2.0)
+        without_cursor = x11.screenshot(include_cursor=False, timeout=2.0)
         assert without_cursor.cursor_position is None
         _, _, plain = _decode_png_rgb(without_cursor.png)
         assert plain[opaque : opaque + 3] == bytes((10, 20, 30))
@@ -663,7 +724,7 @@ def test_agent_diagnose_reports_x11_error_without_failing(
     agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
     client = Client.local(runtime=tmp_path)
     try:
-        diagnosis = client.instance("AAAA0001").diagnose(timeout=2.0)
+        diagnosis = client.x11("AAAA0001").diagnose(timeout=2.0)
         assert diagnosis.x11_state == "error"
         assert diagnosis.x11_error is not None
         assert "boom" in diagnosis.x11_error
@@ -704,13 +765,13 @@ def test_agent_screenshot_queue_full_returns_x11_busy(
     results: list[object] = []
     errors: list[BaseException] = []
     try:
-        instance = client.instance("AAAA0001")
+        x11 = client.x11("AAAA0001")
         barrier = threading.Barrier(10)
 
         def capture() -> None:
             barrier.wait()
             try:
-                results.append(instance.screenshot(include_cursor=False, timeout=4.0))
+                results.append(x11.screenshot(include_cursor=False, timeout=4.0))
             except BaseException as exc:  # noqa: BLE001 - test thread returns real failures
                 errors.append(exc)
 

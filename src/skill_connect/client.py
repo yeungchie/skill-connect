@@ -43,6 +43,7 @@ _FILE_IO_TIMEOUT = 60.0
 if TYPE_CHECKING:
     from .local_client import LocalClient
     from .remote_client import RemoteClient
+    from .x11 import X11Session
 
 
 class Client:
@@ -1152,7 +1153,15 @@ class Client:
             session._client = self
         return tuple(sessions)
 
-    def instance(self, code: str | None = None, *, label: str | None = None) -> Instance:
+    def instance(
+        self,
+        code: str | None = None,
+        *,
+        label: str | None = None,
+        lazy_init: bool = False,
+    ) -> Instance:
+        if not isinstance(lazy_init, bool):
+            raise TypeError("lazy_init must be a boolean")
         if code is None and label is None:
             raise TypeError("instance() needs code or label")
 
@@ -1170,10 +1179,12 @@ class Client:
                 if len(matches) > 1:
                     raise AmbiguousInstance(f"{len(matches)} instances share code {key!r}")
                 if existing is not None and not existing._closed:
+                    if not lazy_init:
+                        existing._initialize()
                     return existing
                 # 先确认 code 真实存在，再检查单活跃实例限制。
                 self._reject_other_active(key)
-                return self._bind_session(matches[0])
+                return self._bind_session(matches[0], lazy_init=lazy_init)
 
             sessions = self.sessions
             matches = [item for item in sessions if item.label == label]
@@ -1186,9 +1197,41 @@ class Client:
             session = matches[0]
             existing = self._active.get(session.code)
             if existing is not None and not existing._closed:
+                if not lazy_init:
+                    existing._initialize()
                 return existing
             self._reject_other_active(session.code)
-            return self._bind_session(session)
+            return self._bind_session(session, lazy_init=lazy_init)
+
+    def x11(self, code: str | None = None, *, label: str | None = None) -> X11Session:
+        """返回指定实例的 X11 旁路句柄；不创建 Instance，也不占用活跃实例名额。"""
+
+        if code is None and label is None:
+            raise TypeError("x11() needs code or label")
+        from .x11 import X11Session
+
+        with self._bind_lock:
+            if self._closed:
+                raise ClientClosed("client is closed")
+            sessions = self.sessions
+            if code is not None:
+                key = normalize_code(code)
+                matches = [item for item in sessions if item.code == key]
+                if not matches:
+                    raise InstanceNotFound(f"no live instance matched code {code!r}")
+                if len(matches) > 1:
+                    raise AmbiguousInstance(f"{len(matches)} instances share code {key!r}")
+                session = matches[0]
+            else:
+                matches = [item for item in sessions if item.label == label]
+                if not matches:
+                    raise InstanceNotFound(f"no live instance matched label {label!r}")
+                if len(matches) > 1:
+                    raise AmbiguousInstance(
+                        f"{len(matches)} instances share label {label!r}; use the code"
+                    )
+                session = matches[0]
+            return X11Session(self, session.code, label=session.label)
 
     def headless(
         self,
@@ -1231,11 +1274,12 @@ class Client:
             f"client already has active instance {active.code!r}; close it before binding {code!r}"
         )
 
-    def _bind_session(self, session: SessionInfo) -> Instance:
+    def _bind_session(self, session: SessionInfo, *, lazy_init: bool = False) -> Instance:
         instance = Instance(self, session.code, label=session.label)
         try:
-            # 首次创建实例就取得 IL 官方函数名，后续补全只在本地过滤。
-            instance._load_official_functions()
+            # 默认在绑定阶段完成初始化；lazy_init=True 时留给首次使用按需完成。
+            if not lazy_init:
+                instance._initialize()
         except BaseException:
             instance.close()
             raise

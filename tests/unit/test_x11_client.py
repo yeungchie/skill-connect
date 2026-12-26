@@ -8,9 +8,15 @@ from typing import Any
 import pytest
 from fakes.routed import RoutedReplies
 
-from skill_connect import Client, Diagnosis, Screenshot, protocol
-from skill_connect import instance as instance_module
-from skill_connect.errors import ProtocolError, SessionGone, X11Timeout
+from skill_connect import Client, Diagnosis, Screenshot, X11Session, protocol
+from skill_connect import x11 as x11_module
+from skill_connect.errors import (
+    AmbiguousInstance,
+    InstanceNotFound,
+    ProtocolError,
+    SessionGone,
+    X11Timeout,
+)
 
 
 class SidebandTransport:
@@ -202,6 +208,9 @@ def test_diagnose_bypasses_blocked_instance_lock() -> None:
     transport = SidebandTransport()
     client = Client._for_transport(transport)
     instance = client.instance("AAAA0001")
+    x11 = client.x11("AAAA0001")
+    assert isinstance(x11, X11Session)
+    assert client.active_instances == (instance,)
     exec_errors: list[BaseException] = []
 
     def blocked_exec() -> None:
@@ -217,7 +226,7 @@ def test_diagnose_bypasses_blocked_instance_lock() -> None:
         timer = threading.Timer(1.0, transport.release_exec.set)
         timer.start()
         started = time.monotonic()
-        diagnosis = instance.diagnose(timeout=2.0)
+        diagnosis = x11.diagnose(timeout=2.0)
         elapsed = time.monotonic() - started
         timer.cancel()
         transport.release_exec.set()
@@ -261,9 +270,9 @@ def test_old_agent_unsupported_diagnose_maps_to_x11_unavailable() -> None:
     )
     client = Client._for_transport(transport)
     try:
-        instance = client.instance("AAAA0001")
+        x11 = client.x11("AAAA0001")
         with pytest.raises(X11Unavailable, match="restart"):
-            instance.diagnose()
+            x11.diagnose()
     finally:
         client.close()
 
@@ -305,7 +314,7 @@ def test_diagnosis_maps_window_fields() -> None:
     )
     client = Client._for_transport(transport)
     try:
-        diagnosis = client.instance("AAAA0001").diagnose()
+        diagnosis = client.x11("AAAA0001").diagnose()
         assert len(diagnosis.windows) == 1
         window = diagnosis.windows[0]
         assert window.window_id == 0x2E001D3
@@ -328,28 +337,28 @@ def test_diagnosis_maps_window_fields() -> None:
 
 
 def test_diagnose_timeout_maps_to_x11_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(instance_module, "_SIDEBAND_RESPONSE_GRACE", 0.05, raising=False)
+    monkeypatch.setattr(x11_module, "_SIDEBAND_RESPONSE_GRACE", 0.05, raising=False)
     transport = SidebandTransport(silent_diagnose=True)
     client = Client._for_transport(transport)
     try:
-        instance = client.instance("AAAA0001")
+        x11 = client.x11("AAAA0001")
         started = time.monotonic()
         with pytest.raises(X11Timeout):
-            instance.diagnose(timeout=0.05)
+            x11.diagnose(timeout=0.05)
         assert time.monotonic() - started < 0.4
     finally:
         client.close()
 
 
-def test_instance_close_wakes_waiting_diagnose() -> None:
+def test_x11_session_close_wakes_waiting_diagnose() -> None:
     transport = SidebandTransport(silent_diagnose=True)
     client = Client._for_transport(transport)
-    instance = client.instance("AAAA0001")
+    x11 = client.x11("AAAA0001")
     errors: list[BaseException] = []
 
     def wait_diagnose() -> None:
         try:
-            instance.diagnose(timeout=5.0)
+            x11.diagnose(timeout=5.0)
         except BaseException as exc:  # noqa: BLE001 - test thread must return real failures
             errors.append(exc)
 
@@ -358,7 +367,7 @@ def test_instance_close_wakes_waiting_diagnose() -> None:
     try:
         assert transport.diagnose_started.wait(2.0)
         started = time.monotonic()
-        instance.close()
+        x11.close()
         worker.join(1.0)
         assert worker.is_alive() is False
         assert time.monotonic() - started < 0.5
@@ -373,9 +382,9 @@ def test_diagnose_rejects_invalid_timeout(value: Any) -> None:
     transport = SidebandTransport()
     client = Client._for_transport(transport)
     try:
-        instance = client.instance("AAAA0001")
+        x11 = client.x11("AAAA0001")
         with pytest.raises((TypeError, ValueError)):
-            instance.diagnose(timeout=value)
+            x11.diagnose(timeout=value)
     finally:
         client.close()
 
@@ -385,8 +394,8 @@ def test_screenshot_assembles_binary_chunks_and_saves(tmp_path) -> None:
     client = Client._for_transport(transport)
     target = tmp_path / "shot.png"
     try:
-        instance = client.instance("AAAA0001")
-        shot = instance.screenshot(
+        x11 = client.x11("AAAA0001")
+        shot = x11.screenshot(
             scope="window",
             window_id=0x2E001D3,
             margin=4,
@@ -440,10 +449,10 @@ def test_screenshot_validates_arguments_before_sending(
     transport = SidebandTransport()
     client = Client._for_transport(transport)
     try:
-        instance = client.instance("AAAA0001")
+        x11 = client.x11("AAAA0001")
         before = len(transport.sent)
         with pytest.raises(error_type):
-            instance.screenshot(**kwargs)
+            x11.screenshot(**kwargs)
         assert len(transport.sent) == before
     finally:
         client.close()
@@ -464,9 +473,9 @@ def test_screenshot_rejects_corrupt_stream(
     transport = SidebandTransport(screenshot_fault=fault)
     client = Client._for_transport(transport)
     try:
-        instance = client.instance("AAAA0001")
+        x11 = client.x11("AAAA0001")
         with pytest.raises(error_type):
-            instance.screenshot(timeout=1.0)
+            x11.screenshot(timeout=1.0)
     finally:
         client.close()
 
@@ -477,9 +486,9 @@ def test_screenshot_error_mid_stream_maps_to_x11_capture_failed() -> None:
     transport = SidebandTransport(screenshot_fault="error_mid")
     client = Client._for_transport(transport)
     try:
-        instance = client.instance("AAAA0001")
+        x11 = client.x11("AAAA0001")
         with pytest.raises(X11CaptureFailed):
-            instance.screenshot(timeout=1.0)
+            x11.screenshot(timeout=1.0)
     finally:
         client.close()
 
@@ -509,10 +518,98 @@ def test_x11_error_codes_map_to_typed_exceptions(code: str, error_name: str) -> 
     )
     client = Client._for_transport(transport)
     try:
-        instance = client.instance("AAAA0001")
+        x11 = client.x11("AAAA0001")
         expected = getattr(errors, error_name)
         with pytest.raises(expected) as caught:
-            instance.diagnose()
+            x11.diagnose()
         assert caught.value.code == code
+    finally:
+        client.close()
+
+
+def test_client_x11_does_not_trigger_official_functions_or_bind_instance() -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        assert isinstance(x11, X11Session)
+        diagnosis = x11.diagnose(timeout=2.0)
+        assert diagnosis.x11_state == "ok"
+        assert not any(message.get("type") == protocol.OP for message in transport.sent)
+        assert client.active_instances == ()
+    finally:
+        client.close()
+
+
+def test_client_x11_does_not_take_remote_active_instance_slot() -> None:
+    transport = SidebandTransport()
+    transport.sessions = [
+        {"instance_id": "AAAA0001", "label": "main#1"},
+        {"instance_id": "BBBB0002", "label": "main#2"},
+    ]
+    client = Client._for_transport(transport)
+    try:
+        active = client.instance("AAAA0001")
+        op_count = sum(
+            message.get("type") == protocol.OP and message.get("op") == "official_functions"
+            for message in transport.sent
+        )
+        assert op_count == 1
+
+        x11 = client.x11("BBBB0002")
+        assert x11.code == "BBBB0002"
+        assert x11.label == "main#2"
+        assert client.active_instances == (active,)
+        assert (
+            sum(
+                message.get("type") == protocol.OP and message.get("op") == "official_functions"
+                for message in transport.sent
+            )
+            == 1
+        )
+
+        diagnosis = x11.diagnose(timeout=2.0)
+        assert diagnosis.x11_state == "ok"
+        requests = [
+            message for message in transport.sent if message.get("type") == protocol.X11_DIAGNOSE
+        ]
+        assert requests[-1]["instance"] == "BBBB-0002"
+        assert client.active_instances == (active,)
+    finally:
+        client.close()
+
+
+def test_client_x11_resolves_label_and_rejects_invalid_targets() -> None:
+    transport = SidebandTransport()
+    transport.sessions = [
+        {"instance_id": "AAAA0001", "label": "same"},
+        {"instance_id": "BBBB0002", "label": "same"},
+        {"instance_id": "CCCC0003", "label": "other"},
+    ]
+    client = Client._for_transport(transport)
+    try:
+        by_code = client.x11("CCCC-0003")
+        assert by_code.code == "CCCC0003"
+        assert by_code.label == "other"
+        by_label = client.x11(label="other")
+        assert by_label.code == "CCCC0003"
+        with pytest.raises(AmbiguousInstance):
+            client.x11(label="same")
+        with pytest.raises(InstanceNotFound):
+            client.x11("DEAD0000")
+        with pytest.raises(TypeError, match="x11\\(\\) needs code or label"):
+            client.x11()
+    finally:
+        client.close()
+
+
+def test_x11_session_context_manager_closes() -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        with client.x11("AAAA0001") as x11:
+            assert isinstance(x11, X11Session)
+        with pytest.raises(SessionGone, match="X11 session is closed"):
+            x11.diagnose()
     finally:
         client.close()

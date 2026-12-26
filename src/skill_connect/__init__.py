@@ -26,6 +26,7 @@ if TYPE_CHECKING:
         SkillTable,
         Symbol,
     )
+    from .x11 import X11Session
 
 __version__ = "0.1.0"
 
@@ -50,6 +51,7 @@ __all__ = [
     "SkillTable",
     "Symbol",
     "WindowInfo",
+    "X11Session",
 ]
 
 
@@ -72,6 +74,7 @@ _LAZY_EXPORTS = {
     "SkillTable": ".values",
     "Symbol": ".values",
     "WindowInfo": ".diagnostics",
+    "X11Session": ".x11",
 }
 
 
