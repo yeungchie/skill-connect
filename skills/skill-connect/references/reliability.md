@@ -1,0 +1,83 @@
+# 可靠性、队列与生命周期
+
+## 队列与忙闲
+
+- 每个 CIW 串行执行 SKILL 请求；同一 `Instance` 的公开请求在客户端也会串行化。
+- Agent 维护请求队列，上限 256；超过后新请求快速返回 `busy`。
+- `inst.exec()` 的 `queue=True`（默认）会等待队列；`queue=False` 在队列非空或已有请求运行时立即返回 `busy`，且不会把请求留在队列里。
+- `inst.busy(timeout=1.0)` 返回 `BusyStatus(state, queue_depth, running_request, waited_ms)`：
+  - 本地队列非空或已有运行请求 → `busy`；
+  - 队列为空且向 CIW 发 `PING` 在 1 秒内收到 `PONG` → `idle`；
+  - 队列为空但 CIW 未在 1 秒内响应 → `unknown`。
+- `busy()` 没有后台周期探针；`unknown` 只说明 CIW 当前没回应，不等于进程已死。Virtuoso 卡在模态对话框、死锁或超长操作时仍可能保持进程存活，此时只能得到 `timeout` / `uncertain`。
+
+## 超时与不确定结果
+
+- `timeout` 是端到端 deadline，包含排队等待时间。处理结果时先看 `status` 与 `executed`，不要只看异常类：
+  - `timeout` 且 `executed=False`：deadline 前尚未执行，明确未执行；用户确认仍要执行时可显式重发。
+  - `uncertain`（通常 `executed=True`）：请求已投递给 CIW，但 deadline 内未收到最终结果；必须视为“可能已执行”，绝不自动重试。
+  - 执行后返回 `error` 且 `executed=True`：代码已经运行并报错，也可能已有部分副作用；不要自动重跑。
+- `uncertain` 后的处理闭环：
+  1. 调用 `inst.query(request_id)` 查询同一请求的迟到回执（不阻塞、不重放）；
+  2. 若仍是 `uncertain`，间隔数秒后再查，设置有限次数和截止时间；
+  3. 收到最终 `ok` / `error` 回执后按该结果处理；超过回执保留时间或 `query` 返回 `RECEIPT_NOT_FOUND` 仍未知时，把 `request_id` 和未决状态报告给用户，不要盲重重发。
+- `Result` 中重点看 `status`、`executed`、`retryable`、`request_id`。`retryable` 只是信息，不构成自动重试的许可。`UncertainError` 带 `request_id`；`SkillTimeout` 没有可查的迟到结果（未执行）。
+- `inst.query(request_id)` 只读已有回执；Agent 只在内存中保留最近回执：约 10 分钟、每实例最多 100 条，Agent 重启即丢失。
+- 当前没有阻塞式 `wait` 接口，也没有取消已投递给 CIW 的在途请求的能力；客户端断开只能取消尚未被 Worker 取出的排队请求。
+- 分块传输的大结果只发送一次；完成后 `query()` 的回执带 `chunked=True` 且 `value=None`，不会重放内容。
+
+一个有限次查询的示例：
+
+```python
+import time
+
+request_id = result.request_id
+receipt = inst.query(request_id)
+for _ in range(10):
+    if receipt.status != "uncertain":
+        break
+    time.sleep(2.0)
+    receipt = inst.query(request_id)
+```
+
+## 连接与断线
+
+- 远程 `Client` 构造时不建立 SSH；首次 `sessions`、`instance()` 或其他远程操作时懒建连，并发首次访问只建立一条 SSH。
+- `client.check_connection(timeout=10.0)`：未连接时建连、握手并做一次 `LIST`；已连接时复用现有连接做一次 `LIST`。成功后连接保留。
+  - 首次建连失败会关闭临时 transport，之后仍可重试；
+  - 已有连接因传输断开而校验失败会使 `Client` 失效（后续抛 `ClientClosed`）；
+  - `LIST` 超时只抛本次 `TransportError`，不关闭已有连接；
+  - 不自动重连。
+- 远程 `Client` 只有一条 SSH/Bridge/session，同时最多绑定一个活跃 `Instance`。绑定其他实例前先 `inst.close()`（发送 `DETACH`，丢弃该 AgentLink，不关闭 SSH）；需要多个并发远程实例时创建多个 `Client`。
+- 本地 `Client` 按实例建立独立本地 socket，可同时绑定多个实例；关闭一个实例只关闭它的 socket。
+- 整个会话断开：`SessionGone` / 传输异常；已在途请求可能失败。断线、`SESSION_GONE` 或 `INSTANCE_GONE` 后不能续传游标或引用，重新执行需重新获取。
+- 单个实例在回包前消失：Bridge 为该实例未完成请求补 `INSTANCE_GONE`；`exec()` 在 `Result` 中返回错误码，结构化访问器直接抛 `InstanceGone`；不会自动重绑或重试。
+- 引用、传输游标和大参数访问权限属于会话，不跨 Bridge/会话续用。
+
+## 生命周期与清理
+
+- `Instance.close()`：解除客户端与该实例的绑定并关闭该实例数据连接；不向 CIW 发送退出请求，不杀进程，也不关闭整个远程 SSH。退出 `with inst:` 等同于 `close()`。
+- `Instance.exit(timeout=30.0)`：请求 CIW 优雅退出；会把 EXIT 排入与 `EXEC`/`OP` 相同的队列，等待 CIW 进程确实消失后才返回；成功后实例自动关闭并从 `active_instances` 摘除；重复调用幂等。
+  - 等待超时抛 `SkillTimeout`，实例仍保留原绑定；如果 EXIT 还在队列中，超时后不会执行；
+  - 实例已失联抛 `InstanceGone`；`close()` 后调用抛 `SessionGone`；
+  - 仅在用户明确要求退出 CIW 时调用，不能用它做清理或探测。
+- `Client.close()` / 退出 `with client:`：关闭客户端拥有的传输；远程会使在途请求以 `SessionGone` 失败；同时清理本 Client 启动且尚未退出的无头实例。
+- 活引用由客户端对象生命周期管理：GC 时批量发送释放；`release()` / `with` 可立即释放；正常 `BYE` 发送 `RELEASE_SESSION` 一次性释放该会话全部引用。
+- 引用不设 TTL 与数量上限；`ycSkillConnect::Stop()` 或 Agent 异常退出后，CIW 侧清空所有会话引用、传输和大参数，再次 `Start()` 从空开始。
+- 同一远程 Client 上 `sessions` / `instance()` 可以与在途 `exec` 并发；同一 `Instance` 内请求串行；并发 `close()` 会让同实例的在途请求以 `SessionGone` 结束。
+
+## 无头实例
+
+- `client.headless(command=None, ...)` 通过命令模板启动无头 Virtuoso/CIW；`command` 省略时取 profile 的 `headless_command`。
+- 模板由服务端 `/bin/sh -c` 执行，必须把 `{script}` 作为独立 shell 参数（会被替换为固定 `headless.il` 路径）；模板必须让 CIW 进程在前台运行到退出。需要环境模块、登录环境或内部 wrapper 时要写进模板或 wrapper；不会自动读取 `.bashrc` / `.cshrc`。
+- `headless.il` 按需加载服务端 `load.il`：`virtuoso -nograph` 等经 `.cdsinit` 已加载时直接复用；`dbAccess -load` 不读 `.cdsinit`，会自动加载。
+- `startup_timeout` 只限制从启动到就绪的时间；启动超时或进程提前退出抛 `SkillConnectError`，错误包含 stdout/stderr 日志路径和尾部。
+- 返回普通 `Instance`；退出 `with` 自动 `inst.exit()`；`Client.close()` 也会清理自己启动且尚未退出的无头进程。启动失败保留日志，正常退出后清理日志。
+- `cwd` 指定启动进程的工作目录；`code` 省略时客户端生成 8 位 code；`label`、`runtime`、`log_dir`、`log_level`、`log_max_bytes`、`log_code` 透传启动参数。
+
+## 服务端命令与文件
+
+- `Client.run()` 不经过 Agent/CIW 队列；远程模式复用现有 SSH/Bridge，在服务端独立子进程与独立进程组执行。每次调用不保留状态（`cd`、环境变量不会跨调用保留）。
+- `Client.run()` 输出完整返回并占用等量内存；不提供流式输出、交互式 TTY、本地文件对象重定向。服务端退出后由命令主动留在后台的孙进程不属于本次结果；超时、Bridge 断开或 `Client.close()` 会终止对应进程组。
+- `Client.open()` 由 Bridge 文件服务处理，不经过 Agent/CIW 队列；`Instance.open()` 的相对路径需要先向 CIW 查询 `getWorkingDir()`。远程文件对象每次读写按二进制数据帧传输，缺少 `fileno()`；`isatty()` 返回 `False`。
+- `Client.run()` / `Client.open()` 可在一个 Client 上跨多个线程并发调用（不同请求独立路由）；`Client.run()` 的多个调用之间没有共享状态。
