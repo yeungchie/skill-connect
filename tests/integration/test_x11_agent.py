@@ -61,6 +61,7 @@ class FakeX11Backend:
         self.snapshot_calls = 0
         self.solid_rgb = solid_rgb
         self.cursor_image = cursor_image
+        self.available_keys: tuple[str, ...] = ("Escape", "Tab", "Return", "a")
 
     def snapshot(self) -> X11Snapshot:
         self.snapshot_calls += 1
@@ -87,6 +88,9 @@ class FakeX11Backend:
 
     def request_close(self, window_id: int) -> None:
         self.close_requests.append(window_id)
+
+    def keymap(self) -> tuple[str, ...]:
+        return self.available_keys
 
     def close(self) -> None:
         self.closed = True
@@ -447,6 +451,63 @@ def test_agent_diagnose_without_display_returns_unavailable(
         with pytest.raises(X11Unavailable):
             x11.screenshot(scope="screen", timeout=2.0)
         assert backend.snapshot_calls == 0
+    finally:
+        client.close()
+        agent._cleanup()
+        ciw.stop()
+
+
+def test_client_x11_keys_while_ciw_blocked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":99")
+    backend = FakeX11Backend(_action_snapshot(os.getpid()))
+    backend.available_keys = ("Escape", "Tab", "Return", "Left", "a")
+    agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
+    client = Client.local(runtime=tmp_path)
+    errors: list[BaseException] = []
+    worker: threading.Thread | None = None
+    try:
+        instance = client.instance("AAAA0001")
+        x11 = client.x11("AAAA0001")
+
+        def hang_exec() -> None:
+            try:
+                instance.exec("hang", timeout=5.0)
+            except BaseException as exc:  # noqa: BLE001 - test thread reports failure
+                errors.append(exc)
+
+        worker = threading.Thread(target=hang_exec, daemon=True)
+        worker.start()
+        deadline = time.monotonic() + 2.0
+        while not ciw.pending and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert ciw.pending
+        started = time.monotonic()
+        assert x11.keys(timeout=2.0) == ("Escape", "Tab", "Return", "Left", "a")
+        assert time.monotonic() - started < 0.5
+        assert not any(line.startswith("PING") for line in ciw.lines)
+    finally:
+        client.close()
+        if worker is not None:
+            worker.join(timeout=2.0)
+        agent._cleanup()
+        ciw.stop()
+    assert errors
+
+
+def test_client_x11_keys_without_display_returns_unavailable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DISPLAY", raising=False)
+    backend = FakeX11Backend(_action_snapshot(os.getpid()))
+    agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
+    client = Client.local(runtime=tmp_path)
+    try:
+        with pytest.raises(X11Unavailable):
+            client.x11("AAAA0001").keys(timeout=2.0)
     finally:
         client.close()
         agent._cleanup()
@@ -1196,6 +1257,49 @@ def test_client_x11_click_while_ciw_blocked(
         agent._cleanup()
         ciw.stop()
     assert errors
+
+
+def test_submit_job_blocks_while_x11_action_runs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":99")
+    backend = FakeX11Backend(_action_snapshot(os.getpid()))
+    agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
+    client = Client.local(runtime=tmp_path)
+    try:
+        instance = client.instance("AAAA0001")
+        x11 = client.x11("AAAA0001")
+
+        def script():
+            first = instance.exec("hang")
+            second = instance.exec("5 + 6")
+            return first.value, second.value
+
+        job = client.submit(script)
+        deadline = time.monotonic() + 2.0
+        while not ciw.pending and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert ciw.pending
+        assert job.wait(0) is False
+
+        dialog = x11.diagnose(timeout=2.0).windows[0]
+        x11.click(
+            dialog.window_id,
+            25,
+            30,
+            expect_fingerprint=dialog.fingerprint,
+            timeout=2.0,
+        )
+        assert backend.clicks == [(25, 30, "left")]
+
+        request_id = next(iter(ciw.pending))
+        ciw.respond_late(request_id, 42)
+        assert job.result(timeout=2.0) == (42, 11)
+    finally:
+        client.close()
+        agent._cleanup()
+        ciw.stop()
 
 
 def test_client_x11_click_while_namespace_op_blocked(

@@ -520,7 +520,12 @@ class X11Service:
             target = self._diagnose_queue
         elif kind == protocol.X11_SCREENSHOT:
             target = self._screenshot_queue
-        elif kind in {protocol.X11_CLICK, protocol.X11_KEY, protocol.X11_CLOSE_WINDOW}:
+        elif kind in {
+            protocol.X11_KEYMAP,
+            protocol.X11_CLICK,
+            protocol.X11_KEY,
+            protocol.X11_CLOSE_WINDOW,
+        }:
             target = self._action_queue
         else:
             session.send(
@@ -579,6 +584,8 @@ class X11Service:
             try:
                 if task.kind == protocol.X11_DIAGNOSE:
                     self._run_diagnose(task)
+                elif task.kind == protocol.X11_KEYMAP:
+                    self._run_keymap(task)
                 elif task.kind == protocol.X11_SCREENSHOT:
                     self._run_screenshot(task)
                 else:
@@ -593,7 +600,11 @@ class X11Service:
                             protocol.X11_KEY,
                             protocol.X11_CLOSE_WINDOW,
                         }
-                        else "X11_CAPTURE_FAILED"
+                        else (
+                            "X11_UNAVAILABLE"
+                            if task.kind == protocol.X11_KEYMAP
+                            else "X11_CAPTURE_FAILED"
+                        )
                     )
                     with contextlib.suppress(Exception):
                         task.session.send(
@@ -704,6 +715,66 @@ class X11Service:
             },
         }
         self._send(task, frame)
+
+    def _run_keymap(self, task: _Task) -> None:
+        if time.monotonic() > task.deadline:
+            self._send(
+                task,
+                _error_frame(
+                    task.request_id,
+                    "X11_TIMEOUT",
+                    "X11 keymap query timed out",
+                    retryable=True,
+                ),
+            )
+            return
+        try:
+            backend = self._ensure_backend("_action_backend")
+            keys = backend.keymap()
+        except X11Error as exc:
+            if not isinstance(exc, (X11Unavailable, X11Disabled)):
+                self._reset_backend("_action_backend")
+            self._send(
+                task,
+                _error_frame(
+                    task.request_id,
+                    exc.code,
+                    str(exc),
+                    retryable=bool(exc.retryable),
+                ),
+            )
+            return
+        except Exception as exc:  # noqa: BLE001 - report keymap query failure to client
+            self._reset_backend("_action_backend")
+            self._send(
+                task,
+                _error_frame(
+                    task.request_id,
+                    "X11_UNAVAILABLE",
+                    f"{type(exc).__name__}: {exc}",
+                ),
+            )
+            return
+        if time.monotonic() > task.deadline:
+            self._send(
+                task,
+                _error_frame(
+                    task.request_id,
+                    "X11_TIMEOUT",
+                    "X11 keymap query timed out",
+                    retryable=True,
+                ),
+            )
+            return
+        self._send(
+            task,
+            {
+                "type": protocol.RES_DATA,
+                "request_id": task.request_id,
+                "status": protocol.STATUS_OK,
+                "value": list(keys),
+            },
+        )
 
     def _run_screenshot(self, task: _Task) -> None:
         if time.monotonic() > task.deadline:
@@ -1542,7 +1613,7 @@ class XlibBackend:
             keysym = XK.string_to_keysym(name)
             if not keysym:
                 raise X11ActionFailed(f"unknown X11 keysym: {name!r}")
-            keycode = self._display.keysym_to_keycode(keysym)
+            keycode = self._keycode_for_keysym(keysym)
             if not keycode:
                 raise X11ActionFailed(f"no keycode for X11 keysym: {name!r}")
             xtest.fake_input(self._display, self._X.KeyPress, keycode)
@@ -1553,6 +1624,50 @@ class XlibBackend:
             raise
         except Exception as exc:  # noqa: BLE001 - Xlib transport errors
             raise X11ActionFailed(f"XTest key failed: {exc}") from exc
+
+    def keymap(self) -> tuple[str, ...]:
+        """Return keysym names mapped at the base level of the current keymap."""
+
+        try:
+            from Xlib import XK
+
+            names_by_keysym: dict[int, str] = {}
+            for attr, value in vars(XK).items():
+                if attr.startswith("XK_") and isinstance(value, int):
+                    names_by_keysym.setdefault(value, attr[3:])
+            _first, mapping = self._keyboard_mapping()
+            names: set[str] = set()
+            for syms in mapping:
+                if not syms:
+                    continue
+                keysym = int(syms[0])
+                if not keysym:
+                    continue
+                name = names_by_keysym.get(keysym)
+                if name is not None:
+                    names.add(name)
+        except Exception as exc:  # noqa: BLE001 - optional dependency / Xlib transport
+            raise X11Unavailable(f"cannot read X11 keyboard mapping: {exc}") from exc
+        return tuple(sorted(names))
+
+    def _keyboard_mapping(self) -> tuple[int, list[Any]]:
+        info = self._display.display.info
+        first = int(info.min_keycode)
+        count = int(info.max_keycode) - first + 1
+        mapping = self._display.get_keyboard_mapping(first, count)
+        return first, list(mapping)
+
+    def _keycode_for_keysym(self, keysym: int) -> int:
+        first, mapping = self._keyboard_mapping()
+        best: tuple[int, int] | None = None
+        for offset, syms in enumerate(mapping):
+            for index, sym in enumerate(syms):
+                if int(sym) != keysym:
+                    continue
+                candidate = (index, first + offset)
+                if best is None or candidate < best:
+                    best = candidate
+        return 0 if best is None else best[1]
 
     def request_close(self, window_id: int) -> None:
         try:

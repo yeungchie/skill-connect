@@ -1761,6 +1761,7 @@ class Agent:
         if kind in {
             protocol.X11_DIAGNOSE,
             protocol.X11_SCREENSHOT,
+            protocol.X11_KEYMAP,
             protocol.X11_CLICK,
             protocol.X11_KEY,
             protocol.X11_CLOSE_WINDOW,

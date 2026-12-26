@@ -71,6 +71,7 @@ class BridgeFakeAgent:
         self.port = self.server.getsockname()[1]
         self.png = b"\x89PNG\r\n\x1a\n" + b"bridge-payload" * 64
         self.actions: list[dict[str, Any]] = []
+        self.keymaps: list[dict[str, Any]] = []
         self.meta = {
             "width": 10,
             "height": 8,
@@ -138,6 +139,17 @@ class BridgeFakeAgent:
                             "request_id": request_id,
                             "status": protocol.STATUS_OK,
                             "value": None,
+                        }
+                    )
+                    continue
+                if kind == protocol.X11_KEYMAP:
+                    self.keymaps.append(message)
+                    writer.write(
+                        {
+                            "type": protocol.RES_DATA,
+                            "request_id": request_id,
+                            "status": protocol.STATUS_OK,
+                            "value": ["Escape", "Tab"],
                         }
                     )
                     continue
@@ -321,6 +333,19 @@ def test_bridge_forwards_x11_click_and_key_frames(tmp_path: Path) -> None:
         assert agent_server.actions[1]["key"] == "Escape"
         assert agent_server.actions[2]["window_id"] == 0x2E00008
         assert agent_server.actions[2]["expect_fingerprint"] == "fp"
+    finally:
+        client.close()
+        agent_server.close()
+
+
+def test_bridge_forwards_x11_keymap_query(tmp_path: Path) -> None:
+    agent_server = BridgeFakeAgent("ok")
+    transport, _ = _start_bridge(tmp_path, agent_server)
+    client = Client._for_transport(transport)
+    try:
+        assert client.x11("ABCD2345").keys(timeout=2.0) == ("Escape", "Tab")
+        assert len(agent_server.keymaps) == 1
+        assert agent_server.keymaps[0]["instance"] == "ABCD-2345"
     finally:
         client.close()
         agent_server.close()

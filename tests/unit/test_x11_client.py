@@ -39,6 +39,7 @@ class SidebandTransport:
         self.diagnose_error = diagnose_error
         self.silent_diagnose = silent_diagnose
         self.diagnose_value = diagnose_value
+        self.keymap_value: Any = ["Escape", "Tab", "Return"]
         self.screenshot_fault = screenshot_fault
         self.action_frames: list[dict[str, Any]] = []
         self.sessions = [{"instance_id": "AAAA0001", "label": "main#1"}]
@@ -191,6 +192,16 @@ class SidebandTransport:
                 }
             )
             return
+        if kind == protocol.X11_KEYMAP:
+            self.replies.deliver(
+                {
+                    "type": protocol.RES_DATA,
+                    "request_id": message.get("request_id"),
+                    "status": "ok",
+                    "value": self.keymap_value,
+                }
+            )
+            return
         if kind in {protocol.X11_CLICK, protocol.X11_KEY, protocol.X11_CLOSE_WINDOW}:
             self.action_frames.append(message)
             self.replies.deliver(
@@ -286,6 +297,28 @@ def test_old_agent_unsupported_diagnose_maps_to_x11_unavailable() -> None:
         x11 = client.x11("AAAA0001")
         with pytest.raises(X11Unavailable, match="restart"):
             x11.diagnose()
+    finally:
+        client.close()
+
+
+def test_x11_keys_returns_keymap_and_validates_arguments() -> None:
+    transport = SidebandTransport()
+    transport.keymap_value = ["Escape", "Tab", "Return", "a"]
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        assert x11.keys(timeout=2.0) == ("Escape", "Tab", "Return", "a")
+        frames = [item for item in transport.sent if item.get("type") == protocol.X11_KEYMAP]
+        assert len(frames) == 1
+        assert frames[0]["instance"] == "AAAA-0001"
+        assert frames[0]["timeout"] == 2.0
+
+        for value in (0, -1, float("nan"), float("inf"), True, "1"):
+            with pytest.raises((TypeError, ValueError)):
+                x11.keys(timeout=value)  # type: ignore[arg-type]
+        transport.keymap_value = ["Escape", 1]
+        with pytest.raises(ProtocolError, match="invalid key list"):
+            x11.keys()
     finally:
         client.close()
 

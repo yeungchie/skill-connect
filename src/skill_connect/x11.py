@@ -60,6 +60,16 @@ class X11Session:
         reply = self._sideband_request(protocol.X11_DIAGNOSE, timeout=value)
         return Diagnosis.from_wire(reply.get("value"))
 
+    def keys(self, timeout: float = 5.0) -> tuple[str, ...]:
+        """Return key names usable by ``key()`` without modifiers on the Agent."""
+
+        value = _validate_timeout(timeout)
+        reply = self._sideband_request(protocol.X11_KEYMAP, timeout=value)
+        raw = reply.get("value")
+        if not isinstance(raw, list) or any(not isinstance(item, str) or not item for item in raw):
+            raise ProtocolError("X11_KEYMAP returned invalid key list")
+        return tuple(raw)
+
     def wait_modal(self, timeout: float = 8.0) -> WindowInfo | None:
         """Poll diagnose() until a modal window appears; return None on timeout."""
 
