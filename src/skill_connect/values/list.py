@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import operator
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, Sequence
 
 from .._interfaces import InstanceLike
 from ..errors import ListIndexError, ListValueError, ProtocolError
-from ._common import DEFAULT_NAMESPACE, _finalize_release
+from ._common import (
+    DEFAULT_NAMESPACE,
+    _finalize_release,
+    _location_skill_expr,
+    _ref_skill_expr,
+)
 
-_DEFAULT_ITER_PAGE_SIZE = 1
+_AUTO_FIRST_PAGE_ITEMS = 64
+_AUTO_FIRST_PAGE_BYTES = 8 * 1024
+_AUTO_MAX_ITEMS = 8192
+_NAMESPACE_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_VARIABLE_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_?!*]*$")
 
 
 def _index_int(value: Any, message: str = "list indices must be integers") -> int:
@@ -112,8 +122,10 @@ class SkillList(Sequence[Any]):
 
     The handle keeps a ``$ref`` slot and, when read through a variable, table
     key, or element index, a location used to resolve and write back the slot.
-    Read-only derivations (slices, ``copy``, ``+``/``*``) return native Python
-    lists; every mutation goes to the remote list.
+    Read-only derivations (slices, ``to_list``, ``+``/``*``) return native outer
+    Python lists; ``to_list(deep=True)`` also materializes nested SKILL lists
+    up to the server depth limit.
+    Every mutation goes to the remote list.
     """
 
     __slots__ = (
@@ -185,6 +197,22 @@ class SkillList(Sequence[Any]):
             "repr_live": True,
         }
 
+    def __skill_expr__(self) -> str:
+        """Return a SKILL expression that resolves this live list."""
+
+        location = self._location
+        if location is not None:
+            if location.kind == "variable":
+                namespace = location.namespace or DEFAULT_NAMESPACE
+                if _NAMESPACE_PATH_RE.fullmatch(namespace) and _VARIABLE_PATH_RE.fullmatch(
+                    location.name
+                ):
+                    return f"{namespace}:::{location.name}"
+            return _location_skill_expr(location.to_wire())
+        if self._ref_id is None:
+            raise ValueError("SkillList is not a live reference")
+        return _ref_skill_expr(self._ref_id)
+
     def release(self) -> None:
         ref_id = self._ref_id
         if ref_id is None:
@@ -240,7 +268,7 @@ class SkillList(Sequence[Any]):
         return SkillListIter(self)
 
     def __reversed__(self) -> Iterator[Any]:
-        return iter(self.copy()[::-1])
+        return iter(self.to_list()[::-1])
 
     def __contains__(self, value: object) -> bool:
         return bool(self._live_op("list_contains", (value,)))
@@ -256,7 +284,12 @@ class SkillList(Sequence[Any]):
     def count(self, value: Any) -> int:
         return int(self._live_op("list_count", (value,)))
 
-    def copy(self) -> list[Any]:
+    def to_list(self, deep: bool = False) -> list[Any]:
+        """Return a native outer list; ``deep=True`` materializes nested lists."""
+        if not isinstance(deep, bool):
+            raise TypeError("deep must be a bool")
+        if deep:
+            return self._live_op("list_deep_copy") or []
         items = self._live_op("list_slice", (None, None, 1)) or []
         for position, value in enumerate(items):
             if isinstance(value, SkillList):
@@ -269,7 +302,7 @@ class SkillList(Sequence[Any]):
     def __setitem__(self, index: Any, value: Any) -> None:
         if isinstance(index, slice):
             start, stop, step = _slice_args(index)
-            items = value.copy() if isinstance(value, SkillList) else list(value)
+            items = value.to_list() if isinstance(value, SkillList) else list(value)
             try:
                 self._live_op("list_setslice", (start, stop, step, items))
             except ListValueError as exc:
@@ -334,7 +367,7 @@ class SkillList(Sequence[Any]):
         self._live_op("list_reverse")
 
     def sort(self, *, key: Any = None, reverse: bool = False) -> None:
-        items = self.copy()
+        items = self.to_list()
         if not items:
             return
         items.sort(key=key, reverse=reverse)
@@ -346,25 +379,25 @@ class SkillList(Sequence[Any]):
     # ---------- derived values ----------
 
     def __add__(self, other: Any) -> list[Any]:
-        right = other.copy() if isinstance(other, SkillList) else list(other)
-        return self.copy() + right
+        right = other.to_list() if isinstance(other, SkillList) else list(other)
+        return self.to_list() + right
 
     def __radd__(self, other: Any) -> list[Any]:
-        left = other.copy() if isinstance(other, SkillList) else list(other)
-        return left + self.copy()
+        left = other.to_list() if isinstance(other, SkillList) else list(other)
+        return left + self.to_list()
 
     def __mul__(self, count: int) -> list[Any]:
-        return self.copy() * count
+        return self.to_list() * count
 
     def __rmul__(self, count: int) -> list[Any]:
-        return self.copy() * count
+        return self.to_list() * count
 
     def __iadd__(self, other: Any) -> SkillList:
         self.extend(other)
         return self
 
     def __imul__(self, count: int) -> SkillList:
-        items = self.copy() * count
+        items = self.to_list() * count
         try:
             self._live_op("list_setslice", (None, None, 1, items))
         except ListValueError as exc:
@@ -375,9 +408,9 @@ class SkillList(Sequence[Any]):
         if self is other:
             return True
         if isinstance(other, SkillList):
-            return self.copy() == other.copy()
+            return self.to_list() == other.to_list()
         if isinstance(other, Sequence) and not isinstance(other, (str, bytes)):
-            return self.copy() == list(other)
+            return self.to_list() == list(other)
         return NotImplemented
 
     def __ne__(self, other: object) -> bool:
@@ -401,18 +434,28 @@ class SkillList(Sequence[Any]):
         return f"SkillList{text}"
 
 
-def SkillListIter(skill_list: SkillList, page_size: int = _DEFAULT_ITER_PAGE_SIZE) -> Iterator[Any]:
-    """用远端列表游标迭代 ``SkillList``，可自定义每页取回元素数。
+def SkillListIter(
+    skill_list: SkillList,
+    page_size: int | None = None,
+    *,
+    deep: bool = False,
+) -> Iterator[Any]:
+    """用远端列表游标迭代 ``SkillList``。
 
-    默认页大小为 1，与内置 ``iter(skill_list)`` 一致：每次 ``next`` 只取一个
-    元素，因此迭代期间对尚未读取元素的远端修改可以立即看到。增大 ``page_size``
-    可减少远端往返次数，但已取回页内的元素是快照，不会反映后续远端修改。
+    ``page_size=None`` 使用服务端按字节预算动态分页；显式整数按固定条数取。
+    默认页内元素保持原类型（嵌套列表仍是 ``SkillList``）；``deep=True`` 时
+    页内嵌套列表递归转成原生 Python list。
     """
     if not isinstance(skill_list, SkillList):
         raise TypeError("SkillListIter requires a SkillList")
-    page_size = _index_int(page_size, "page_size must be an integer")
-    if page_size < 1:
-        raise ValueError("page_size must be at least 1")
+    if not isinstance(deep, bool):
+        raise TypeError("deep must be a bool")
+    auto = page_size is None
+    fixed_page_size = 0
+    if page_size is not None:
+        fixed_page_size = _index_int(page_size, "page_size must be an integer")
+        if fixed_page_size < 1:
+            raise ValueError("page_size must be at least 1")
 
     def generate() -> Iterator[Any]:
         # 远端游标只保留下一次要读取的 cons 指针，客户端只缓存当前页。
@@ -420,15 +463,35 @@ def SkillListIter(skill_list: SkillList, page_size: int = _DEFAULT_ITER_PAGE_SIZ
         if not isinstance(ref_id, str):
             raise ProtocolError("server returned an invalid list iterator reference")
         position = 0
+        first = True
         try:
             while True:
-                page = skill_list._instance._op(
-                    "list_iter_next",
-                    ref=ref_id,
-                    args=(page_size,),
-                )
-                items = list(page or ())
-                if not items:
+                if auto:
+                    op = "list_iter_next_page_deep" if deep else "list_iter_next_page"
+                    if first:
+                        args: tuple[Any, ...] = (
+                            _AUTO_FIRST_PAGE_ITEMS,
+                            _AUTO_FIRST_PAGE_BYTES,
+                        )
+                        first = False
+                    else:
+                        args = (_AUTO_MAX_ITEMS, 0)
+                    result = skill_list._instance._op(op, ref=ref_id, args=args)
+                    if not isinstance(result, list) or len(result) != 2:
+                        raise ProtocolError("server returned an invalid list page")
+                    page, more = result
+                    items = list(page or ())
+                    done = not bool(more)
+                else:
+                    op = "list_iter_next_deep" if deep else "list_iter_next"
+                    page = skill_list._instance._op(
+                        op,
+                        ref=ref_id,
+                        args=(fixed_page_size,),
+                    )
+                    items = list(page or ())
+                    done = len(items) < fixed_page_size
+                if not items and done:
                     return
                 base = position
                 position += len(items)
@@ -437,7 +500,7 @@ def SkillListIter(skill_list: SkillList, page_size: int = _DEFAULT_ITER_PAGE_SIZ
                         value._set_location(ListLocation.at_index(skill_list, base + offset))
                         value._set_parent(skill_list)
                     yield value
-                if len(items) < page_size:
+                if done:
                     return
         finally:
             skill_list._instance._release(ref_id, flush=True)

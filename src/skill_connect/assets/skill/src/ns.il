@@ -20,23 +20,26 @@ addToNamespace("ycSkillConnect"
         _PreviewTableText
         _PreviewText
         _RefValue
+        RefValue
         _RefFind
         _RefGet
         _ListLocationValue
+        LocValue
         _ListCell
         _ListIndex
         _SliceNormalize
         _SliceRead
         _ListSlice
         _ListTake
+        _ListTakeBudget
+        _WireSize
+        _PageBudget
         _ListStore
         _ListReplace
         _ListCommit
         _ValueKind
         _NewXfer
         _CleanXfers
-        _XferCount
-        _XferDropOldest
         _TableKeys
         _TableKeySame
         _TableHas
@@ -75,10 +78,10 @@ addToNamespace("ycSkillConnect"
         _ycSkillConnectChunk
         _ycSkillConnectXferTTL
         _ycSkillConnectArgTTL
-        _ycSkillConnectXferLimit
         _ycSkillConnectArgLimit
         _ycSkillConnectXfers
         _ycSkillConnectFalse
+        _ycSkillConnectDeepInline
         _ycSkillConnectUnbound
         _ycSkillConnectListStore
         _ycSkillConnectErrRequest

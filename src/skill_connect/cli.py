@@ -202,7 +202,7 @@ def _materialize_wire(value: Any, *, seen: set[object] | None = None, depth: int
         if key in seen:
             return "<cycle>"
         seen.add(key)
-        result = [_materialize_wire(item, seen=seen, depth=depth + 1) for item in value.copy()]
+        result = [_materialize_wire(item, seen=seen, depth=depth + 1) for item in value.to_list()]
         seen.remove(key)
         return result
     if isinstance(value, SkillTable):

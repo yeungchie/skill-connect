@@ -27,6 +27,7 @@ from skill_connect.values import (
     VariableNamespace,
     WireRef,
     key_identity,
+    skill_expr,
 )
 
 
@@ -395,6 +396,14 @@ def test_skill_object_printself_same_value_keeps_static() -> None:
     assert sum(1 for op, _ in instance.calls if op == "call_func") == 1
 
 
+def test_skill_object_skill_expr() -> None:
+    instance = FakeInstance()
+    obj = SkillObject(instance, WireRef("r_7", "db", "dbObject", "db:0x1", False))
+
+    assert skill_expr(obj) == 'ycSkillConnect::RefValue("r_7")'
+    assert instance.calls == []
+
+
 def test_skill_object_non_callable_raises() -> None:
     instance = FakeInstance()
     obj = SkillObject(instance, WireRef("r_1", "other", "dbObject", "db:0x1"))
@@ -530,6 +539,31 @@ def test_skill_namespace_exposes_instance() -> None:
     instance = FakeInstance()
     namespace = SkillNamespace(instance, "IL")
     assert namespace.instance is instance
+
+
+def test_skill_namespace_search_functions_uses_local_cache() -> None:
+    instance = FakeInstance()
+    instance._official_functions = (
+        "dbCreateRect",
+        "geOpen",
+        "dbCreateEllipse",
+        "dbCreateRect",
+    )
+    namespace = SkillNamespace(instance, "IL")
+
+    assert namespace.search_functions("db") == ("dbCreateEllipse", "dbCreateRect")
+    assert namespace.search_functions() == (
+        "dbCreateEllipse",
+        "dbCreateRect",
+        "geOpen",
+    )
+    assert namespace.search_functions("missing") == ()
+    assert instance.calls == []
+
+    with pytest.raises(ValueError, match="IL"):
+        SkillNamespace(instance, "ycGeom").search_functions("db")
+    with pytest.raises(TypeError):
+        namespace.search_functions(123)
 
 
 def test_namespace_proxy_function_variable_and_plist() -> None:
@@ -742,6 +776,54 @@ def test_skill_table_missing_key_keeps_table_default() -> None:
     value = unbound.missing
     assert isinstance(value, Symbol)
     assert value == "unbound"
+
+
+def test_skill_table_skill_expr() -> None:
+    instance = FakeInstance()
+    table = SkillTable(instance=instance, ref_id="t_7")
+
+    assert skill_expr(table) == 'ycSkillConnect::RefValue("t_7")'
+    assert instance.calls == []
+
+    local = SkillTable([(Symbol("a"), 1)])
+    with pytest.raises(ValueError):
+        skill_expr(local)
+
+    from skill_connect import skill_expr as exported_skill_expr
+
+    assert exported_skill_expr is skill_expr
+
+    class ExprStub:
+        def __skill_expr__(self) -> str:
+            return "IL:::x"
+
+    assert skill_expr(ExprStub()) == "IL:::x"
+
+    with pytest.raises(TypeError, match="__skill_expr__"):
+        skill_expr(object())
+
+
+def test_skill_expr_scalars() -> None:
+    assert skill_expr(None) == "nil"
+    assert skill_expr(True) == "t"
+    assert skill_expr(False) == "nil"
+    assert skill_expr(42) == "42"
+    assert skill_expr(-7) == "-7"
+    assert skill_expr(3.5) == "3.5"
+    assert skill_expr(1e20) == "1e+20"
+    assert skill_expr('a"b\\c\n\t') == '"a\\"b\\\\c\\n\\t"'
+    assert skill_expr(Symbol("foo")) == "'foo"
+    assert skill_expr(Symbol("a b")) == 'stringToSymbol("a b")'
+    assert skill_expr(Symbol("1x")) == 'stringToSymbol("1x")'
+    assert skill_expr(Symbol("a-b")) == 'stringToSymbol("a-b")'
+    assert skill_expr(Symbol("a?!*")) == "'a?!*"
+
+    with pytest.raises(ValueError, match="non-finite"):
+        skill_expr(float("nan"))
+    with pytest.raises(ValueError, match="non-finite"):
+        skill_expr(float("inf"))
+    with pytest.raises(TypeError, match="scalar"):
+        skill_expr([1, 2])
 
 
 def test_table_public_surface_has_no_shadowing_members() -> None:

@@ -66,9 +66,9 @@ def main():
 
         namespace = instance.namespace()
         namespace.variable.e2ePasswordValue = [1, 2, 3]
-        assert namespace.variable.e2ePasswordValue.copy() == [1, 2, 3]
+        assert namespace.variable.e2ePasswordValue.to_list() == [1, 2, 3]
         namespace.variable.e2ePasswordValue.append(4)
-        assert namespace.variable.e2ePasswordValue.copy() == [1, 2, 3, 4]
+        assert namespace.variable.e2ePasswordValue.to_list() == [1, 2, 3, 4]
         del namespace.variable.e2ePasswordValue
 
         table = namespace.func.makeTable("password-e2e-table", 77)

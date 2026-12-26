@@ -372,13 +372,18 @@ namespace 是否存在；`IL` 是内置默认命名空间。namespace 不能嵌�
 | `list_pop` / `list_clear` / `list_reverse` | `[i]` / — / — | 弹出/清空/反转 |
 | `list_remove` | `[value]` | 删除首个相等元素并返回旧下标；未找到返回 -1 |
 | `list_contains` / `list_index` / `list_count` | `[value]` / `[start, stop, value]` / `[value]` | 用 SKILL `equal`；`index` 的边界可为 `null` |
-| `list_iter_begin` / `list_iter_next` | — / `[limit]` | 创建远端迭代游标 / 取回一页 |
+| `list_iter_begin` / `list_iter_next` | — / `[limit]` | 创建远端迭代游标 / 按固定条数取回一页 |
+| `list_iter_next_deep` | `[limit]` | 固定条数分页，页内嵌套列表递归内联 |
+| `list_iter_next_page` / `list_iter_next_page_deep` | `[limit, budget]` | 按条数和字节预算分页，返回 `[page, more]` |
+| `list_deep_copy` | — | 返回递归展开嵌套列表的快照（最多 32 层） |
 
 `list_iter_begin` 接收列表的 `ref` 或 `loc`，登记 `_IterRefs` 并返回游标 ID；该 ID 作为
-`list_iter_next` 的 `ref` 使用。游标只保存剩余链表的 cons 指针，不复制元素；每次
-`list_iter_next` 沿 `cdr` 取至多 `limit` 个元素并返回原生 list，同时推进剩余指针。
-客户端 `iter()` 默认使用 `limit=1`；`SkillListIter(items, page_size=N)` 可指定
-`limit=N`，并在迭代结束或提前关闭时释放游标引用。
+后续 `list_iter_*` 的 `ref` 使用。游标只保存剩余链表的 cons 指针，不复制顶层元素。
+`list_iter_next*` 沿 `cdr` 取至多 `limit` 个元素，并只在成功装入页后推进剩余指针；
+常规页返回元素数组，`*_page*` 额外返回 `more` 标志并应用字节预算（`budget=0` 时由会话
+自动预算决定）。客户端 `iter()` 默认使用字节预算动态分页，`SkillListIter(items,
+page_size=N)` 指定固定条数分页；`deep=True` 变体把页内嵌套列表递归展开为原生 list
+（同样限制最多 32 层）。迭代结束或提前关闭时释放游标引用。
 
 `list_del` / `list_delslice` / `list_setslice` / `list_insert` / `list_pop` /
 `list_reverse` 对非空列表原地改写原 cons 链，保留头身份；如果结果会变成空表，
@@ -398,9 +403,11 @@ namespace 是否存在；`IL` 是内置默认命名空间。namespace 不能嵌�
 ```
 
 列表值没有宿主时（例如 `EXEC` 直接返回的临时列表）只带 `ref`，写入回落到 holder。
-`list_slice` / `list_iter_next` / `table_keys` / `table_items` / `attrs` / `items` /
-`dpl_*` 等枚举结果强制走值传输，客户端拿到原生 Python list；嵌套列表仍按 `$ref` 返回，
-必要时可继续写回宿主。
+`list_slice` / `list_iter_next*` / `list_deep_copy` / `table_keys` / `table_items` /
+`attrs` / `items` / `dpl_*` 等枚举结果强制走值传输，客户端拿到原生 Python list；
+浅层结果中的嵌套列表仍按 `$ref` 返回，必要时可继续写回宿主；`deep` 变体递归内联
+嵌套列表，对象与 table 仍保持 `$ref`。分页/深拷贝结果包含长列表时会建立嵌套 `$xfer`，
+客户端在收齐父结果后递归取回。
 
 `plist_set` 的 `args` 是 `[key, value]`，`plist_del` 的 `args` 是 `[key]`；分别调用
 `putprop` / `remprop`，`plist_del` 返回是否删除；`name`（可带 `namespace`）指定 symbol

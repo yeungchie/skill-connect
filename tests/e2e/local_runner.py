@@ -63,10 +63,12 @@ def main():
 
             setattr(namespace.var, items_name, [1, 2, 3, 4, 5])
             items = getattr(namespace.var, items_name)
-            iterator = iter(items)
+            iterator = SkillListIter(items, page_size=1)
             assert next(iterator) == 1
             items[1] = 22
             assert next(iterator) == 22
+            iterator.close()  # type: ignore[attr-defined]
+            assert list(items) == [1, 22, 3, 4, 5]
             assert list(SkillListIter(items, page_size=2)) == [1, 22, 3, 4, 5]
 
             table_var = "localTable" + code
@@ -78,7 +80,7 @@ def main():
             assert live_table["missing"] == 77
             live_table["items"] = [10, 20]
             live_table["items"][1] = 99
-            assert live_table["items"].copy() == [10, 99]
+            assert live_table["items"].to_list() == [10, 99]
 
             local_table = SkillTable([(Symbol("s"), 1), ("str", 2)])
             local_table_var = "localLiteral" + code
@@ -119,7 +121,7 @@ def main():
             big_text_var = "localBigText" + code
             cleanup.extend([big_list_var, big_text_var])
             setattr(namespace.var, big_list_var, big_list)
-            assert getattr(namespace.var, big_list_var).copy() == big_list
+            assert getattr(namespace.var, big_list_var).to_list() == big_list
             setattr(namespace.var, big_text_var, big_text)
             assert getattr(namespace.var, big_text_var) == big_text
 

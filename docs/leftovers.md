@@ -31,12 +31,13 @@
   这类情况仍返回 `timeout` / `uncertain`，不会强行判死。
 - 服务端要求 Python 3.8+；Python 3.8–3.10 需要 `tomli`（由包依赖安装），内网构建受限时使用预构建 wheel。
 - 服务端只支持 Linux 部署；Windows 不作为部署目标。
-- `SkillList` 是活引用，不是 `list` 子类；`isinstance(x, list)` 为假，需要原生列表时用
-  `copy()` / `list(x)` / 切片。`len()` 和逐元素读取都是远端调用，不做本地缓存。
-- `SkillList` 迭代创建远端游标：`iter(x)` 默认页大小为 1，每次 `next` 只取一个元素，
-  迭代期间对尚未读取元素的远端修改可见；`SkillListIter(x, page_size=N)` 可自定义分页，
-  客户端内存只与当前页大小相关，但 `N > 1` 时已取回页内元素是快照，看不到页内后续修改。
-  游标保存剩余 cons 指针而不复制顶层列表。
+- `SkillList` 是活引用，不是 `list` 子类；`isinstance(x, list)` 为假，需要原生外层列表时用
+  `to_list()` / `list(x)` / 切片；`to_list(deep=True)` 递归展开嵌套列表。`len()` 和
+  逐元素读取都是远端调用，不做本地缓存。
+- `SkillList` 迭代创建远端游标：`iter(x)`/`list(x)` 默认按服务端字节预算动态分页，首页
+  较小、客户端只持有当前页；`SkillListIter(x, page_size=N)` 使用固定条数分页，
+  `page_size=1` 时每次只取一个元素、可看到后续远端修改。固定多元素页和默认页中，
+  已取回页内元素是快照，尚未读取元素仍实时可见。游标保存剩余 cons 指针而不复制顶层列表。
 - `SkillList.sort()` 先物化到 Python 排序，再原地写回各 cons 的 `car`；排序期间远端
   列表若被其他操作修改，会被本次写回覆盖。
 - `SkillList` 的原地修改在结果变成空表时无法保持头 cons 身份（SKILL 空表是 `nil`），
@@ -44,9 +45,11 @@
   `clear()` 不提供，需显式给槽位赋 `[]`。
 - `SkillList` 的原地修改保持的是链表头别名；`items[i]` 得到的嵌套 `SkillList` 指向具体
   cons，父列表做 `reverse` / `sort` / `insert` / `del` 时值平移会改变该子列表句柄看到
-  的内容。这是 SKILL 共享链表结构的固有语义；需要稳定快照时请用 `copy()`。
-- 超大列表不需要客户端一次性复制；但 `copy()`、`list(x)`、`+`、`*` 和 `sort()` 仍会
-  物化完整列表。元素级读写是 O(n)（SKILL 列表按索引定位）。
+  的内容。这是 SKILL 共享链表结构的固有语义；需要稳定快照时请用
+  `to_list(deep=True)`。
+- 超大列表不需要客户端一次性复制；但 `to_list()`、切片、`list(x)`、`+`、`*` 和
+  `sort()` 仍会物化完整外层列表，`to_list(deep=True)` 还会物化全部嵌套列表（最多
+  32 层）。元素级读写是 O(n)（SKILL 列表按索引定位）。
 - 性能基线（dbAccess 实测）：100 万元素列表 `nth(500000)` 约 1 ms/次（10000 次 10 s），
   `setcar(nthcdr(500000))` 约 1.1 ms/次；创建 10 万个引用约 2 s。高频随机索引大列表时
   应改用批量切片或本地物化。

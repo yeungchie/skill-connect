@@ -50,9 +50,9 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 | 查连接与实例 | `client.check_connection()`、`client.sessions`、`session.instance()`、`client.instance(code, label=...)`、`client.active_instances` | 扫描 runtime 目录或日志、发空请求探测 |
 | 选命名空间 | `inst.namespace()` 是默认 `IL`；`inst.namespace("ycPathLib")`、`inst.namespace.ycPathLib`、`inst.namespace["ycPathLib"]` 等价；`ns.func` / `ns.var` 是 `.function` / `.variable` 的短别名 | 在已绑定命名空间里写 `ns.func["ycPathLib::Path"]`，或嵌套命名空间 |
 | 调用 SKILL 函数 | `ns.func.name(...)` 或 `ns.func["name"](...)`；同一命名空间的函数对象会复用；SKILL `alias` 定义的名字也可直接调用 | 拼 `inst.exec("name(...)")` 字符串 |
-| 发现函数 / 查文档 | `fn.__doc__` 按需查询并缓存；`dir(inst.namespace().func)` 给出 IL 官方补全名；按前缀搜索用 `inst.namespace().func.listFunctions("prefix")` | 把 `dir()` 当作全部函数范围；编造未确认的函数名或签名；用 `exec` 拼 `listFunctions`/`help` |
+| 发现函数 / 查文档 | `ns.search_functions("prefix")` 在本地 IL 官方缓存中按前缀查找（无远端请求）；`fn.__doc__` 按需查询并缓存；`dir(ns.func)` 列出同一缓存；缓存外再用 `ns.func.listFunctions("prefix")` + `SkillListIter(..., page_size=N)` 搜索 | 把 `dir()` / `search_functions()` 当作全部函数范围；一次性无界物化 `list(listFunctions(...))`；编造未确认的函数名或签名；用 `exec` 拼 `listFunctions`/`help` |
 | 读写变量 | `ns.var.x`、`ns.var["_x"]`、`ns.var.x = ...`、`del ns.var.x`；`_is_bound(name)` / `_get(name, default)` | 用 `exec("x = ...")` 代替变量访问器 |
-| 操作 list | `SkillList` 的索引/切片/方法；大列表迭代用 `SkillListIter(items, page_size=N)`；需要快照时 `copy()` / `list(items)` | 用 `exec("nth ...")` 逐个拼索引；一次性物化大列表 |
+| 操作 list | `SkillList` 的索引/切片/方法；大列表迭代用 `SkillListIter(items, page_size=N)`，需要完整原生快照用 `to_list()`（嵌套也转原生用 `to_list(deep=True)`） | 用 `exec("nth ...")` 逐个拼索引；一次性物化超大列表 |
 | 操作 table | `tb[key]`、`tb.symbol_key`、`tb[key] = ...`、`del tb[key]`、`key in tb`；辅助接口 `_get` / `_keys` / `_values` / `_items` / `_to_entries` / `_to_dict` / `_refresh` / `_release_now` | 用 `exec("assoc ...")`；混用 `tb.a` 与 `tb["a"]` |
 | 访问对象 | `obj.attr`、`obj["attr"]`、`obj.__skill__`（`has` / `call` / `printself` / `attributes` / `refresh` 等）、`obj.__db__` | 用 `exec("obj->attr")`；用 `hasattr()` 判断属性是否存在 |
 | plist / DPL | `ns.plist`、`ns.dpl`、`Symbol("name")`；直接在活映射上读写 | 把它们当普通 Python dict/list，或拼 `get` / `putprop` 字符串 |
@@ -115,9 +115,9 @@ with session.x11() as x11:
 - `nil` 与空 list 都映射为 `SkillList()`，不是 `None`；空 list 为假值。判断变量是否绑定用 `ns.var._is_bound("x")` 或 `_get(default)`。
 - `SkillList`：
   - 是活引用，不是 `list` 子类；`items[0]`、`len(items)`、赋值和原地方法都会访问远端。
-  - 切片、`copy()`、`list(items)`、`+`、`*` 返回原生 `list`，但嵌套元素仍可能是 `SkillList`。
+  - 切片、`to_list()`、`list(items)`、`+`、`*` 返回原生外层 `list`，嵌套元素仍可能是 `SkillList`；`to_list(deep=True)` 递归转为原生嵌套 list（对象/table 仍是活引用，最多展开 32 层）。
   - 没有 `clear()`；非空链表原地改成空会抛 `ValueError`，要清空请给槽位赋 `[]`。若多个变量共享同一链表，给一个槽位赋 `[]` 只会断开该槽位，其他变量仍指向旧链表。
-  - `iter(items)` 默认页大小为 1；大列表用 `SkillListIter(items, page_size=N)`；`sort()` 会先物化整表再写回，期间远端变化可能被覆盖。
+  - `iter(items)`/`list(items)` 默认按服务端字节预算动态分页；固定页大小用 `SkillListIter(items, page_size=N)`，`page_size=1` 逐元素实时可见；`deep=True` 把页内嵌套列表转为原生 list。`sort()` 会先物化整表再写回，期间远端变化可能被覆盖。
   - `repr(items)` 是服务端按 SKILL 风格截断的显示文本，不能作为数据来源。
 - `SkillTable`：
   - 活映射；`tb.a` 使用 SKILL symbol key，`tb["a"]` 使用 string key，两者不是同一个 key。
@@ -126,15 +126,16 @@ with session.x11() as x11:
   - Python 直接构造的 `SkillTable([(Symbol("k"), v), ...])` 传给 SKILL 时会创建新 table，没有默认值；需要默认值时在 SKILL 侧建表（如 `ns.func.makeTable(...)`）。
 - `SkillObject`：
   - 是 CIW 中的真实对象；`obj.attr` / `obj["attr"]` 对应 SKILL 属性访问。
-  - 代理辅助操作统一放在 `obj.__skill__`（`attributes()`、`attribute_pairs()`、`has()`、`get()`、`set()`、`call()`、`printself()`、`refresh()`、`release()`），避免遮蔽同名 SKILL 属性；数据库对象用 `obj.__db__` 读写 `~>` 属性。
+  - 代理辅助操作统一放在 `obj.__skill__`（`attributes()`、`attribute_pairs()`、`has()`、`get()`、`set()`、`call()`、`printself()`、`refresh()`、`release()`），避免遮蔽同名 SKILL 属性；数据库对象用 `obj.__db__` 读写 `~>` 属性（单个数据库对象也可直接 `cv.bBox` 等访问多数属性；`__db__` 明确对应 `~>` 语义）。`__db__` 是纯 `~>` 属性视图，没有 `has()` / `get()` 等辅助方法，`cv.__db__.has(...)` 会被当作访问 `cv~>has`；存在性检查用 `__skill__.has()`（仅覆盖 `->` 属性）。
   - funobj 和已绑定 symbol 可以直接调用；与辅助方法冲突时用 `obj.__skill__.call("name", ...)`。
   - 判断属性存在性用 `obj.__skill__.has("name")`，不要依赖 `hasattr()`；`repr(obj)` 可能发起远端 `printself`，失败会回退到创建时快照并带 `*`。
+- 需要把活引用或标量拼进原始 SKILL 性能路径时，用 `skill_expr(obj)` 取得表达式（不访问远端）；活对象支持 `SkillList` / `SkillTable` / `SkillObject`，标量支持 `None` / `bool` / `int` / `float` / `str` / `Symbol`。执行前必须保持来源活对象存活；常规操作仍优先结构化 API。
 - `SkillPlist` / `DPL` / `Symbol`：`ns.plist` 与 `ns.dpl` 是活映射/活 DPL；DPL 变量不存在或结构非法会报错；属性名以下划线开头时用下标或 `Symbol`。
 - 完整类型映射与边界见 `references/values.md`。
 
 ## 常用操作配方
 
-- 当前 cellview：`cv = inst.namespace().func.geGetEditCellView()`；数据库属性用 `cv.__db__.cellName`、`cv.__db__.libName`、`cv.__db__.viewName` 读取。
+- 当前 cellview：`cv = inst.namespace().func.geGetEditCellView()`；数据库属性用 `cv.__db__.cellName`、`cv.__db__.libName`、`cv.__db__.viewName` 读取（单个数据库对象通常也可直接 `cv.cellName`、`cv.bBox`，两者分别对应 `~>` 与 `->`）。
 - 创建/删除对象：`rect = ns.func.dbCreateRect(cv, ["MET1", "drawing"], [[0, 0], [1, 1]])`；`ns.func.dbDeleteObject(rect)`。
 - 对象方法：`inst.namespace.ycPathLib.func.Path("a/b.txt").name()`；命名空间必须从 `inst.namespace` 选择。
 - 更多连接、cellview、对象、list/table、文件、`run`、`headless` 示例见 `references/recipes.md`。

@@ -14,6 +14,7 @@ from skill_connect.values import (
     SkillTable,
     Symbol,
     WireRef,
+    skill_expr,
 )
 
 
@@ -23,6 +24,7 @@ class FakeInstance:
     def __init__(self) -> None:
         self.lists: dict[str, list[Any]] = {}
         self.iters: dict[str, tuple[list[Any], int]] = {}
+        self.auto_page_size = 100
         self.next_id = 0
         self.next_iter = 0
         self.calls: list[dict[str, Any]] = []
@@ -35,6 +37,13 @@ class FakeInstance:
         ref_id = f"r{self.next_id}"
         self.lists[ref_id] = list(values)
         return SkillList(self, ref_id=ref_id)
+
+    def _deep_value(self, value: Any) -> Any:
+        if isinstance(value, SkillList):
+            return self._deep_value(self.lists[value._ref_id])
+        if isinstance(value, (list, tuple)):
+            return [self._deep_value(item) for item in value]
+        return value
 
     def _release(self, ref_id: str, *, flush: bool = False) -> None:
         self.released.append((ref_id, flush))
@@ -67,13 +76,27 @@ class FakeInstance:
             iter_id = f"i{self.next_iter}"
             self.iters[iter_id] = (items, 0)
             return iter_id
-        if op == "list_iter_next":
+        if op in ("list_iter_next", "list_iter_next_deep"):
             items, position = self.iters[ref]
             limit = int(args[0])
             page = items[position : position + limit]
             self.iters[ref] = (items, position + len(page))
+            if op == "list_iter_next_deep":
+                return self._deep_value(page)
             return page
+        if op == "list_iter_next_page" or op == "list_iter_next_page_deep":
+            items, position = self.iters[ref]
+            limit = int(args[0])
+            count = min(limit, self.auto_page_size)
+            page = items[position : position + count]
+            position += len(page)
+            self.iters[ref] = (items, position)
+            if op == "list_iter_next_page_deep":
+                page = self._deep_value(page)
+            return [page, 1 if position < len(items) else 0]
         items = self.lists.setdefault(ref, [])
+        if op == "list_deep_copy":
+            return self._deep_value(items)
         if op == "list_len":
             return len(items)
         if op == "list_get":
@@ -182,9 +205,9 @@ def test_read_operations() -> None:
     assert 3 in values
     assert values.index(3) == 2
     assert values.count(2) == 1
-    assert values.copy() == [1, 2, 3, 4]
+    assert values.to_list() == [1, 2, 3, 4]
     assert list(values) == [1, 2, 3, 4]
-    assert isinstance(values.copy(), list)
+    assert isinstance(values.to_list(), list)
 
 
 def test_negative_index_nested_list_location_is_normalized() -> None:
@@ -194,6 +217,112 @@ def test_negative_index_nested_list_location_is_normalized() -> None:
 
     assert outer[-1] is nested
     assert nested._location == ListLocation.at_index(outer, 1)
+
+
+def test_to_list_shallow_and_deep() -> None:
+    fake = FakeInstance()
+    nested = fake.make((1, 2))
+    outer = fake.make((0, nested))
+    fake.calls.clear()
+
+    shallow = outer.to_list()
+    assert isinstance(shallow, list)
+    assert shallow[0] == 0
+    assert shallow[1] is nested
+    assert _call_ops(fake) == ["list_slice"]
+    assert fake.calls[0]["args"] == [None, None, 1]
+
+    fake.calls.clear()
+    deep = outer.to_list(deep=True)
+    assert deep == [0, [1, 2]]
+    assert isinstance(deep[1], list)
+    assert not isinstance(deep[1], SkillList)
+    assert _call_ops(fake) == ["list_deep_copy"]
+
+    with pytest.raises(TypeError):
+        outer.to_list(deep=1)
+    with pytest.raises(AttributeError):
+        outer.copy()
+
+    empty = fake.make(())
+    assert empty.to_list(deep=True) == []
+
+    marker = object()
+    nested_empty = fake.make(())
+    container = fake.make((nested_empty, marker))
+    deep_container = container.to_list(deep=True)
+    assert deep_container == [[], marker]
+    assert isinstance(deep_container[0], list)
+    assert deep_container[1] is marker
+
+
+def test_skill_expr_for_live_list() -> None:
+    fake = FakeInstance()
+    values = fake.make((1, 2))
+    assert skill_expr(values) == 'ycSkillConnect::RefValue("r1")'
+
+    variable = SkillList(fake, ref_id="r2")._set_location(ListLocation.variable("IL", "items"))
+    assert skill_expr(variable) == "IL:::items"
+    other_ns = SkillList(fake, ref_id="r3")._set_location(ListLocation.variable("ycGeom", "_items"))
+    assert skill_expr(other_ns) == "ycGeom:::_items"
+    unusual = SkillList(fake, ref_id="r5")._set_location(ListLocation.variable("IL", "?items"))
+    assert skill_expr(unusual) == (
+        'ycSkillConnect::LocValue("{\\"kind\\":\\"variable\\",'
+        '\\"namespace\\":\\"IL\\",\\"name\\":\\"?items\\"}")'
+    )
+
+    located = SkillList(fake, ref_id="r4")._set_location(ListLocation.table("r_t", 'a"b'))
+    assert skill_expr(located) == (
+        'ycSkillConnect::LocValue("{\\"kind\\":\\"table\\",\\"ref\\":\\"r_t\\",'
+        '\\"key\\":\\"a\\\\\\"b\\"}")'
+    )
+
+    with pytest.raises(ValueError):
+        skill_expr(SkillList(fake))
+
+
+def test_skill_list_iter_auto_uses_budget_pages_and_more_flag() -> None:
+    fake = FakeInstance()
+    fake.auto_page_size = 2
+    values = fake.make((1, 2, 3, 4, 5))
+    fake.calls.clear()
+
+    assert list(values) == [1, 2, 3, 4, 5]
+    ops = _call_ops(fake)
+    begin = ops.index("list_iter_begin")
+    assert all(op == "list_len" for op in ops[:begin])
+    assert ops[begin:] == [
+        "list_iter_begin",
+        "list_iter_next_page",
+        "list_iter_next_page",
+        "list_iter_next_page",
+    ]
+    assert fake.calls[begin + 1]["args"][0] == 64
+    assert fake.calls[begin + 2]["args"][1] == 0
+
+
+def test_skill_list_iter_deep_converts_nested_lists_only_when_requested() -> None:
+    fake = FakeInstance()
+    nested = fake.make((1, 2))
+    outer = fake.make((0, nested))
+
+    shallow = list(SkillListIter(outer))
+    assert shallow[0] == 0
+    assert isinstance(shallow[1], SkillList)
+    assert shallow[1] is nested
+    assert "list_iter_next_page_deep" not in _call_ops(fake)
+
+    fake.calls.clear()
+    deep = list(SkillListIter(outer, deep=True))
+    assert deep == [0, [1, 2]]
+    assert isinstance(deep[1], list)
+    assert not isinstance(deep[1], SkillList)
+    assert "list_iter_next_page_deep" in _call_ops(fake)
+
+    fake.calls.clear()
+    fixed_deep = list(SkillListIter(outer, 1, deep=True))
+    assert fixed_deep == [0, [1, 2]]
+    assert _call_ops(fake)[0:2] == ["list_iter_begin", "list_iter_next_deep"]
 
 
 def test_write_operations_mutate_remote() -> None:
@@ -522,7 +651,7 @@ def test_copy_and_sort_use_bulk_slice_requests() -> None:
     values = fake.make((3, 1, 2))
 
     fake.calls.clear()
-    assert values.copy() == [3, 1, 2]
+    assert values.to_list() == [3, 1, 2]
     assert _call_ops(fake) == ["list_slice"]
     assert fake.calls[0]["args"] == [None, None, 1]
 
@@ -533,7 +662,7 @@ def test_copy_and_sort_use_bulk_slice_requests() -> None:
     assert fake.lists["r1"] == [1, 2, 3]
 
 
-def test_iterator_defaults_to_single_item_pages_and_releases_early() -> None:
+def test_iterator_defaults_to_auto_pages_and_releases_early() -> None:
     fake = FakeInstance()
     values = fake.make(tuple(range(300)))
 
@@ -541,8 +670,7 @@ def test_iterator_defaults_to_single_item_pages_and_releases_early() -> None:
     iterator = iter(values)
     assert fake.calls == []
     assert next(iterator) == 0
-    assert _call_ops(fake) == ["list_iter_begin", "list_iter_next"]
-    assert fake.calls[-1]["args"] == [1]
+    assert _call_ops(fake) == ["list_iter_begin", "list_iter_next_page"]
     assert len(fake.iters) == 1
 
     iterator.close()  # type: ignore[attr-defined]
@@ -563,7 +691,7 @@ def test_skill_list_iter_custom_page_size() -> None:
 def test_iterator_live_visibility_depends_on_page_size() -> None:
     fake = FakeInstance()
     values = fake.make((1, 2, 3, 4, 5))
-    iterator = iter(values)
+    iterator = SkillListIter(values, 1)
     assert next(iterator) == 1
     values[1] = 22
     assert next(iterator) == 22
@@ -579,13 +707,18 @@ def test_iterator_live_visibility_depends_on_page_size() -> None:
     iterator.close()  # type: ignore[attr-defined]
 
 
-def test_builtin_list_uses_default_single_item_pages() -> None:
+def test_builtin_list_uses_auto_pages() -> None:
     fake = FakeInstance()
     values = fake.make((1, 2, 3))
     fake.calls.clear()
     assert list(values) == [1, 2, 3]
-    assert fake.calls[0]["op"] == "list_len"
-    assert _call_ops(fake).count("list_iter_next") == 4
+    ops = _call_ops(fake)
+    begin = ops.index("list_iter_begin")
+    assert all(op == "list_len" for op in ops[:begin])
+    assert ops[begin:] == [
+        "list_iter_begin",
+        "list_iter_next_page",
+    ]
 
 
 def test_skill_list_iter_validates_arguments() -> None:
@@ -597,6 +730,8 @@ def test_skill_list_iter_validates_arguments() -> None:
         SkillListIter(values, 1.5)
     with pytest.raises(TypeError):
         SkillListIter([1, 2], 1)
+    with pytest.raises(TypeError):
+        SkillListIter(values, deep=1)
 
 
 def test_invalid_index_and_slice_are_rejected_before_remote_call() -> None:

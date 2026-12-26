@@ -95,6 +95,53 @@ let((l_src l_nil l_bounds l_taken l_result)
         error("test_list_cursor: take all")
     )
 
+    unless(ycSkillConnect::_WireSize(list(1 2 3) 1 0) > ycSkillConnect::_WireSize(list(1 2) 1 0)
+        error("test_list_cursor: wire size must grow with elements")
+    )
+    unless(ycSkillConnect::_WireSize(list(1 2 3) 1 16) == 17
+        error("test_list_cursor: wire size must honor cap")
+    )
+    unless(ycSkillConnect::_PageBudget("s_list_cursor") > 0
+        error("test_list_cursor: page budget must be positive")
+    )
+    unless(ycSkillConnect::_Wire(42 "s_list_cursor" 100) == "42"
+        error("test_list_cursor: integer wire fast path")
+    )
+    unless(ycSkillConnect::_Wire(-7 "s_list_cursor" 100) == "-7"
+        error("test_list_cursor: negative integer wire fast path")
+    )
+    unless(ycSkillConnect::_Wire(1.5 "s_list_cursor" 100) == "1.5"
+        error("test_list_cursor: float wire encoding")
+    )
+    l_taken = ycSkillConnect::_ListTakeBudget(list(0 1 2 3 4) 10 1000 0)
+    unless(null(car(l_taken))
+        && equal(cadr(l_taken) list(0 1 2 3 4))
+        && caddr(l_taken) == 0
+        error("test_list_cursor: take budget all")
+    )
+    l_taken = ycSkillConnect::_ListTakeBudget(list(0 1 2 3 4) 2 1000 0)
+    unless(equal(car(l_taken) list(2 3 4))
+        && equal(cadr(l_taken) list(0 1))
+        && caddr(l_taken) == 1
+        error("test_list_cursor: take budget count limit")
+    )
+    l_taken = ycSkillConnect::_ListTakeBudget(list(0 1 2 3 4) 10 40 0)
+    unless(equal(car(l_taken) list(1 2 3 4))
+        && equal(cadr(l_taken) list(0))
+        && caddr(l_taken) == 1
+        error("test_list_cursor: take budget must stop before consuming next item")
+    )
+    l_taken = ycSkillConnect::_ListTakeBudget(list(0 1 2 3 4) 10 5 0)
+    unless(equal(car(l_taken) list(1 2 3 4))
+        && equal(cadr(l_taken) list(0))
+        && caddr(l_taken) == 1
+        error("test_list_cursor: take budget must make progress on oversized item")
+    )
+    l_taken = ycSkillConnect::_ListTakeBudget(nil 10 100 0)
+    unless(null(car(l_taken)) && null(cadr(l_taken)) && caddr(l_taken) == 0
+        error("test_list_cursor: take budget empty")
+    )
+
     unless(car(ycSkillConnect::_ListCell(l_src 0)) == 0
         error("test_list_cursor: list cell positive")
     )

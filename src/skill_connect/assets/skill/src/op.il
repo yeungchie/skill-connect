@@ -313,6 +313,7 @@ procedure(_OpIsList(t_op "t")  ; -> t | nil
                 "list_del"
                 "list_remove"
                 "list_slice"
+                "list_deep_copy"
                 "list_setslice"
                 "list_delslice"
                 "list_append"
@@ -349,6 +350,10 @@ procedure(_OpForceValue(t_op "t")  ; -> t | nil
             foreach(t_name list(
                 "list_slice"
                 "list_iter_next"
+                "list_iter_next_deep"
+                "list_iter_next_page"
+                "list_iter_next_page_deep"
+                "list_deep_copy"
                 "table_keys"
                 "table_items"
                 "attrs"
@@ -375,20 +380,28 @@ procedure(_OpInlineDepth(t_op "t")  ; -> int
     ;   t_op  (str) - OP 名称
     ;
     ; **返回**
-    ;   (int) - 0 或 1
-    let((tbl)
-        tbl = #.makeTable("" nil)
-        unless(tbl~>?
-            foreach(t_name list(
-                "table_items"
-                "attrs"
-                "items"
-                "dpl_items"
-            )
-                tbl[t_name] = 1
+    ;   (int) - 嵌套列表内联层数
+    case(t_op
+        ("list_iter_next_page" 1)
+        ("list_deep_copy" _ycSkillConnectDeepInline)
+        ("list_iter_next_deep" _ycSkillConnectDeepInline)
+        ("list_iter_next_page_deep" _ycSkillConnectDeepInline + 1)
+        (t
+            let((tbl)
+                tbl = #.makeTable("" nil)
+                unless(tbl~>?
+                    foreach(t_name list(
+                        "table_items"
+                        "attrs"
+                        "items"
+                        "dpl_items"
+                    )
+                        tbl[t_name] = 1
+                    )
+                )
+                if(tbl[t_op] tbl[t_op] 0)
             )
         )
-        if(tbl[t_op] tbl[t_op] 0)
     )
 )
 
@@ -1075,6 +1088,10 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                         )
                         b_done = t
                     )
+                    ("list_deep_copy"
+                        g_value = _ycSkillConnectObj
+                        b_done = t
+                    )
                     ("list_delslice"
                         let((l_bounds n_start n_stop n_step n_pos n_abs l_new)
                             l_bounds = _SliceNormalize(
@@ -1357,6 +1374,98 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                                 _Now()
                             )
                             g_value = cadr(l_taken)
+                        )
+                        b_done = t
+                    )
+                    ("list_iter_next_deep"
+                        unless(_IterRefs[t_ref]
+                            _SendErr(
+                                t_request
+                                "REF_INVALID"
+                                "reference is not a list iterator"
+                                "error"
+                            )
+                            return(t)
+                        )
+                        let((n_limit l_taken)
+                            n_limit = fix(nth(0 _ycSkillConnectArgs))
+                            l_taken = _ListTake(_ycSkillConnectObj n_limit)
+                            _IterRefs[t_ref] = list(
+                                car(g_ref)
+                                car(l_taken)
+                                _Now()
+                            )
+                            g_value = cadr(l_taken)
+                        )
+                        b_done = t
+                    )
+                    ("list_iter_next_page"
+                        unless(_IterRefs[t_ref]
+                            _SendErr(
+                                t_request
+                                "REF_INVALID"
+                                "reference is not a list iterator"
+                                "error"
+                            )
+                            return(t)
+                        )
+                        let((n_limit n_budget l_taken)
+                            n_limit = fix(nth(0 _ycSkillConnectArgs))
+                            n_budget = nth(1 _ycSkillConnectArgs)
+                            if(numberp(n_budget)
+                            then
+                                n_budget = fix(n_budget)
+                                when(n_budget <= 0 n_budget = _PageBudget(t_session))
+                            else
+                                n_budget = _PageBudget(t_session)
+                            )
+                            l_taken = _ListTakeBudget(
+                                _ycSkillConnectObj
+                                n_limit
+                                n_budget
+                                0
+                            )
+                            _IterRefs[t_ref] = list(
+                                car(g_ref)
+                                car(l_taken)
+                                _Now()
+                            )
+                            g_value = list(cadr(l_taken) caddr(l_taken))
+                        )
+                        b_done = t
+                    )
+                    ("list_iter_next_page_deep"
+                        unless(_IterRefs[t_ref]
+                            _SendErr(
+                                t_request
+                                "REF_INVALID"
+                                "reference is not a list iterator"
+                                "error"
+                            )
+                            return(t)
+                        )
+                        let((n_limit n_budget l_taken)
+                            n_limit = fix(nth(0 _ycSkillConnectArgs))
+                            n_budget = nth(1 _ycSkillConnectArgs)
+                            if(numberp(n_budget)
+                            then
+                                n_budget = fix(n_budget)
+                                when(n_budget <= 0 n_budget = _PageBudget(t_session))
+                            else
+                                n_budget = _PageBudget(t_session)
+                            )
+                            l_taken = _ListTakeBudget(
+                                _ycSkillConnectObj
+                                n_limit
+                                n_budget
+                                _ycSkillConnectDeepInline
+                            )
+                            _IterRefs[t_ref] = list(
+                                car(g_ref)
+                                car(l_taken)
+                                _Now()
+                            )
+                            g_value = list(cadr(l_taken) caddr(l_taken))
                         )
                         b_done = t
                     )

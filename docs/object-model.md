@@ -12,12 +12,13 @@
 | funobj | `SkillObject`；可直接调用 |
 | list | `SkillList` 活引用（含嵌套元素） |
 | table | `SkillTable` 活映射（`$ref`，可读写） |
-| 枚举结果（切片、`table_items` 等） | 原生 `list`，其中的嵌套列表仍是 `SkillList` |
+| 枚举结果（切片、`table_items` 等） | 原生 `list`；默认嵌套列表仍是 `SkillList`，`deep` 变体递归转原生 list |
 | 不可序列化对象 | `RemoteRef`（CIW 中的活引用） |
 
 所有 list 都返回活引用；`nil` 与空 list 都是 `SkillList()`，布尔值为假，与 SKILL 一致。
-客户端不会为了判断真假而静默复制列表，只有切片、`copy()`、`list(...)`、`+`、`*`
-等显式派生操作才返回原生 `list`。
+客户端不会为了判断真假而静默复制列表，只有切片、`to_list()`、`list(...)`、`+`、`*`
+等显式派生操作才返回原生 `list`；`to_list(deep=True)` 与迭代器的 `deep=True` 会递归
+把嵌套列表也转成原生 list。
 
 ## Python → SKILL
 
@@ -36,7 +37,8 @@
 
 ## 大数据
 
-- 顶层 list 结果始终返回 `$ref`，不整体传输；`SkillList` 按需读取和写回。
+- 顶层普通 list 值默认返回 `$ref`，不整体传输；显式批量枚举或切片按需返回原生
+  list；`SkillList` 按需读取和写回。
 - 需要原生值的枚举结果（切片、`table_items`、`attrs` 等）走
   `RES_BEGIN` / `RES_CHUNK` / `RES_END` 或一次 `RES_DATA`；用户拿到完整原生 `list`。
 - table 结果返回 `$ref` 活映射，不整体传输；读取 key、遍历、长度都按需向 CIW 查询。
@@ -145,7 +147,8 @@ items[1:3] = [7, 8]  # 写回远端，允许改变长度
 del items[1:3]
 items + [9]  # 返回原生 list
 items * 2  # 返回原生 list
-items.copy()  # 返回原生 list
+items.to_list()  # 返回原生 list 快照
+items.to_list(deep=True)  # 递归把嵌套列表也转为原生 list
 list(items)  # 返回原生 list
 ```
 
@@ -157,18 +160,22 @@ list(items)  # 返回原生 list
 - 如果一次修改会把非空链表变成空表（例如删除最后一个元素、`pop()` 唯一元素、
   切片清空、`*= 0`），因为 SKILL 的空表必须是 `nil`，无法保留原头 cons，会抛
   `ValueError`；需要清空时请显式给槽位赋 `[]`，不要依赖原地修改；
-- 切片、`copy()`、`list(...)`、`+`、`*` 返回原生 `list`；其中的嵌套列表元素仍是
-  `SkillList`，可以继续读写；
+- 切片、`to_list()`、`list(...)`、`+`、`*` 返回原生外层 `list`；其中的嵌套列表
+  元素仍是 `SkillList`，可以继续读写。`to_list(deep=True)` 与迭代器的 `deep=True`
+  会递归把嵌套列表转为原生 list；对象、table 仍是活引用。递归展开最多 32 层，
+  更深处的列表保留为 `SkillList`，以避免无界递归和环形结构；
 - `sort()` 会先把列表取回 Python 排序，再原地写回各 cons 的 `car`；排序期间远端
   列表的变化会被覆盖；
 - `index()` / `count()` / `contains` 使用 SKILL `equal` 比较；`index()` 的
   `start` / `stop` 参数与 Python 一致；
-- `len()` 与按索引读取每次都向 CIW 查询，不做本地缓存；`iter(items)` 默认页大小为 1，
-  每次 `next()` 只取一个元素，迭代期间对尚未读取元素的远端修改可见；`SkillListIter(items,
-  page_size=N)` 可自定义分页，客户端内存只与当前页大小相关，`N > 1` 时已取回页内元素
-  是快照，看不到页内后续修改；
-- `copy()` / 切片 / `list(...)` 会按需物化完整 Python list；切片与 `copy()` 使用一次
-  批量请求；`list(items)` 走默认迭代器（页大小 1），大列表批量物化优先用 `copy()`；
+- `len()` 与按索引读取每次都向 CIW 查询，不做本地缓存；
+  `iter(items)` 与 `list(items)` 默认按服务端字节预算动态分页：首页较小，
+  后续按页预算扩展，客户端只持有当前页；`SkillListIter(items, page_size=N)`
+  使用固定条数分页，`page_size=1` 仍保持逐元素实时可见。默认/`page_size>1` 下，
+  已取回页内元素是快照，尚未读取的元素仍可看到远端修改；
+- 切片和 `to_list()` 使用一次批量请求物化完整外层列表；`to_list(deep=True)`
+  在服务端一次生成深快照。大列表批量物化优先用 `to_list()`，逐页处理优先用
+  `SkillListIter`（需要原生嵌套列表时加 `deep=True`）；
 - `repr` 由服务端生成 SKILL 风格文本，例如 `SkillList((1 2) (3 4))`：每层最多 5 个
   元素、最多两层，超长字符串按 120 码点截断，超出部分显示 `...`；空列表显示
   `SkillList()`，生成失败显示 `SkillList(<unavailable>)`；
@@ -234,6 +241,35 @@ cv.__db__.lpp = value
 - 服务端返回的 symbol 也绑定到实例，可以直接 `fn(1)` 调用，等价于 SKILL 的
   `funcall(fn 1)`；
 - `hasattr(cv, "foo")` 不可靠：缺失属性可能返回 nil，也可能直接报错；判断存在性用 `cv.__skill__.has("foo")`。
+
+## 活引用的 SKILL 表达式
+
+公共函数 `skill_expr(obj)` 接受 `SkillList`、`SkillTable`、`SkillObject` 或可转换为
+SKILL 的标量（`None` / `bool` / `int` / `float` / `str` / `Symbol`），返回可直接
+拼接进 `inst.exec(...)` 的 SKILL 表达式，生成本身不发起远端请求：
+
+```python
+from skill_connect import skill_expr
+
+items = inst.namespace().variable.items
+inst.exec(f"length({skill_expr(items)})")  # IL:::items
+
+cfg = inst.namespace().variable.cfg
+inst.exec(f"tablep({skill_expr(cfg)})")  # ycSkillConnect::RefValue("r_...")
+
+inst.exec(f"1 + {skill_expr(2)}")  # 1 + 2
+```
+
+- 变量槽位的 `SkillList` 返回命名空间变量路径；其他有宿主位置的 `SkillList`
+  返回 `ycSkillConnect::LocValue(...)`；无宿主列表以及 `SkillTable` / `SkillObject`
+  返回 `ycSkillConnect::RefValue(...)`；
+- 标量按既有类型映射生成 SKILL 字面量：`None` / `False` → `nil`，`True` → `t`，
+  数字、字符串和 `Symbol` 按字面量或 `stringToSymbol(...)` 输出；非有限浮点抛
+  `ValueError`，不支持的类型抛 `TypeError`；
+- 表达式每次执行都解析远端当前值，不是快照；表达式字符串本身不持有引用，执行前
+  来源活对象必须保持存活。依赖 `$ref` 的表达式在 `release()`、对象回收或会话关闭
+  后失效；变量路径指向槽位本身，执行时读取槽位当时的值；
+- 只用于确需拼接原始 SKILL 的性能场景；常规操作仍优先使用结构化接口。
 
 ## inst.namespace()：默认命名空间 IL
 

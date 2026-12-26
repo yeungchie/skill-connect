@@ -180,6 +180,28 @@ def test_instance_creation_fetches_official_functions_once(stack) -> None:
         client.close()
 
 
+def test_search_functions_uses_cached_official_functions(stack) -> None:
+    agent, ciw = stack
+    ciw.official_functions = ["dbCreateRect", "Bad?", "_hidden", "dbCreateRect", "geOpen"]
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        namespace = inst.namespace()
+
+        assert namespace.search_functions("db") == ("dbCreateRect",)
+        assert namespace.search_functions() == ("dbCreateRect", "geOpen")
+        assert namespace.search_functions("missing") == ()
+        assert sum('"op":"official_functions"' in line for line in ciw.lines) == 1
+
+        with pytest.raises(ValueError):
+            inst.namespace("ycGeom").search_functions()
+        with pytest.raises(TypeError):
+            namespace.search_functions(None)
+        assert sum('"op":"official_functions"' in line for line in ciw.lines) == 1
+    finally:
+        client.close()
+
+
 def test_lazy_init_defers_until_completion(stack) -> None:
     agent, ciw = stack
     ciw.official_functions = ["dbCreateRect", "Bad?", "_hidden", "dbCreateRect"]
@@ -197,6 +219,7 @@ def test_lazy_init_defers_until_completion(stack) -> None:
         assert "dbCreateRect" in function_dir
         assert "Bad?" not in function_dir
         assert "_hidden" not in function_dir
+        assert inst.namespace().search_functions("db") == ("dbCreateRect",)
         assert inst._official_functions == ("dbCreateRect",)
         assert sum('"op":"official_functions"' in line for line in ciw.lines) == 1
     finally:
@@ -320,8 +343,10 @@ def test_live_list_cursor_iteration_over_agent(stack) -> None:
         small = ns.var.small
         iterator = iter(small)
         assert next(iterator) == 1
-        assert sum('"op":"list_iter_next"' in line for line in ciw.lines) == 1
-        assert '"args":[1]' in next(line for line in ciw.lines if '"op":"list_iter_next"' in line)
+        assert sum('"op":"list_iter_next_page"' in line for line in ciw.lines) == 1
+        assert '"args":[64,8192]' in next(
+            line for line in ciw.lines if '"op":"list_iter_next_page"' in line
+        )
         iterator.close()  # type: ignore[attr-defined]
 
         ciw.lines.clear()
@@ -330,11 +355,12 @@ def test_live_list_cursor_iteration_over_agent(stack) -> None:
         assert isinstance(empty, SkillList)
         assert list(empty) == []
         assert sum('"op":"list_iter_begin"' in line for line in ciw.lines) == 1
-        assert sum('"op":"list_iter_next"' in line for line in ciw.lines) == 1
+        assert sum('"op":"list_iter_next_page"' in line for line in ciw.lines) == 1
 
         ciw.lines.clear()
         iterator = iter(big)
         assert next(iterator) == 0
+        assert sum('"op":"list_iter_next_page"' in line for line in ciw.lines) == 1
         iterator.close()  # type: ignore[attr-defined]
         deadline = time.monotonic() + 2.0
         while time.monotonic() < deadline:
@@ -348,6 +374,37 @@ def test_live_list_cursor_iteration_over_agent(stack) -> None:
             time.sleep(0.02)
         else:
             raise AssertionError("closing a list iterator did not release its cursor")
+    finally:
+        client.close()
+
+
+def test_deep_copy_over_agent_returns_native_nested_lists(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        ns = inst.namespace()
+        ciw.live_lists = True
+
+        ns.var.nested = [1, [2, 3]]
+        nested = ns.var.nested
+        assert isinstance(nested, SkillList)
+
+        shallow = nested.to_list()
+        assert isinstance(shallow[1], SkillList)
+        assert shallow[1].to_list() == [2, 3]
+
+        ciw.auto_page_size = 1
+        shallow_iter = list(nested)
+        assert isinstance(shallow_iter[1], SkillList)
+
+        deep_iter = list(SkillListIter(nested, deep=True))
+        assert deep_iter == [1, [2, 3]]
+        assert isinstance(deep_iter[1], list)
+        assert not isinstance(deep_iter[1], SkillList)
+
+        assert nested.to_list(deep=True) == [1, [2, 3]]
+        assert any('"op":"list_deep_copy"' in line for line in ciw.lines)
     finally:
         client.close()
 

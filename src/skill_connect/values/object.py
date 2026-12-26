@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from .._interfaces import InstanceLike
-from ._common import _as_symbol, _finalize_release, _name
+from ._common import _as_symbol, _finalize_release, _name, _ref_skill_expr
 from .list import ListLocation, SkillList
 from .wire import Symbol, WireRef
 
@@ -99,6 +99,11 @@ class SkillObject:
 
     def _op(self, op: str, **kwargs: Any) -> Any:
         return self._instance._op(op, ref=self._ref_id, **kwargs)
+
+    def __skill_expr__(self) -> str:
+        """Return a SKILL expression that resolves this live object."""
+
+        return _ref_skill_expr(self._ref_id)
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):

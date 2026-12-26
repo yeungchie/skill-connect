@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import json
+import math
+import re
 import weakref
 from contextlib import AbstractContextManager, nullcontext
 from typing import Any
@@ -60,3 +63,63 @@ def _bound_name(value: Any) -> str:
             "select the namespace via inst.namespace.<name> or inst.namespace[name]"
         )
     return text
+
+
+def _skill_string(value: str) -> str:
+    """Quote a Python string as a SKILL string literal."""
+
+    out = ['"']
+    for char in value:
+        if char == "\\":
+            out.append("\\\\")
+        elif char == '"':
+            out.append('\\"')
+        elif char == "\n":
+            out.append("\\n")
+        elif char == "\r":
+            out.append("\\r")
+        elif char == "\t":
+            out.append("\\t")
+        else:
+            out.append(char)
+    out.append('"')
+    return "".join(out)
+
+
+_SKILL_SYMBOL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_?!*]*$")
+
+
+def _skill_symbol_expr(name: str) -> str:
+    if _SKILL_SYMBOL_RE.fullmatch(name):
+        return f"'{name}"
+    return f"stringToSymbol({_skill_string(name)})"
+
+
+def _skill_scalar_expr(value: Any) -> str | None:
+    """Return a SKILL literal expression for supported scalar values."""
+
+    if value is None:
+        return "nil"
+    if isinstance(value, bool):
+        return "t" if value else "nil"
+    if isinstance(value, Symbol):
+        return _skill_symbol_expr(str(value))
+    if isinstance(value, str):
+        return _skill_string(str(value))
+    if isinstance(value, int):
+        return str(int(value))
+    if isinstance(value, float):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("skill_expr() cannot encode a non-finite float")
+        return repr(number)
+    return None
+
+
+def _ref_skill_expr(ref_id: str) -> str:
+    return f"ycSkillConnect::RefValue({_skill_string(ref_id)})"
+
+
+def _location_skill_expr(location_wire: dict[str, Any]) -> str:
+    payload = json.dumps(location_wire, ensure_ascii=False, separators=(",", ":"))
+    return f"ycSkillConnect::LocValue({_skill_string(payload)})"

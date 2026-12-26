@@ -8,10 +8,11 @@ _ycSkillConnectInline = 262144
 _ycSkillConnectChunk = 65536
 _ycSkillConnectXferTTL = 300
 _ycSkillConnectArgTTL = 300
-_ycSkillConnectXferLimit = 8
 _ycSkillConnectArgLimit = 8
 _ycSkillConnectXfers = 0
 _ycSkillConnectFalse = 'ycSkillConnectFalse
+; 深度快照/深度分页内联嵌套列表的最大层数；到达上限回退 `$ref`。
+_ycSkillConnectDeepInline = 32
 ; unbound 符号不能赋给变量（赋值即解绑），用独立哨兵承载“无默认值的缺键”。
 _ycSkillConnectUnbound = makeTable("ycSkillConnectUnbound")
 _ycSkillConnectListStore = nil
@@ -89,6 +90,21 @@ procedure(_ChunkFor(t_session "t")  ; -> int
     let((n_value)
         n_value = _ycSkillConnectChunkBySession[t_session]
         if(numberp(n_value) n_value _ycSkillConnectChunk)
+    )
+)
+
+
+procedure(_PageBudget(t_session "t")  ; -> int
+    ; 取自动分页的字节预算；与会话内联预算保持余量。
+    ;
+    ; **参数**
+    ;   t_session  (str) - 会话 ID
+    ;
+    ; **返回**
+    ;   (int) - 自动分页字节预算
+    let((n_inline)
+        n_inline = _InlineFor(t_session)
+        max(16384 n_inline - 16384)
     )
 )
 
@@ -601,12 +617,30 @@ procedure(_RefValue(t_id g_entry "tg")  ; -> any
 )
 
 
+procedure(RefValue(t_id "t")  ; -> any
+    ; 按引用 ID 返回引用指向的 SKILL 值。
+    ;
+    ; **参数**
+    ;   t_id  (str) - 引用 ID
+    ;
+    ; **返回**
+    ;   (any) - 引用指向的 SKILL 值；无效引用时报错
+    let((g_entry)
+        g_entry = _RefGet(t_id nil t)
+        unless(g_entry
+            error("ycSkillConnect::RefValue: invalid or expired reference")
+        )
+        _RefValue(t_id g_entry)
+    )
+)
+
+
 procedure(_RefGet(t_id g_session g_touch "tgg")  ; -> list | nil
     ; 查找引用；会话不匹配时返回 nil。
     ;
     ; **参数**
     ;   t_id       (str) - 引用 ID
-    ;   g_session  (str|nil) - 会话 ID；nil 表示不校验会话
+    ;   g_session  (str|nil) - 会话 ID；nil 或空串表示不校验会话
     ;   g_touch    (any) - 非 nil 时刷新访问时间
     ;
     ; **返回**
@@ -614,7 +648,7 @@ procedure(_RefGet(t_id g_session g_touch "tgg")  ; -> list | nil
     let((g_entry)
         g_entry = _RefFind(t_id)
         when(g_entry
-            when(g_session && car(g_entry) != g_session
+            when(g_session && g_session != "" && car(g_entry) != g_session
                 g_entry = nil
             )
         )
@@ -806,6 +840,25 @@ procedure(_ListLocationValue(g_loc t_session "gt")  ; -> list
                 error("ycSkillConnect::_ListLocationValue: unknown location kind")
             )
         )
+    )
+)
+
+
+procedure(LocValue(t_json "t")  ; -> list
+    ; 解析位置 JSON 并返回该位置当前的列表。
+    ;
+    ; **参数**
+    ;   t_json  (str) - 位置描述 JSON
+    ;
+    ; **返回**
+    ;   (list) - 位置当前指向的列表
+    let((l_parsed)
+        l_parsed = errset(_JsonDecode(t_json) nil)
+        unless(l_parsed && car(l_parsed) && _JsonMapP(car(l_parsed))
+            error("ycSkillConnect::LocValue: invalid location JSON")
+        )
+        ; 位置来自客户端同一活引用；表达式字符串不携带服务端会话 ID，解析时不校验会话。
+        _ListLocationValue(car(l_parsed) "")
     )
 )
 
@@ -1020,6 +1073,106 @@ procedure(_ListTake(g_list n_limit "gx")  ; -> list
             n_limit--
         )
         list(g_rest car(l_page))
+    )
+)
+
+
+procedure(_WireSize(g_value n_inline n_cap "gxx")  ; -> int
+    ; 估算 `_Wire` 输出字节数；不创建任何引用，可用 n_cap 提前截断。
+    ;
+    ; **参数**
+    ;   g_value    (any) - 待估算值
+    ;   n_inline   (int) - 内联嵌套列表层数
+    ;   n_cap      (int) - 上限；>0 时估算超过即返回 n_cap+1
+    ;
+    ; **返回**
+    ;   (int) - 估算字节数
+    let((n_size n_used n_left)
+        cond(
+            (null(g_value)
+                if(n_inline > 0 2 96)
+            )
+            ((g_value == t) 12)
+            ((g_value == _ycSkillConnectFalse) 17)
+            ((g_value == _ycSkillConnectUnbound) 14)
+            (numberp(g_value) 32)
+            (stringp(g_value)
+                length(ycJson::Encode(g_value))
+            )
+            (symbolp(g_value)
+                length(symbolToString(g_value)) + 24
+            )
+            (listp(g_value)
+                if(n_inline > 0
+                then
+                    prog(nil
+                        return(
+                            let((l_stop)
+                                n_used = 2
+                                foreach(g_item g_value
+                                    n_left = if(n_cap > 0 max(1 n_cap - n_used) 0)
+                                    n_used = n_used + _WireSize(g_item n_inline - 1 n_left) + 1
+                                    when(n_cap > 0 && n_used > n_cap
+                                        return(n_cap + 1)
+                                    )
+                                )
+                                n_used
+                            )
+                        )
+                    )
+                else
+                    96
+                )
+            )
+            ((g_value == ycCodec::Null) 4)
+            ((g_value == ycCodec::True) 12)
+            ((g_value == ycCodec::False) 17)
+            (t 96)
+        )
+    )
+)
+
+
+procedure(_ListTakeBudget(g_list n_limit n_budget n_inline "gxxx")  ; -> list
+    ; 按条数上限与字节预算从游标取下一页，不消费未装入的项。
+    ;
+    ; **参数**
+    ;   g_list     (list) - 当前迭代剩余链表
+    ;   n_limit    (int)  - 本页最多装入元素数
+    ;   n_budget   (int)  - 本页字节预算；<=0 表示不限字节
+    ;   n_inline   (int)  - 估算时的嵌套内联层数
+    ;
+    ; **返回**
+    ;   (list) - (剩余 cons 指针 / nil, 元素页列表 / nil, 是否还有更多 0/1)
+    let((g_rest l_page n_used n_count n_size n_cap b_stop)
+        n_limit = fix(n_limit)
+        n_budget = fix(n_budget)
+        n_inline = fix(n_inline)
+        when(n_limit < 0 n_limit = 0)
+        g_rest = g_list
+        n_used = 2
+        n_count = 0
+        while(g_rest && !b_stop && n_count < n_limit
+            if(n_budget > 0
+            then
+                n_cap = max(1 n_budget - n_used)
+                n_size = _WireSize(car(g_rest) n_inline n_cap)
+                if(n_count > 0 && n_used + n_size + 1 > n_budget
+                then
+                    b_stop = t
+                else
+                    l_page = tconc(l_page car(g_rest))
+                    g_rest = cdr(g_rest)
+                    n_count++
+                    n_used = n_used + n_size + 1
+                )
+            else
+                l_page = tconc(l_page car(g_rest))
+                g_rest = cdr(g_rest)
+                n_count++
+            )
+        )
+        list(g_rest car(l_page) if(g_rest 1 0))
     )
 )
 
@@ -1280,75 +1433,6 @@ procedure(_CleanXfers()  ; -> t
 )
 
 
-procedure(_XferCount(t_session "t")  ; -> int
-    ; 统计一个会话的传输游标数。
-    ;
-    ; **参数**
-    ;   t_session  (str) - 会话 ID
-    ;
-    ; **返回**
-    ;   (int) - 游标数
-    let((n_count g_entry)
-        n_count = 0
-        foreach(t_id _ListXfers
-            g_entry = _ListXfers[t_id]
-            when(g_entry && g_entry["session"] == t_session n_count++)
-        )
-        foreach(t_id _StringXfers
-            g_entry = _StringXfers[t_id]
-            when(g_entry && g_entry["session"] == t_session n_count++)
-        )
-        foreach(t_id _TableXfers
-            g_entry = _TableXfers[t_id]
-            when(g_entry && g_entry["session"] == t_session n_count++)
-        )
-        n_count
-    )
-)
-
-
-procedure(_XferDropOldest(t_session "t")  ; -> t
-    ; 删除一个会话最早创建的传输游标。
-    ;
-    ; **参数**
-    ;   t_session  (str) - 会话 ID
-    ;
-    ; **返回**
-    ;   (t) - 处理完成
-    let((t_oldest n_oldest g_entry)
-        foreach(t_id _ListXfers
-            g_entry = _ListXfers[t_id]
-            when(g_entry && g_entry["session"] == t_session
-                when(!t_oldest || g_entry["created"] < n_oldest
-                    t_oldest = t_id
-                    n_oldest = g_entry["created"]
-                )
-            )
-        )
-        foreach(t_id _StringXfers
-            g_entry = _StringXfers[t_id]
-            when(g_entry && g_entry["session"] == t_session
-                when(!t_oldest || g_entry["created"] < n_oldest
-                    t_oldest = t_id
-                    n_oldest = g_entry["created"]
-                )
-            )
-        )
-        foreach(t_id _TableXfers
-            g_entry = _TableXfers[t_id]
-            when(g_entry && g_entry["session"] == t_session
-                when(!t_oldest || g_entry["created"] < n_oldest
-                    t_oldest = t_id
-                    n_oldest = g_entry["created"]
-                )
-            )
-        )
-        when(t_oldest _DropXfer(t_oldest))
-        t
-    )
-)
-
-
 procedure(_NewXfer(t_kind g_value t_session \@optional n_inline(0) "tgtx")  ; -> str
     ; 为一个大数据建立传输游标。
     ;
@@ -1362,9 +1446,6 @@ procedure(_NewXfer(t_kind g_value t_session \@optional n_inline(0) "tgtx")  ; ->
     ;   (str) - 传输 ID
     let((t_id g_entry tbl)
         _CleanXfers()
-        when(_XferCount(t_session) >= _ycSkillConnectXferLimit
-            _XferDropOldest(t_session)
-        )
         t_id = _NextId("t")
         g_entry = makeTable("ycSkillConnectXfer" nil)
         g_entry["kind"] = t_kind
@@ -1633,29 +1714,45 @@ procedure(_DropXfer(t_id "t")  ; -> t
 )
 
 
-procedure(_XferWire(g_value t_session "gt")  ; -> str
+procedure(_XferWire(g_value t_session \@optional n_inline(0) g_force(nil) "gtxg")  ; -> str
     ; 为大元素建立传输并返回 `$xfer` 占位符。
     ;
     ; **参数**
     ;   g_value    (any) - 大元素
     ;   t_session  (str) - 会话 ID
+    ;   n_inline   (int) - 嵌套列表内联深度；>0 时大列表也走递归分块
+    ;   g_force    (any) - 非 nil 时列表即使内联深度为 0 也走分块传输
     ;
     ; **返回**
     ;   (str) - JSON `$xfer` 片段
     let((t_kind t_id g_entry)
         t_kind = _ValueKind(g_value)
-        when(t_kind == "list"
-            return(_NewListRef(g_value t_session))
-        )
-        when(t_kind == "other"
-            return(_NewRef(g_value t_session))
-        )
-        t_id = _NewXfer(t_kind g_value t_session)
-        g_entry = _XferFind(t_id)
-        lsprintf("{\"$xfer\":%s,\"kind\":%s,\"total\":%d}"
-            ycJson::Encode(t_id)
-            ycJson::Encode(t_kind)
-            cadr(g_entry)["total"]
+        if(t_kind == "list"
+        then
+            if(n_inline > 0 || g_force
+            then
+                t_id = _NewXfer("list" g_value t_session n_inline)
+                g_entry = _XferFind(t_id)
+                lsprintf("{\"$xfer\":%s,\"kind\":\"list\",\"total\":%d}"
+                    ycJson::Encode(t_id)
+                    cadr(g_entry)["total"]
+                )
+            else
+                _NewListRef(g_value t_session)
+            )
+        else
+            if(t_kind == "other"
+            then
+                _NewRef(g_value t_session)
+            else
+                t_id = _NewXfer(t_kind g_value t_session)
+                g_entry = _XferFind(t_id)
+                lsprintf("{\"$xfer\":%s,\"kind\":%s,\"total\":%d}"
+                    ycJson::Encode(t_id)
+                    ycJson::Encode(t_kind)
+                    cadr(g_entry)["total"]
+                )
+            )
         )
     )
 )
@@ -1695,7 +1792,12 @@ procedure(_ListChunk(g_entry "g")  ; -> str | nil
                 then
                     b_stop = t
                 else
-                    s = _XferWire(g_item g_entry["session"])
+                    s = _XferWire(
+                        g_item
+                        g_entry["session"]
+                        if(g_entry["inline"] > 1 g_entry["inline"] - 1 0)
+                        t
+                    )
                     l_items = tconc(l_items s)
                     g_entry["rest"] = cdr(g_entry["rest"])
                     n_used = n_used + length(s) + 1

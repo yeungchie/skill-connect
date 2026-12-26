@@ -41,7 +41,8 @@ with Client.local() as client:
 ```
 
 - 数据库对象的 `~>` 属性用 `obj.__db__.<name>`；普通 SKILL 属性/方法用 `obj.<name>` 或 `obj["name"]`。
-- 不确定对象有哪些属性时：`obj.__skill__.attributes()`；判断属性存在性用 `obj.__skill__.has("name")`。
+- 单个数据库对象上两者通常等价（如 `cv.bBox` 与 `cv.__db__.bBox`）；需要明确 `~>` 语义或写入数据库属性时用 `__db__`。
+- 不确定对象有哪些 `->` 属性时：`obj.__skill__.attributes()`；判断 `->` 属性存在性用 `obj.__skill__.has("name")`。`__db__` 是纯 `~>` 属性视图，没有 `has()` 等辅助方法（调用会被当作 `~>` 属性名）。
 
 ## 窗口对象与 SKILL++ 方法
 
@@ -78,7 +79,7 @@ del ns.var.sc_a
 assert ns.var._is_bound("sc_a") is False
 ```
 
-- `ns.var.sc_b = ns.var.sc_a` 保留活引用关系；`[*...]`、切片、`copy()` 才会产生原生 list 快照。
+- `ns.var.sc_b = ns.var.sc_a` 保留活引用关系；`[*...]`、切片、`to_list()` 才会产生原生外层 list 快照；`to_list(deep=True)` 还会递归物化嵌套列表。
 - 变量未绑定时读取抛 `UnboundVariable`；先检查 `_is_bound` 或 `_get(name, default)`。
 
 ## `SkillList` 读写、迭代与批量
@@ -95,14 +96,41 @@ items[1:3] = [20, 30]
 
 print(items[0], items[-1], len(items))
 print(items[1:4])                  # 原生 list 切片
-print(items.copy())                # 原生 list 快照
+print(items.to_list())             # 原生外层 list 快照
+print(items.to_list(deep=True))    # 嵌套列表也转为原生 list
 
 for value in SkillListIter(items, page_size=256):
     print(value)
 ```
 
-- `iter(items)` 默认页大小 1；大列表用 `SkillListIter` 指定页大小。
+- `iter(items)`/`list(items)` 默认按服务端字节预算动态分页；固定页大小用 `SkillListIter(items, page_size=256)`，需要逐元素实时可见时用 `page_size=1`。
+- `to_list()` 返回原生外层 list（嵌套元素仍是活 `SkillList`）；`to_list(deep=True)` 递归转换嵌套列表，对象/table 仍保持活引用。大数据逐页处理用 `SkillListIter(..., deep=True)`。
 - `items.sort()`、`reverse()` 等原地操作保持链表头身份；不要把非空链表原地改空，改用 `ns.var.sc_items = []`。
+
+## 大量对象：批量读取属性
+
+`SkillListIter(shapes, page_size=N)` 只按页读取对象引用本身；随后逐个 `shape.__db__.attr` 每次仍是一次远端请求。要减少往返，优先使用能一次返回目标数据的 SKILL 函数；没有对应结构化 API 时，把遍历、过滤和汇总放到一次 SKILL 侧执行，只返回最终结果：
+
+```python
+# 一次性在 SKILL 侧筛选顶层 label 并取回名字；不需要逐对象发请求
+result = inst.exec(
+    "let((cv shapes) "
+    "cv = geGetEditCellView() "
+    'shapes = setof(s cv~>shapes s~>objType == "label") '
+    "shapes~>theLabel)"
+)
+result.raise_for_status()
+names = result.value.to_list()     # 一次批量传输，得到原生 list[str]
+
+# 结果很大时不要整表物化，改用分页迭代：
+# from skill_connect import SkillListIter
+# for name in SkillListIter(result.value, page_size=500):
+#     ...
+```
+
+- 单个或少量对象仍用 `obj.__db__.<attr>` / `obj.<attr>` 结构化访问；批量扫描才是无结构化 API 时的 `inst.exec` 兜底场景。
+- 返回结果尽量是扁平的标量列表；嵌套列表里的元素在 Python 侧仍是活引用 `SkillList`，继续读取仍会逐项请求。
+- 能在 SKILL 侧完成的过滤、统计、去重也放在同一段 SKILL 内，只把最终结果传回客户端。
 
 ## `SkillTable` 与默认值
 
@@ -117,7 +145,7 @@ tb = ns.var.sc_cfg
 print(tb["missing"])                       # 77
 tb["items"] = [10, 20]
 tb["items"][1] = 99
-assert tb["items"].copy() == [10, 99]
+assert tb["items"].to_list() == [10, 99]
 assert tb._get("missing", "fallback") == "fallback"   # _get 缺失时返回传入的默认参数
 
 local = SkillTable([(Symbol("count"), 3), ("note", "created from Python")])
@@ -171,15 +199,22 @@ assert ns.var.sc_flag == 3
 ```python
 ns = inst.namespace()
 print("dbCreateRect" in dir(ns.func))   # 仅 IL 官方补全缓存
-print(ns.func.dbCreateRect.__doc__)     # 无文档、实例忙或超时时可能为 None
+print(ns.func.dbCreateRect.__doc__)     # 无文档、函数不存在、实例忙或超时时可能为 None
 
-# 需要更完整的发现时，用 SKILL 侧函数；结果按 live 值处理
-names = ns.func.listFunctions("db")
+# 在本地 IL 官方函数缓存中按前缀查找（不发远端请求）
+print(ns.search_functions("db"))        # tuple[str, ...]
+
+# 需要搜索缓存之外的函数（用户函数、特殊名字等）时再用 SKILL 侧 listFunctions
+from skill_connect import SkillListIter
+live_names = ns.func.listFunctions("db")
+for name in SkillListIter(live_names, page_size=200):
+    print(name)
 ```
 
-- `fn.__doc__` 会按需查询并缓存；用户过程与 `yc*` 函数通常没有 cdsFinder 文档，返回 `None`。
-- 不要仅凭 `dir()` 判断函数是否存在或可调用，它只是 IL 官方补全列表。
-- 函数搜索同样优先走 `ns.func.listFunctions(...)`；`listFunctions` 结果按活引用处理，需要普通 Python 列表时再 `list(names)`。
+- `ns.search_functions(prefix)` 只查本地 IL 官方函数补全缓存，不发远端请求；仅默认 `IL` 命名空间可用，其他命名空间抛 `ValueError`。
+- `fn.__doc__` 会按需查询并缓存；用户过程与 `yc*` 函数通常没有 cdsFinder 文档，返回 `None`；不存在的函数名也可能返回 `None`，不能据此判断存在性。
+- 不要仅凭 `dir()` / `search_functions()` 判断函数是否存在或可调用，它们只是 IL 官方补全列表。
+- 需要完整搜索时用 `ns.func.listFunctions(...)`；返回值是活引用，大结果集用 `SkillListIter(..., page_size=N)` 或 `to_list()`，不要一次性无界物化。
 
 ## 文件、服务端命令与无头实例
 

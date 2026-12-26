@@ -297,6 +297,20 @@ class SkillNamespace:
             return True
         return bool(self._instance._op("namespace_get", name=self._name))
 
+    def search_functions(self, prefix: str = "") -> tuple[str, ...]:
+        """Search the cached official IL function names by prefix locally."""
+
+        if self._name != DEFAULT_NAMESPACE:
+            raise ValueError("search_functions is only available in the default IL namespace")
+        if not isinstance(prefix, str):
+            raise TypeError("prefix must be a string")
+        loader = getattr(self._instance, "_load_official_functions", None)
+        if callable(loader):
+            names = loader() or ()
+        else:
+            names = getattr(self._instance, "_official_functions", None) or ()
+        return tuple(sorted({name for name in names if name.startswith(prefix)}))
+
     def __repr__(self) -> str:
         if self._name == DEFAULT_NAMESPACE:
             return f"<default namespace {DEFAULT_NAMESPACE}>"

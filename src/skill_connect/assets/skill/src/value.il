@@ -117,7 +117,11 @@ procedure(_Wire(g_value t_session n_budget \@optional n_inline(0) "gtnx")  ; -> 
                     ((g_value == _ycSkillConnectUnbound) "{\"$t\":\"unbound\"}")
                     (numberp(g_value)
                         when(n_budget < 32 return(nil))
-                        ycJson::Encode(g_value)
+                        if(
+                            fixp(g_value)
+                            sprintf(nil "%d" g_value)
+                            ycJson::Encode(g_value)
+                        )
                     )
                     (stringp(g_value)
                         when(length(g_value) > n_budget return(nil))
@@ -143,7 +147,12 @@ procedure(_Wire(g_value t_session n_budget \@optional n_inline(0) "gtnx")  ; -> 
                                         )
                                         unless(s
                                             ; 单个元素超预算时保留外层结构，用占位符递归取回。
-                                            s = _XferWire(g_item t_session)
+                                            s = _XferWire(
+                                                g_item
+                                                t_session
+                                                if(n_inline > 2 n_inline - 2 0)
+                                                n_inline > 1
+                                            )
                                         )
                                         l_parts = tconc(l_parts s)
                                         n_used = n_used + length(s) + 1

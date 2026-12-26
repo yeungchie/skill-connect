@@ -17,6 +17,7 @@ let((t_file t_dir t_oo l_files)
         "test_function_cache.il"
         "test_alias.il"
         "test_list_cursor.il"
+        "test_list_protocol.il"
         "test_list_inplace.il"
         "test_release_all.il"
         "test_python_run.il"

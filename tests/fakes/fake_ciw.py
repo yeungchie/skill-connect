@@ -40,6 +40,7 @@ class FakeCiw:
         self.chunk_delay = 0.0
         self.ignore_exit = False
         self.exit_delay = 0.0
+        self.auto_page_size = 256
         self._stop = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
 
@@ -246,16 +247,22 @@ class FakeCiw:
         if op == "list_get":
             value = self._list_objects[str(payload.get("ref", ""))]
             index = int((payload.get("args") or [0])[0])
-            body = {"status": "ok", "value": to_wire(value[index])}
+            item = value[index]
+            wire = self._list_ref(item) if self.live_lists else to_wire(item)
+            body = {"status": "ok", "value": wire}
             self._send(f"RES_DATA {request_id} {json.dumps(body)}")
             return
         if op == "list_slice":
             value = self._list_objects[str(payload.get("ref", ""))]
             start, stop, step = (payload.get("args") or [None, None, 1])[:3]
-            body = {
-                "status": "ok",
-                "value": to_wire(value[slice(start, stop, step)]),
-            }
+            items = value[slice(start, stop, step)]
+            wire = [self._list_ref(item) for item in items] if self.live_lists else to_wire(items)
+            body = {"status": "ok", "value": wire}
+            self._send(f"RES_DATA {request_id} {json.dumps(body)}")
+            return
+        if op == "list_deep_copy":
+            value = self._list_objects[str(payload.get("ref", ""))]
+            body = {"status": "ok", "value": self._list_ref(value, deep=True)}
             self._send(f"RES_DATA {request_id} {json.dumps(body)}")
             return
         if op == "list_iter_begin":
@@ -266,7 +273,7 @@ class FakeCiw:
             body = {"status": "ok", "value": to_wire(iter_id)}
             self._send(f"RES_DATA {request_id} {json.dumps(body)}")
             return
-        if op == "list_iter_next":
+        if op in ("list_iter_next", "list_iter_next_deep"):
             iter_id = str(payload.get("ref", ""))
             entry = self._iter_objects[iter_id]
             value = self._list_objects[str(entry[0])]
@@ -274,7 +281,33 @@ class FakeCiw:
             limit = int((payload.get("args") or [256])[0])
             page = value[position : position + limit]
             entry[1] = position + len(page)
-            body = {"status": "ok", "value": to_wire(page)}
+            wire = (
+                self._list_ref(page, deep=True)
+                if op == "list_iter_next_deep"
+                else [self._list_ref(item) for item in page]
+                if self.live_lists
+                else to_wire(page)
+            )
+            body = {"status": "ok", "value": wire}
+            self._send(f"RES_DATA {request_id} {json.dumps(body)}")
+            return
+        if op in ("list_iter_next_page", "list_iter_next_page_deep"):
+            iter_id = str(payload.get("ref", ""))
+            entry = self._iter_objects[iter_id]
+            value = self._list_objects[str(entry[0])]
+            position = int(entry[1])
+            limit = int((payload.get("args") or [64])[0])
+            count = min(limit, self.auto_page_size)
+            page = value[position : position + count]
+            entry[1] = position + len(page)
+            more = 1 if position + len(page) < len(value) else 0
+            if op == "list_iter_next_page_deep":
+                wire = [self._list_ref(page, deep=True), more]
+            elif self.live_lists:
+                wire = [[self._list_ref(item) for item in page], more]
+            else:
+                wire = to_wire([page, more])
+            body = {"status": "ok", "value": wire}
             self._send(f"RES_DATA {request_id} {json.dumps(body)}")
             return
         if op == "call_func":
@@ -299,20 +332,28 @@ class FakeCiw:
         # 打开 live_lists 后按远端 SKILL 的行为返回 $ref，
         # 让客户端把变量值绑定成 SkillList 而不是内联快照。
         if self.live_lists and isinstance(value, list):
-            ref = next(
-                (name for name, item in self._list_objects.items() if item is value),
-                None,
-            )
-            if ref is None:
-                ref = f"r{len(self._list_objects) + 1}"
-                self._list_objects[ref] = value
-            return {
-                "$ref": ref,
-                "kind": "list",
-                "type": "list",
-                "repr": "",
-                "repr_live": True,
-            }
+            return self._list_ref(value)
+        return to_wire(value)
+
+    def _list_ref(self, value: Any, *, deep: bool = False) -> Any:
+        if isinstance(value, list):
+            if deep:
+                return [self._list_ref(item, deep=True) for item in value]
+            if self.live_lists:
+                ref = next(
+                    (name for name, item in self._list_objects.items() if item is value),
+                    None,
+                )
+                if ref is None:
+                    ref = f"r{len(self._list_objects) + 1}"
+                    self._list_objects[ref] = value
+                return {
+                    "$ref": ref,
+                    "kind": "list",
+                    "type": "list",
+                    "repr": "",
+                    "repr_live": True,
+                }
         return to_wire(value)
 
 

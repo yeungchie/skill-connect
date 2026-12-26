@@ -342,13 +342,17 @@ cfg = ns.variable.cfg  # 读回来是 SkillTable 活映射
 cfg["count"] = 3
 ```
 
-- list 一律返回 `SkillList` 活引用；切片、`copy()`、`list(...)` 才返回原生 list。
-  `iter(items)` 默认按页大小 1 逐元素读取；`SkillListIter(items, page_size=256)`
-  可自定义分页以减少远端往返，客户端不一次拉取完整列表。
+- list 一律返回 `SkillList` 活引用；切片、`to_list()`、`list(...)`、`+`、`*`
+  返回原生外层 list，嵌套列表元素仍可能是 `SkillList`。`to_list(deep=True)`
+  递归转换嵌套列表为原生 list（对象/table 仍是活引用，最多展开 32 层）。
+- `iter(items)` 默认按服务端字节预算动态分页；需要固定页大小时用
+  `SkillListIter(items, page_size=N)`，`page_size=1` 仍逐元素读取。
+  `SkillListIter(items, deep=True)` 将页内嵌套列表递归转换为原生 list。
 - table 返回 `SkillTable` 活映射，`tb[key]` 对应 SKILL 的 `table[key]`，缺失时按
   table 默认值返回。
 - 不可序列化对象返回 `SkillObject`，属性与 funobj 按 SKILL 名字访问，支持 TAB 补全。
 - `nil` 与空 list 都是 `SkillList()`。
+- `skill_expr(obj)` 返回可拼进 `inst.exec(...)` 的 SKILL 表达式（不访问远端）；支持 `SkillList` / `SkillTable` / `SkillObject` 以及 `None` / `bool` / `int` / `float` / `str` / `Symbol` 标量。执行前需保持来源活对象存活，仅用于性能场景的原始 SKILL 拼接。
 - `_` 开头的名字保留给 Python；SKILL 侧同名变量用下标访问，例如 `ns.variable["_ref"]`。
 - 命名空间通过 `inst.namespace.<ns>` / `inst.namespace(name)` 选择；绑定后的
   `ns.function` / `ns.variable` / `ns.plist` / `ns.dpl` 不接受 `NS::name` 这类跨命名空间限定名。

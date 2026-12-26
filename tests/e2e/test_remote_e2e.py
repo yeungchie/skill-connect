@@ -26,6 +26,7 @@ from skill_connect import (
     SkillTable,
     Symbol,
     protocol,
+    skill_expr,
 )
 from skill_connect.errors import (
     ClientClosed,
@@ -462,12 +463,24 @@ def test_remote_exec_results_errors_timeout_and_query(
     assert instance.exec("t").value is True
     assert instance.exec("3.5").value == 3.5
     assert instance.exec('"text"').value == "text"
+    assert instance.exec(skill_expr(True)).value is True
+    assert not instance.exec(skill_expr(False)).value
+    assert not instance.exec(skill_expr(None)).value
+    assert instance.exec(skill_expr(42)).value == 42
+    assert instance.exec(f"1 + {skill_expr(2.5)}").value == 3.5
+    assert instance.exec(f"1 + {skill_expr(1e20)}").value == 1e20 + 1
+    escaped_text = 'a"b\\c\n\t'
+    assert instance.exec(skill_expr(escaped_text)).value == escaped_text
     symbol = instance.exec("'someSymbol").value
     assert isinstance(symbol, Symbol)
     assert str(symbol) == "someSymbol"
+    assert str(instance.exec(skill_expr(Symbol("someSymbol"))).value) == "someSymbol"
+    exotic_symbol = instance.exec(skill_expr(Symbol("a b"))).value
+    assert isinstance(exotic_symbol, Symbol)
+    assert str(exotic_symbol) == "a b"
     callable_symbol = instance.exec("'list").value
     assert callable(callable_symbol)
-    assert callable_symbol(4, 5).copy() == [4, 5]
+    assert callable_symbol(4, 5).to_list() == [4, 5]
 
     empty = instance.exec("nil").value
     assert isinstance(empty, SkillList)
@@ -475,7 +488,7 @@ def test_remote_exec_results_errors_timeout_and_query(
     assert not instance.exec("list()").value
     short_list = instance.exec("list(1 2 3)").value
     assert isinstance(short_list, SkillList)
-    assert short_list.copy() == [1, 2, 3]
+    assert short_list.to_list() == [1, 2, 3]
 
     bad = instance.exec("undefinedE2EFunction()", timeout=e2e_config.request_timeout)
     assert not bad.ok
@@ -546,7 +559,7 @@ def test_remote_namespaces_functions_and_completion(
 
         value = namespace.func.list(1, "x", Symbol("y"))
         assert isinstance(value, SkillList)
-        assert value.copy() == [1, "x", Symbol("y")]
+        assert value.to_list() == [1, "x", Symbol("y")]
 
         instance.exec("procedure(e2eAdd(a b) a + b)").raise_for_status()
         assert namespace.func.e2eAdd(2, 3) == 5
@@ -663,12 +676,12 @@ def test_remote_live_list_and_identity(
         a = getattr(ns.var, a_name)
         assert isinstance(a, SkillList)
         assert not isinstance(a, list)
-        assert a.copy() == [1, 2, 3]
+        assert a.to_list() == [1, 2, 3]
 
         setattr(ns.var, b_name, a)
         b = getattr(ns.var, b_name)
         b.append(4)
-        assert a.copy() == [1, 2, 3, 4]
+        assert a.to_list() == [1, 2, 3, 4]
         assert instance.exec(f"eq({a_name} {b_name})").value is True
 
         setattr(
@@ -681,6 +694,15 @@ def test_remote_live_list_and_identity(
         setattr(ns.var, d_name, [*getattr(ns.var, b_name)])
         assert not instance.exec(f"eq({a_name} {d_name})").value
         assert instance.exec(f"equal({a_name} {d_name})").value is True
+        assert instance.exec(f"equal({skill_expr(a)} list(1 2 3 4))").value is True
+
+        nested_name = "e2eNested" + suffix
+        names.append(nested_name)
+        setattr(ns.var, nested_name, [1, [2, 3]])
+        nested = getattr(ns.var, nested_name)
+        nested_child = nested[1]
+        assert isinstance(nested_child, SkillList)
+        assert instance.exec(f"equal({skill_expr(nested_child)} list(2 3))").value is True
 
         items_name = "e2eItems" + suffix
         names.append(items_name)
@@ -693,7 +715,7 @@ def test_remote_live_list_and_identity(
         assert items[1] == 22
         assert isinstance(items[1:4], list)
         assert items[1:4] == [22, 3, 4]
-        assert items.copy() == [1, 22, 3, 4, 5]
+        assert items.to_list() == [1, 22, 3, 4, 5]
         assert 22 in items
         assert items.index(22) == 1
         assert items.count(22) == 1
@@ -701,27 +723,43 @@ def test_remote_live_list_and_identity(
         items.append(6)
         items.extend([7, 8])
         items.insert(0, 0)
-        assert items.copy() == [0, 1, 22, 3, 4, 5, 6, 7, 8]
+        assert items.to_list() == [0, 1, 22, 3, 4, 5, 6, 7, 8]
         assert items.pop() == 8
         items.remove(7)
         items.reverse()
-        assert items.copy() == [6, 5, 4, 3, 22, 1, 0]
+        assert items.to_list() == [6, 5, 4, 3, 22, 1, 0]
         items.sort()
-        assert items.copy() == [0, 1, 3, 4, 5, 6, 22]
+        assert items.to_list() == [0, 1, 3, 4, 5, 6, 22]
         items[1:3] = [30, 31]
-        assert items.copy() == [0, 30, 31, 4, 5, 6, 22]
+        assert items.to_list() == [0, 30, 31, 4, 5, 6, 22]
         del items[1:3]
-        assert items.copy() == [0, 4, 5, 6, 22]
+        assert items.to_list() == [0, 4, 5, 6, 22]
 
         iter_name = "e2eIter" + suffix
         names.append(iter_name)
         setattr(ns.var, iter_name, [1, 2, 3, 4, 5])
         live_iterable = getattr(ns.var, iter_name)
-        iterator = iter(live_iterable)
+        iterator = SkillListIter(live_iterable, page_size=1)
         assert next(iterator) == 1
         live_iterable[1] = 22
         assert next(iterator) == 22
+        iterator.close()  # type: ignore[attr-defined]
+        assert list(live_iterable) == [1, 22, 3, 4, 5]
         assert list(SkillListIter(live_iterable, page_size=2)) == [1, 22, 3, 4, 5]
+
+        nested_name = "e2eNested" + suffix
+        names.append(nested_name)
+        setattr(ns.var, nested_name, [1, [2, 3]])
+        nested = getattr(ns.var, nested_name)
+        shallow = nested.to_list()
+        assert isinstance(shallow[1], SkillList)
+        assert shallow[1].to_list() == [2, 3]
+        assert nested.to_list(deep=True) == [1, [2, 3]]
+        nested_shallow = list(nested)
+        assert nested_shallow[0] == 1
+        assert isinstance(nested_shallow[1], SkillList)
+        assert nested_shallow[1].to_list() == [2, 3]
+        assert list(SkillListIter(nested, deep=True)) == [1, [2, 3]]
 
         empty_name = "e2eEmpty" + suffix
         single_name = "e2eSingle" + suffix
@@ -739,10 +777,10 @@ def test_remote_live_list_and_identity(
         frames = []
         remote_client.trace = frames.append
         with releasable:
-            assert releasable.copy() == [1, 2]
+            assert releasable.to_list() == [1, 2]
         assert any(frame.get("type") == protocol.RELEASE_BATCH for frame in frames)
         # 释放的是临时引用，不是 SKILL 变量本身。
-        assert getattr(ns.var, release_name).copy() == [1, 2]
+        assert getattr(ns.var, release_name).to_list() == [1, 2]
     finally:
         for name in names:
             with contextlib.suppress(KeyError, UnboundVariable):
@@ -778,7 +816,9 @@ def test_remote_live_table(
         live["nested"] = [10, 20]
         nested = live["nested"]
         nested[1] = 99
-        assert live["nested"].copy() == [10, 99]
+        assert live["nested"].to_list() == [10, 99]
+        assert instance.exec(f"tablep({skill_expr(live)})").value is True
+        assert instance.exec(f"equal({skill_expr(live['nested'])} list(10 99))").value is True
         assert live._get("missing", "fallback") == 77
         entries = live._items()
         assert entries
@@ -879,7 +919,8 @@ def test_remote_plist_dpl_and_object(
         assert point.distanceTo(origin) == 5.0
         translated = point.translate(1, 2)
         assert isinstance(translated, SkillObject)
-        assert translated.toSkill().copy() == [4.0, 6.0]
+        assert translated.toSkill().to_list() == [4.0, 6.0]
+        assert instance.exec(f"eq({skill_expr(translated)} {skill_expr(translated)})").value is True
         assert point.__skill__.has("x")
         attribute_names = [str(item) for item in point.__skill__.attributes()]
         assert {"x", "y", "distanceTo"} <= set(attribute_names)
@@ -928,7 +969,7 @@ def test_remote_large_transfer_chunking(
         assert live_list[0] == 99
 
         frames.clear()
-        copied = live_list.copy()
+        copied = live_list.to_list()
         assert copied == [99] + big_list[1:]
         assert any(frame.get("type") == protocol.RES_BEGIN for frame in frames)
         assert any(frame.get("type") == protocol.RES_CHUNK for frame in frames)
