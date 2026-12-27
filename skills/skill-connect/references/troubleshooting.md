@@ -32,6 +32,7 @@
 | `X11Unavailable` / `X11Disabled` | 服务端无可用 X display/缺依赖，或截屏/动作被配置禁用 | 报告用户检查服务端 `x11` 可选依赖、`DISPLAY`/`XAUTHORITY` 与 `config.toml` 的 `x11_*` 开关 |
 | `X11Busy` / `X11Timeout` | X11 侧路队列满或操作超时 | 稍后重试诊断；不要因此判断 CIW 已死 |
 | `X11FingerprintMismatch` / `X11NotActive` / `X11InvalidPoint` / `X11TargetGone` / `X11OwnershipMismatch` / `X11ActionFailed` | 动作前校验失败（窗口变化、失焦、坐标越界、目标不属于当前 CIW、未声明 `WM_DELETE_WINDOW`）或事件注入失败 | 重新 `diagnose()` 后再决定下一步；不要盲目重试同一动作 |
+| `geOpen()` 弹出 `Could not Edit` 或返回假值 `SkillList()` | `mode="a"` 无编辑权限 / 单元只读，或单元不存在；只读浏览用 `mode="r"`，只做数据读取用 `dbOpenCellViewByType(..., "r")` | 先用 X11 侧路查看并理解弹窗内容再决定动作；不要关闭后原样重试编辑打开，改用只读方式 |
 
 `timeout` / `uncertain` 只在为 `Instance`（或 `exec`）配置了有限超时时出现；默认不设超时，CIW 阻塞会一直等待。需要恢复控制时用 X11 侧路诊断并解除阻塞，或关闭 Instance/Client 结束等待。
 
@@ -53,7 +54,7 @@
 
 ## 已知限制
 
-- X11 只提供侧路只读 `diagnose()` / `screenshot()` 与显式单步 `close_window()` / `key()` / `click()`；没有自动恢复、图像识别、语义按钮或自动重试。CIW 被模态对话框/死锁堵住时不要假设进程已死或强制 `exit()`；按 `recipes.md` 的独立优先级闭环处理：查看优先 `diagnose()`、按需才 `screenshot()`；操作优先 `close_window()`、其次 `key()`、最后 `click()`；长请求用 `inst.query(request_id)` 取回迟到回执。
+- X11 只提供侧路只读 `diagnose()` / `screenshot()` 与显式单步 `close_window()` / `key()` / `click()`；没有自动恢复、图像识别、语义按钮或自动重试。CIW 被模态对话框/死锁堵住时不要假设进程已死或强制 `exit()`；不要看到弹窗就一律关闭：先用 `diagnose()` 的 `title` / `wm_class` / `states` / `protocols` 判断，属性不足以说明提示文字与按钮时用 `screenshot()` 查看画面内容，再决定该关闭、确认、取消还是其他动作；决定后按成本顺序在 `close_window()` / `key()` / `click()` 中选择手段并重新查看确认；长请求用 `inst.query(request_id)` 取回迟到回执。
 - 没有变量成员枚举，也没有所有命名空间的函数枚举；`ns.search_functions(pattern)` 与 `dir(ns.func)` 只覆盖本地 IL 官方函数补全缓存且不发远端请求。缓存外需要完整搜索时用 `ns.func.listFunctions("prefix")` 并配合 `SkillListIter(..., page_size=N)` 或 `to_list()`；查签名用 `fn.help()` / `fn.__doc__`（返回 `None` 也可能表示函数不存在）。不要用 `exec` 拼接这些已有 API。
 - 同一 `Instance` 的公开请求串行；没有按 `request_id` 阻塞等待或取消已投递请求的能力，也没有流式输出 API。`client.submit()` 的 `Job` 只管理当前进程内的后台调用，不能取消任务。
 - `x11.keys()` 只列当前 keymap 的基础层键名；`x11.key()` 不支持 Shift 和组合键。需要其他键名时先 `x11.keys()` 确认当前 Agent display 的可用集合。

@@ -13,8 +13,9 @@ description: 通过 skill-connect 的 Python API 操作运行中的 Cadence Virt
 - `Client` 是连接入口，`Instance` 对应一个运行中的 Virtuoso CIW。同一 CIW 串行执行 SKILL 请求；执行默认不设超时，需要时限时在创建 `Instance` 时传 `timeout`（包含排队时间的端到端秒数），`inst.exec(..., timeout=...)` 可单次覆盖。`busy()` / `query()` / `exit()` 等控制操作保留各自的有限超时。
 - 调用链为 Python → 本地 socket 或 SSH/Bridge → Agent → CIW。`SkillList`、`SkillTable`、`SkillObject` 等是留在 CIW 的活引用，客户端只保存代理。
 - **首选原则**：常规操作一律通过 `ns.func` / `ns.var` / 活引用 / 专用方法等结构化 API 完成；`inst.exec()` 只是在没有对应结构化 API 时的最后兜底，绝不能为了调用已有函数或读写变量去拼接 SKILL 字符串。循环、条件和局部逻辑写在 Python 侧。
+- **不确定用哪个 SKILL 函数时先查**：不要凭记忆猜函数名或参数。先用 `ns.search_functions("regex")` 或 `dir(ns.func)` 查本地 IL 官方函数补全缓存；缓存外或需要完整列表时用 `ns.func.listFunctions("prefix")`（返回活列表，大结果配合 `SkillListIter`）；对候选函数用 `fn.help()` / `fn.__doc__`、`fn.describe()`、`fn.arglist()` 查文档与参数。缓存只用于发现候选，不代表完整函数范围；最终以实际调用结果为准。
 - 远程 `Client` 有一条 SSH，同时最多绑定一个活跃 `Instance`；需要互不影响的多个远端实例时创建多个 `Client`。本地 `Client` 可以同时绑定多个实例。
-- X11 诊断、截图与受控动作走独立的 `client.x11(code, label=...)`；它不创建 `Instance`、不进入 CIW 队列，CIW 被模态窗口堵住时仍可使用。当前没有 MCP 工具。CIW 阻塞时 `busy()` 可能是 `unknown`；只有配置了执行超时时，长请求才可能 `timeout` 或 `uncertain`。进程仍可能存活，不要假设已经死亡。查看与操作分开选择：查看优先 `diagnose()`，属性不足以判断画面时才 `screenshot()`；操作优先 `close_window()`，其次 `key()`，最后 `click()`。
+- X11 诊断、截图与受控动作走独立的 `client.x11(code, label=...)`；它不创建 `Instance`、不进入 CIW 队列，CIW 被模态窗口堵住时仍可使用。当前没有 MCP 工具。CIW 阻塞时 `busy()` 可能是 `unknown`；只有配置了执行超时时，长请求才可能 `timeout` 或 `uncertain`。进程仍可能存活，不要假设已经死亡。查看与操作分开选择：先看 `diagnose()` 的结构化属性（`title` / `wm_class` / `states` / `protocols` 等），不足以判断弹窗提示文字与按钮时用 `screenshot()` 查看画面，再根据内容决定应做的动作；决定后按成本由低到高选手段：关闭/取消窗口且声明 `WM_DELETE_WINDOW` 时用 `close_window()`，特定按键用 `key()`，需要按钮定位才用 `shot.click()`；不要看到模态窗口就一律关闭。
 
 ## 连接与实例选择
 
@@ -83,9 +84,9 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 
 ## X11 旁路与意外弹窗
 
-CIW 被模态弹窗阻塞时，不要重发长请求、`inst.exit()` 或杀进程；用 `session.x11()` 独立侧路，不占 `Instance._lock` 或活跃 Instance 名额。查看与操作分开：
-- **查看**：`wait_modal()`/`diagnose()` 的结构化属性、焦点、`protocols`、`states` 优先；只有属性不足以判断画面内容时才 `screenshot()`。
-- **操作**：`close_window()`（协议事件）→ `key()`（键盘）→ `click()`（鼠标）；动作后重新查看确认。
+CIW 被模态弹窗阻塞时，不要重发长请求、`inst.exit()` 或杀进程；用 `session.x11()` 独立侧路，不占 `Instance._lock` 或活跃 Instance 名额。先查看并理解弹窗内容，再决定做什么，最后选择动作方式：
+- **查看与理解**：`wait_modal()`/`diagnose()` 的结构化属性（`title`、`wm_class`、`states`、`protocols`、焦点等）优先；如果标题和属性不足以说明提示文字与按钮含义，用 `screenshot(scope="content", window_id=...)` 查看弹窗画面并读取内容，判断它是什么提示、对当前任务应选哪个动作（确认/取消/忽略/关闭等）。不要看到模态窗口就一律关闭。
+- **决定与操作**：先确定要执行的动作（例如错误提示通常确认/关闭后修正原操作，二选一确认框要按任务目标选 OK 或 Cancel），再按成本由低到高选手段：确需关闭/取消窗口且窗口声明 `WM_DELETE_WINDOW` 时用 `close_window()`；需要特定按键时用 `key()`；需要视觉定位按钮时先 `screenshot()` 再 `shot.click()`。`close_window()` 是窗口关闭请求，不保证等价于语义上的 OK/Yes 按钮；动作后重新查看确认。
 - **对话式 AI 介入**：同步工具调用若一直阻塞，LLM 无法中途行动。创建 `Instance` 时显式设置较短 `timeout`（如 10–20 秒，外层工具超时更大），把到期的 `UncertainError`（结构化调用）或 `Result.status == "uncertain"`（`exec`）当作归还控制权，输出 `request_id` 后结束本次调用；下一次调用用 `session.x11()` 处置弹窗，再用 `query(request_id)` 轮询结果。未设置超时的默认行为只适合能自行完成的长脚本。
 
 ```python
@@ -94,14 +95,16 @@ with session.x11() as x11:
     # 仅有 code/label 时用 client.x11("7K4M-2XQ9") / client.x11(label="...")
     dialog = x11.wait_modal(timeout=8.0)
     if dialog is not None:
-        # 先基于结构化事实决策；不足时再 diagnose()，最后才 screenshot()
+        print(dialog.window_id, dialog.title, dialog.wm_class, dialog.protocols)
+        # 标题/属性不足以判断提示内容与按钮时，先截图查看画面：
+        # shot = x11.screenshot(scope="content", window_id=dialog.window_id, include_cursor=False)
+        # shot.save("dialog.png")
+        # 根据弹窗实际内容决定动作；例如确认是错误提示并决定关闭后：
         if "WM_DELETE_WINDOW" in dialog.protocols:
             x11.close_window(dialog.window_id, expect_fingerprint=dialog.fingerprint)
         else:
             x11.key(dialog.window_id, "Escape", expect_fingerprint=dialog.fingerprint)
-        # 需要视觉定位按钮时才截图：
-        # shot = x11.screenshot(scope="content", window_id=dialog.window_id)
-        # shot.click(x11, px, py)
+        # 若决定点击某个按钮：shot.click(x11, px, py)（按实际截图替换坐标）
 ```
 
 - 已有 `SessionInfo` 用 `session.x11()`；只有已知 `code`/`label` 时用 `client.x11(...)`。`wait_modal(timeout=8.0)` 返回活动/聚焦的模态 `WindowInfo` 或 `None`，不截图。
@@ -138,8 +141,8 @@ with session.x11() as x11:
 
 ## 常用操作配方
 
-- 当前 cellview：`cv = inst.namespace().func.geGetEditCellView()`；数据库属性用 `cv.__db__.cellName`、`cv.__db__.libName`、`cv.__db__.viewName` 读取（单个数据库对象通常也可直接 `cv.cellName`、`cv.bBox`，两者分别对应 `~>` 与 `->`）。
-- 打开/浏览单元窗口：`win = ns.func.geOpen(lib="LIB", cell="CELL", view="layout", mode="r")`，先判真再用 `cv = win.cellView`；失败返回假值 `SkillList()`。`mode="a"` 需要可编辑权限，只读单元可能弹出 `Could not Edit` 模态框并使调用阻塞。
+- 无窗口读取单元数据（bbox、对象、label 等，不需要显示 GUI 时）：`cv = ns.func.dbOpenCellViewByType("LIB", "CELL", "layout", "maskLayout", "r")`；非交互、不创建窗口、不会触发 GUI 弹窗，失败返回假值 `SkillList()`，非窗口 cellview 用完可 `ns.func.dbClose(cv)`。当前编辑窗口对应的 cellview 用 `cv = inst.namespace().func.geGetEditCellView()`。数据库属性用 `cv.__db__.cellName`、`cv.__db__.libName`、`cv.__db__.viewName` 读取（单个数据库对象通常也可直接 `cv.cellName`、`cv.bBox`，两者分别对应 `~>` 与 `->`）。
+- 在 GUI 中显示单元窗口（用户要求查看窗口或交互编辑时）：`win = ns.func.geOpen(lib="LIB", cell="CELL", view="layout", mode="r")`，先判真再用 `cv = win.cellView`；失败返回假值 `SkillList()`。`mode="a"` 需要可编辑权限，只读单元可能弹出 `Could not Edit` 模态框并使调用阻塞；先查看弹窗内容再决定解阻塞与改用 `mode="r"` / 非交互读取方式。
 - 创建/删除对象：`rect = ns.func.dbCreateRect(cv, ["MET1", "drawing"], [[0, 0], [1, 1]])`；`ns.func.dbDeleteObject(rect)`。
 - 对象方法：`inst.namespace.ycPathLib.func.Path("a/b.txt").name()`；命名空间必须从 `inst.namespace` 选择。
 - 更多连接、cellview、对象、list/table、文件、`run`、`headless` 示例见 `references/recipes.md`。

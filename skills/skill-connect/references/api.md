@@ -160,12 +160,12 @@ x11.close() -> None
 - X11 请求走 Agent 侧路，不进入 CIW 队列、不获取 `Instance._lock`；CIW 被模态弹窗阻塞时仍可用。`X11Session` 不占用远程 Client 的活跃实例名额。
 - `wait_modal(timeout=8.0)` 轮询 `diagnose()` 等待模态窗口，返回优先活动/聚焦的 `WindowInfo`，超时返回 `None`；不截图。
 - `keys(timeout=5.0)` 经 Agent 侧路读取当前 X keymap，返回 `key()` 可直接使用的无修饰键 keysym 名称（排序去重）；不进入 CIW 队列、不取 `Instance._lock`，弹窗阻塞时仍可查询。当前不支持 Shift/组合键；需要 Shift 的符号不会作为基础键列出。
-- 查看与操作分开：查看优先 `diagnose()`（属性/状态），属性不足以判断画面内容时才 `screenshot()`；操作优先 `close_window()`（协议事件）→ `key()`（键盘事件）→ `click()`（鼠标事件）。两者在循环中交替，每次动作后重新查看确认。
+- 查看与操作分开，且先理解内容再决定动作：查看优先 `diagnose()`（属性/状态），属性不足以说明弹窗提示文字与按钮含义时才 `screenshot()` 读取画面内容；明确要执行的动作后，再选成本较低的手段：关闭/取消窗口且声明 `WM_DELETE_WINDOW` 时用 `close_window()`，特定按键用 `key()`，需要视觉定位按钮才用 `click()`。`close_window()` 是窗口关闭请求，不等价于 OK/Yes 等语义按钮；每次动作后重新查看确认。
 - `Diagnosis` 字段：`agent_alive`、`ciw_alive`、`queue_depth`、`running_request`、`x11_state`、`x11_error`、`display`、`windows`、`active_window_id`、`focused_window_id`、`hint`、`observed_at`；`hint` 为 `suspected_modal_dialog` / `operation_in_progress` / `None`。
 - `WindowInfo` 字段：`window_id`、`frame_window_id`、`title`、`wm_class`、`pid`、`client_rect`、`frame_rect`、`window_types`、`states`、`transient_for`、`resource_base`、`viewable`、`active`、`focused`、`modal`、`fingerprint`、`protocols`（`WM_PROTOCOLS` 声明的协议名元组）。
 - `Screenshot` 字段：`png`、`width`、`height`、`captured_at`、`scope`、`include_cursor`、`window_id`、`frame_window_id`、`capture_rect`、`client_rect`、`frame_rect`、`cursor_position`、`window_fingerprint`；`save(path)` 保存 PNG 文件；`shot.click(x11, px, py, button="left", timeout=5.0)` 用截图内像素坐标点击该截图的目标窗口（自动换算根坐标并携带截图指纹；无目标窗口的屏幕截图会报错）。
 - `click` 的 `x/y` 为屏幕根坐标，可由截图坐标换算：`root_x = capture_rect[0] + px`、`root_y = capture_rect[1] + py`；`button` 为 `left` / `middle` / `right`。`key` 为单个 X11 keysym 名称（如 `Escape`、`Tab`、`Return`）。
-- `close_window()` 发送 ICCCM `WM_DELETE_WINDOW` ClientMessage（不是强杀）；目标窗口必须声明 `WM_DELETE_WINDOW`，且不需要处于活动/聚焦状态。协议关窗是异步请求，调用后应稍候再用 `diagnose()` 确认。
+- `close_window()` 发送 ICCCM `WM_DELETE_WINDOW` ClientMessage（不是强杀）；目标窗口必须声明 `WM_DELETE_WINDOW`，且不需要处于活动/聚焦状态。它只表示关闭请求，不等价于语义按钮（如 OK/Yes），应先查看弹窗内容决定动作；协议关窗是异步请求，调用后应稍候再用 `diagnose()` 确认。
 - `click()` / `key()` / `close_window()` 是显式单步动作，必须带 `expect_fingerprint`；服务端重新校验目标归属和指纹，`click` / `key` 还校验活动/聚焦状态与点击范围后执行一次，失败不重试。`screenshot()` 的 `window_fingerprint` 可与 `WindowInfo.fingerprint` 对照。
 
 ## 结果与状态对象
