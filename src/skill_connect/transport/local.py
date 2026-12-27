@@ -24,7 +24,7 @@ def read_instance(code: str, runtime: Path | None = None) -> dict[str, Any]:
     runtime = runtime or default_runtime_dir()
     path = runtime / "instances" / f"{normalize_code(code)}.json"
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(_runtime.read_text_retry(path))
     except FileNotFoundError as exc:
         raise InstanceNotFound(f"no live instance {code!r}") from exc
     except (OSError, json.JSONDecodeError) as exc:
@@ -50,14 +50,16 @@ class LocalTransport:
         except OSError as exc:
             raise TransportError(f"cannot connect to instance {self.code}: {exc}") from exc
         self.sock.settimeout(None)
-        self._writer = protocol.FrameWriter(self.sock.makefile("wb"), lock=threading.Lock())
-        self._pump = ReaderPump(self.sock.makefile("rb"))
+        self._writer_stream = self.sock.makefile("wb")
+        self._reader_stream = self.sock.makefile("rb")
+        self._writer = protocol.FrameWriter(self._writer_stream, lock=threading.Lock())
+        self._pump = ReaderPump(self._reader_stream)
         self._pump.start()
 
     def send(self, message: dict[str, Any] | protocol.BinaryFrame) -> None:
         try:
             self._writer.write(message)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             raise SessionGone(f"agent connection closed: {self.code}") from exc
 
     def recv(self, timeout: float | None = None) -> dict[str, Any] | protocol.BinaryFrame | None:
@@ -74,5 +76,12 @@ class LocalTransport:
         with contextlib.suppress(Exception):
             self._writer.write({"type": protocol.BYE})
         with contextlib.suppress(OSError):
+            self.sock.shutdown(socket.SHUT_WR)
+        with contextlib.suppress(OSError):
             self.sock.close()
         self._pump.join()
+        if not self._pump.thread.is_alive():
+            with contextlib.suppress(Exception):
+                self._reader_stream.close()
+            with contextlib.suppress(Exception):
+                self._writer_stream.close()

@@ -5,21 +5,12 @@ import threading
 import time
 from pathlib import Path
 
+from agent_support import wait_for_registry
 from fakes.fake_ciw import FakeCiw
 
 from skill_connect.agent import Agent
 from skill_connect.client import Client
 from skill_connect.errors import SessionGone
-
-
-def _wait_registry(runtime: Path, code: str, timeout: float = 5.0) -> None:
-    path = runtime / "instances" / f"{code}.json"
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if path.exists():
-            return
-        time.sleep(0.02)
-    raise AssertionError(f"agent {code} did not register")
 
 
 def _start_agent(runtime: Path, code: str) -> tuple[Agent, FakeCiw]:
@@ -36,7 +27,7 @@ def _start_agent(runtime: Path, code: str) -> tuple[Agent, FakeCiw]:
         log_dir=str(runtime / "logs"),
     )
     threading.Thread(target=agent.start, daemon=True).start()
-    _wait_registry(runtime, code)
+    wait_for_registry(runtime, code)
     return agent, ciw
 
 

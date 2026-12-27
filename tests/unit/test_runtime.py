@@ -26,6 +26,80 @@ def test_read_instances_skips_broken_entries(tmp_path: Path) -> None:
     assert [entry["instance_id"] for entry in entries] == ["ABCD"]
 
 
+def test_read_instances_hides_starting_placeholders(tmp_path: Path) -> None:
+    directory = tmp_path / "instances"
+    directory.mkdir()
+    (directory / "ACTIVE01.json").write_text(
+        json.dumps({"state": "active", "pid": os.getpid(), "socket": "tcp:127.0.0.1:1"}),
+        encoding="utf-8",
+    )
+    (directory / "START001.json").write_text(
+        json.dumps({"state": "starting", "pid": os.getpid(), "socket": ""}),
+        encoding="utf-8",
+    )
+
+    entries = _runtime.read_instances(tmp_path)
+
+    assert [entry["instance_id"] for entry in entries] == ["ACTIVE01"]
+
+
+def test_read_registry_retries_transient_permission_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "ABCD.json"
+    path.write_text('{"pid": 1}', encoding="utf-8")
+    original = Path.read_text
+    attempts = 0
+
+    def flaky_read_text(self: Path, *args: object, **kwargs: object) -> str:
+        nonlocal attempts
+        if self == path and attempts < 2:
+            attempts += 1
+            exc = PermissionError("sharing violation")
+            exc.winerror = 32
+            raise exc
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky_read_text)
+
+    assert _runtime.read_registry(path) == {"pid": 1}
+    assert attempts == 2
+
+
+def test_replace_file_retries_transient_permission_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "source.json"
+    target = tmp_path / "target.json"
+    source.write_text("new", encoding="utf-8")
+    original = _runtime.os.replace
+    attempts = 0
+
+    def flaky_replace(src: object, dst: object) -> None:
+        nonlocal attempts
+        if attempts < 2:
+            attempts += 1
+            exc = PermissionError("sharing violation")
+            exc.winerror = 32
+            raise exc
+        original(src, dst)
+
+    monkeypatch.setattr(_runtime.os, "replace", flaky_replace)
+
+    _runtime.replace_file(source, target)
+
+    assert attempts == 2
+    assert target.read_text(encoding="utf-8") == "new"
+    assert not source.exists()
+
+
+def test_windows_permission_error_is_transient(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_runtime.os, "name", "nt")
+    assert _runtime._is_transient_io_error(PermissionError("busy"))
+
+
 def test_find_instance_normalizes_code(tmp_path: Path) -> None:
     directory = tmp_path / "instances"
     directory.mkdir()

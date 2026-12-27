@@ -1,9 +1,9 @@
 import os
 import threading
-import time
 from pathlib import Path
 
 import pytest
+from agent_support import wait_for_registry
 from fakes.fake_ciw import FakeCiw
 
 from skill_connect.agent import Agent
@@ -18,15 +18,6 @@ def pytest_addoption(parser):
             "run real end-to-end tests using the external configuration in .env or the environment"
         ),
     )
-
-
-def _wait_for_registry(runtime: Path, timeout: float = 5.0) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if list((runtime / "instances").glob("*.json")):
-            return
-        time.sleep(0.02)
-    raise AssertionError("agent did not register")
 
 
 @pytest.fixture()
@@ -46,7 +37,7 @@ def stack(tmp_path: Path):
         log_dir=str(tmp_path / "logs"),
     )
     threading.Thread(target=agent.start, daemon=True).start()
-    _wait_for_registry(tmp_path)
+    wait_for_registry(tmp_path)
     yield agent, ciw
     agent._cleanup()
     ciw.stop()

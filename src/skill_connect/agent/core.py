@@ -462,6 +462,8 @@ class Session:
                 break
         self.closed.set()
         with contextlib.suppress(OSError):
+            self.conn.shutdown(socket.SHUT_RDWR)
+        with contextlib.suppress(OSError):
             self.conn.close()
 
     def drain(self, timeout: float = 2.0) -> bool:
@@ -939,7 +941,7 @@ class Agent:
         tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         with contextlib.suppress(OSError):
             tmp.chmod(0o600)
-        os.replace(tmp, self._instance_file)
+        _runtime.replace_file(tmp, self._instance_file)
 
     def _remove_instance_files(self, code: str) -> None:
         with contextlib.suppress(FileNotFoundError):

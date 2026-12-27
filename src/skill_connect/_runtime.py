@@ -9,8 +9,39 @@ from __future__ import annotations
 import json
 import os
 import stat
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, TypeVar
+
+T = TypeVar("T")
+_IO_RETRY_ATTEMPTS = 20
+_IO_RETRY_BASE_DELAY = 0.001
+
+
+def _is_transient_io_error(exc: OSError) -> bool:
+    if getattr(exc, "winerror", None) in {5, 32, 33}:
+        return True
+    return os.name == "nt" and isinstance(exc, PermissionError)
+
+
+def retry_transient_io(action: Callable[[], T]) -> T:
+    attempt = 0
+    while True:
+        try:
+            return action()
+        except OSError as exc:
+            attempt += 1
+            if attempt >= _IO_RETRY_ATTEMPTS or not _is_transient_io_error(exc):
+                raise
+            time.sleep(_IO_RETRY_BASE_DELAY * attempt)
+
+
+def read_text_retry(path: Path) -> str:
+    return retry_transient_io(lambda: path.read_text(encoding="utf-8"))
+
+
+def replace_file(source: Path, target: Path) -> None:
+    retry_transient_io(lambda: os.replace(source, target))
 
 
 def runtime_dir() -> Path:
@@ -142,7 +173,7 @@ def pid_alive(pid: int | None) -> bool:
 
 def read_registry(path: Path) -> dict[str, Any] | None:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_text_retry(path))
     except (OSError, json.JSONDecodeError):
         return None
     return data if isinstance(data, dict) else None
@@ -156,7 +187,7 @@ def read_instances(runtime: Path | None = None) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for path in sorted(directory.glob("*.json")):
         data = read_registry(path)
-        if data is None:
+        if data is None or data.get("state") == "starting":
             continue
         data.setdefault("instance_id", path.stem)
         result.append(data)

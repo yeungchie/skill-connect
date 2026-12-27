@@ -8,6 +8,7 @@ import zlib
 from pathlib import Path
 
 import pytest
+from agent_support import wait_for_registry
 from fakes.fake_ciw import FakeCiw
 
 from skill_connect.agent import Agent
@@ -32,16 +33,6 @@ from skill_connect.errors import (
     X11TargetGone,
     X11Unavailable,
 )
-
-
-def _wait_registry(runtime: Path, code: str, timeout: float = 5.0) -> None:
-    path = runtime / "instances" / f"{code}.json"
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if path.exists():
-            return
-        time.sleep(0.02)
-    raise AssertionError(f"agent {code} did not register")
 
 
 class FakeX11Backend:
@@ -150,7 +141,7 @@ def _start_agent(
         x11_config=config,
     )
     threading.Thread(target=agent.start, daemon=True).start()
-    _wait_registry(runtime, code)
+    wait_for_registry(runtime, code)
     return agent, ciw
 
 
