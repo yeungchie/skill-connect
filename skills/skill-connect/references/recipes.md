@@ -71,8 +71,10 @@ with Client.local() as client:
             cell="CELL",
             view="layout",
             viewType="maskLayout",
-            mode="a",              # "r" 只读浏览
+            mode="r",              # 浏览用 "r"；编辑用 "a" 需要写权限
         )
+        if not win:                # 失败时返回 nil（Python 侧为假值 SkillList()）
+            raise RuntimeError("geOpen did not return a window")
         cv = win.cellView
 
         print(cv.__db__.libName, cv.__db__.cellName, cv.__db__.viewName)
@@ -80,7 +82,7 @@ with Client.local() as client:
         print(bbox)
 ```
 
-- `geOpen()` 打开或激活单元窗口并返回窗口活引用，`win.cellView` 是该窗口的 cellview；只想取当前编辑单元时用 `ns.func.geGetEditCellView()`。
+- `geOpen()` 打开单元窗口并返回窗口活引用，`win.cellView` 是该窗口的 cellview；失败时返回 `nil`（Python 侧为假值 `SkillList()`），访问 `win.cellView` 前先判真。浏览用 `mode="r"`；`mode="a"` 需要该单元可编辑，否则 Virtuoso 可能弹出 `Could not Edit` 模态框并使调用阻塞，此时可用 `session.x11()` 关闭弹窗，之后 `geOpen` 返回 `nil`。只想取当前编辑单元时用 `ns.func.geGetEditCellView()`（它不一定指向只读窗口的 cellview）。
 - `cv.__db__.bBox` 是 live 列表，`to_list(deep=True)` 才展开成原生嵌套 list。
 - 顶层 label 名字的批量读取见下文“大量对象：批量读取属性”；`cv~>shapes` 是当前 cellview 的顶层 shape 列表，不含子单元内部对象。
 
@@ -152,11 +154,14 @@ for value in SkillListIter(items, page_size=256):
 `SkillListIter(shapes, page_size=N)` 只按页读取对象引用本身；随后逐个 `shape.__db__.attr` 每次仍是一次远端请求。要减少往返，优先使用能一次返回目标数据的 SKILL 函数；没有对应结构化 API 时，把遍历、过滤和汇总放到一次 SKILL 侧执行，只返回最终结果：
 
 ```python
+# 已有目标 cellview 活引用 cv（来自 geOpen().cellView 或 geGetEditCellView()）
+from skill_connect import skill_expr
+
 # 一次性在 SKILL 侧筛选顶层 label 并取回名字；不需要逐对象发请求
+cv_expr = skill_expr(cv)          # 保持 cv 存活；执行时按远端当前值解析
 result = inst.exec(
-    "let((cv shapes) "
-    "cv = geGetEditCellView() "
-    'shapes = setof(s cv~>shapes s~>objType == "label") '
+    "let((shapes) "
+    f'shapes = setof(s {cv_expr}~>shapes s~>objType == "label") '
     "shapes~>theLabel)"
 )
 result.raise_for_status()
@@ -172,6 +177,7 @@ names = result.value.to_list()     # 一次批量传输，得到原生 list[str]
 - 返回结果尽量是扁平的标量列表；嵌套列表里的元素在 Python 侧仍是活引用 `SkillList`，继续读取仍会逐项请求。
 - 能在 SKILL 侧完成的过滤、统计、去重也放在同一段 SKILL 内，只把最终结果传回客户端。
 - `cv~>shapes` 是 cellview 的顶层 shape 列表（不含子单元内部对象）；label 的文本属性是 `theLabel`。
+- `cv` 可以是 `geOpen(...).cellView` 或 `geGetEditCellView()`；`geGetEditCellView()` 返回当前编辑 cellview，不一定是只读窗口的 cellview，因此对已打开的目标窗口优先使用 `skill_expr(cv)`。
 
 ## `SkillTable` 与默认值
 

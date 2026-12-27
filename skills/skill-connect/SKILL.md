@@ -139,6 +139,7 @@ with session.x11() as x11:
 ## 常用操作配方
 
 - 当前 cellview：`cv = inst.namespace().func.geGetEditCellView()`；数据库属性用 `cv.__db__.cellName`、`cv.__db__.libName`、`cv.__db__.viewName` 读取（单个数据库对象通常也可直接 `cv.cellName`、`cv.bBox`，两者分别对应 `~>` 与 `->`）。
+- 打开/浏览单元窗口：`win = ns.func.geOpen(lib="LIB", cell="CELL", view="layout", mode="r")`，先判真再用 `cv = win.cellView`；失败返回假值 `SkillList()`。`mode="a"` 需要可编辑权限，只读单元可能弹出 `Could not Edit` 模态框并使调用阻塞。
 - 创建/删除对象：`rect = ns.func.dbCreateRect(cv, ["MET1", "drawing"], [[0, 0], [1, 1]])`；`ns.func.dbDeleteObject(rect)`。
 - 对象方法：`inst.namespace.ycPathLib.func.Path("a/b.txt").name()`；命名空间必须从 `inst.namespace` 选择。
 - 更多连接、cellview、对象、list/table、文件、`run`、`headless` 示例见 `references/recipes.md`。
