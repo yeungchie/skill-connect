@@ -750,7 +750,8 @@ def test_namespace_accessors_share_one_shape() -> None:
 
 
 def test_namespace_chained_completion_through_readonly_accessors() -> None:
-    from IPython.core.completer import IPCompleter
+    completer_module = pytest.importorskip("IPython.core.completer")
+    IPCompleter = completer_module.IPCompleter
 
     instance = FakeInstance()
     instance._official_functions = ("dbCreateRect", "geOpen")

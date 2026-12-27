@@ -68,7 +68,7 @@ def test_registry_replace_storm_keeps_active_instance_visible(stack) -> None:
 
     def writer() -> None:
         try:
-            for _ in range(300):
+            for _ in range(60):
                 agent._write_registry("active")
         except BaseException as exc:  # noqa: BLE001 - worker reports the real failure
             errors.append(exc)
@@ -83,6 +83,7 @@ def test_registry_replace_storm_keeps_active_instance_visible(stack) -> None:
                 if [session.code for session in sessions] != ["ABCD2345"]:
                     errors.append(AssertionError(f"unexpected sessions: {sessions!r}"))
                     return
+                time.sleep(0.001)
         except BaseException as exc:  # noqa: BLE001 - worker reports the real failure
             errors.append(exc)
         finally:

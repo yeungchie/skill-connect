@@ -128,8 +128,12 @@ def test_bridge_open_seek_tell_truncate_append_and_exclusive(tmp_path: Path) -> 
             handle.seek(0)
             assert handle.read() == b"0123++"
 
+        with open(path, "r+b") as local_handle, pytest.raises(
+            (ValueError, OSError)
+        ) as expected_error:
+            local_handle.seek(0, 3)
         with client.open(path, "r+b") as handle:
-            with pytest.raises(ValueError):
+            with pytest.raises(type(expected_error.value)):
                 handle.seek(0, 3)
             with pytest.raises(OSError):
                 handle.truncate(-1)

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+import skill_connect
 import skill_connect.server as install_module
 from skill_connect.server import (
     ASSETS,
@@ -498,7 +499,7 @@ def test_generated_entrypoint_imports_skill_connect_and_snapshot_paths(
     assert completed.returncode == 0, completed.stderr
     payload = json.loads(completed.stdout)
     assert payload["value"] == 42
-    assert Path(payload["module"]).resolve() == Path(install_module.__file__).resolve()
+    assert Path(payload["module"]).resolve() == Path(skill_connect.__file__).resolve()
     assert "polluted" not in payload["module"]
     assert payload["safe_path"] == "1"
     assert str(polluted) not in payload["pythonpath"]
