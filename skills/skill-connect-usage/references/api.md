@@ -130,7 +130,7 @@ inst.flush_releases() -> None
 ```
 
 - `inst.namespace` 不是命名空间本身，而是集合：`inst.namespace()` 返回默认 `IL`；`inst.namespace("SomeNamespace")`、`.SomeNamespace`、`["SomeNamespace"]` 返回命名空间作用域。详见 `values.md`。
-- `SkillNamespace.search_functions(pattern="") -> tuple[FunctionCall, ...]` 在本地 IL 官方函数补全缓存中按正则 `re.search` 查找并返回排序去重的函数对象，不发远端请求；空 pattern 匹配全部，需要全匹配时自行写 `^...$`；仅默认 `IL` 命名空间支持，其他命名空间抛 `ValueError`。`FunctionCall.help()` 与 `fn.__doc__` 等价，按需查询并缓存 cdsFinder 文档。
+- `SkillNamespace.search_functions(pattern="") -> tuple[FunctionCall, ...]` 在本地 IL 官方函数补全缓存中按正则 `re.search` 查找并返回排序去重的函数对象，不发远端请求；空 pattern 匹配全部，需要全匹配时自行写 `^...$`；仅默认 `IL` 命名空间支持，其他命名空间抛 `ValueError`。`FunctionCall.help()` 与 `fn.__doc__` 等价，按需查询并缓存 cdsFinder 文档；`FunctionCall.document(*, timeout=10.0) -> str | None` 是严格版本：返回 `None` 仅表示确认无文档，忙或超时抛 `BusyError` / `SkillTimeout` 且不缓存。
 - `FunctionCall.describe() -> str | None` 捕获 SKILL `describe` 输出并去除首尾空白；`FunctionCall.arglist() -> tuple` 返回参数元组。两者按需查询，详见 `values.md`。
 - `ns.func.listFunctions(pattern)` 是 SKILL 侧函数，返回匹配子串或正则的公开函数名活列表；可选第二参数控制是否查询 SKILL VM。返回列表可按 `SkillListIter` 迭代。
 - `inst.timeout` 是创建 `Instance` 时配置的默认执行超时，默认 `None` 表示不设 deadline。`inst.exec(..., timeout=None)` 继承该值，传正数可单次覆盖；结构化调用与活引用操作同样继承 Instance 超时。`busy(timeout=1.0)`、`exit(timeout=30.0)` 使用各自的超时；`query(request_id)` 只查询已有回执，不等待原请求完成。

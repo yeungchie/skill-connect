@@ -299,6 +299,8 @@ variables._is_bound("x")
   （`queue=False`）、超时 10 秒；实例忙或超时返回 `None` 且不缓存、下次访问重试；
   服务端确认无文档（含用户过程与 `yc*` 函数）缓存为 `None`；`inspect.getdoc()`
   可直接使用；
+- `FunctionCall.document(*, timeout=10.0)` 是严格文档接口：返回文档或 `None`（仅表示确认无文档），
+  实例忙或超时抛 `BusyError` / `SkillTimeout` 且不缓存；成功结果会被缓存；
 - `FunctionCall.describe()` 捕获 SKILL `describe` 输出并去除首尾空白（无输出返回 `None`）；
   `FunctionCall.arglist()` 返回参数元组 `tuple`（零参数为 `()`，函数不存在抛 `FunctionNotFound`），
   两者以 `queue=False`、超时 10 秒查询，忙或超时抛 `BusyError` / `SkillTimeout`；

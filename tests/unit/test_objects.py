@@ -512,6 +512,41 @@ def test_function_doc_retries_after_busy_or_timeout() -> None:
     assert sum(1 for op, _ in instance.calls if op == "function_help") == 3
 
 
+def test_function_document_is_strict_and_caches_success() -> None:
+    instance = FakeInstance()
+    instance.help_docs["dbCreateRect"] = "  Draws a rectangle.\n"
+    call = FunctionNamespace(instance).dbCreateRect
+
+    assert call.document() == "Draws a rectangle."
+    assert call.document() == "Draws a rectangle."
+    assert sum(1 for op, _ in instance.calls if op == "function_help") == 1
+
+
+def test_function_document_raises_busy_and_timeout_without_caching() -> None:
+    instance = FakeInstance()
+    instance.help_docs["later"] = "Available later"
+    instance.help_errors[:] = [BusyError("busy"), SkillTimeout("timeout")]
+    call = FunctionNamespace(instance).later
+
+    with pytest.raises(BusyError):
+        call.document()
+    with pytest.raises(SkillTimeout):
+        call.document()
+    assert call.document() == "Available later"
+    assert call.document() == "Available later"
+    assert sum(1 for op, _ in instance.calls if op == "function_help") == 3
+
+
+def test_function_document_returns_none_only_for_confirmed_missing_doc() -> None:
+    instance = FakeInstance()
+    instance.help_docs["blank"] = " \n\t"
+    functions = FunctionNamespace(instance)
+
+    assert functions.blank.document() is None
+    assert functions.missing.document() is None
+    assert sum(1 for op, _ in instance.calls if op == "function_help") == 2
+
+
 def test_function_describe_and_arglist() -> None:
     instance = FakeInstance()
     instance.describe_docs["dbCreateRect"] = (

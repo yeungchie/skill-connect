@@ -252,7 +252,7 @@ with Client.from_config() as client:
 - 不能取消运行中的任务，也不能强制结束后台线程；`job.close()` 仅在任务结束后释放结果、
   异常与活引用，运行中调用抛 `JobRunning`，关闭后取结果抛 `JobClosed`。
 - `Job` 是当前 Python 进程内对象：必须保持 `Client` / `Instance` 会话存活。进程退出或
-  每次 CLI 单独起进程时 Job 不会保留；跨工具调用需要常驻进程（例如后续 MCP 适配层）。
+  每次 CLI 单独起进程时 Job 不会保留；跨工具调用需要常驻进程（例如 `skill-connect-mcp`）。
   关闭 `Instance` / `Client` 会让阻塞中的连接调用以 `SessionGone` / `ClientClosed` 结束，
   不调用客户端 API 的纯 Python 代码会继续运行至自然结束；不会自动重试。
 - 同一 `Instance` 的普通请求由 `Instance` 锁按次串行；后台任务只在每次 SKILL 调用等待
@@ -368,6 +368,8 @@ cfg["count"] = 3
   `ns.function` / `ns.variable` / `ns.plist` / `ns.dpl` 不接受 `NS::name` 这类跨命名空间限定名。
 - 同一命名空间内函数访问对象（`FunctionCall`）会复用；`fn.help()` / `fn.__doc__` 按需查询 cdsFinder 文档并缓存，
   实例忙或超时返回 `None`（下次重试），用户过程与 `yc*` 函数没有 cdsFinder 文档。
+  需要区分“忙/超时”与“确认无文档”时用 `fn.document()`：返回 `None` 只表示确认无文档，
+  实例忙或超时直接抛 `BusyError` / `SkillTimeout` 且不缓存，成功结果会缓存。
   `fn.describe()` 捕获 SKILL `describe` 输出并去除首尾空白（无输出返回 `None`），
   `fn.arglist()` 返回参数元组 `tuple`（零参数为 `()`，函数不存在抛 `FunctionNotFound`）。
 - 首次创建实例时客户端会取得一份官方函数名列表并缓存在实例上，仅用于默认命名空间
@@ -533,6 +535,47 @@ with Client.from_config() as client:
 - 所有动作必须带 `expect_fingerprint`（来自 `WindowInfo.fingerprint` 或 `shot.window_fingerprint`）；服务端动作前重新校验归属与指纹，`click`/`key` 还校验活动/聚焦与坐标范围。失败不重试；成功仅表示事件已发送，需稍候再查看确认（优先 `diagnose()`，需要画面时才 `screenshot()`）。服务端不判定动作的语义结果，也不返回 `observed_change` 这类观察值，由调用方自行观察判断。
 - 侧路关闭/超时抛 `SessionGone`/`X11Timeout`；其余常见错误：`X11Unavailable`、`X11Disabled`、`ScreenshotTooLarge`、`X11Busy`、`X11CaptureFailed`、`X11TargetGone`、`X11OwnershipMismatch`、`X11NotActive`、`X11FingerprintMismatch`、`X11InvalidPoint`、`X11ActionFailed`。
 - 服务端需安装 `skill-connect[x11]`（`python-xlib`；`full` 含全部可选依赖）；`~/.skill-connect/server/config.toml` 的 `[server]` 支持 `x11_screenshot`、`x11_screen_scope`、`x11_actions`、`x11_max_pixels`、`x11_max_bytes`。`x11_actions` 默认 `true`（模板显式写出），不需要输入注入时设为 `false`。不提供自动恢复、图像识别或自动重试。
+
+## MCP 适配层（AI Agent）
+
+`skill-connect` 附带可选的 MCP stdio 适配层，供不能直接运行 Python 的 AI 客户端调用。
+它只是 `Client` / `Instance` / `Result` 的薄封装，不改变核心库语义，也不需要额外第三方依赖：
+
+```bash
+skill-connect-mcp --config /path/to/skill-connect.toml --profile eda-01
+# 或
+python -m skill_connect.mcp --config /path/to/skill-connect.toml
+```
+
+- 传输：MCP stdio JSON-RPC，支持当前无状态协议 `2026-07-28`（`server/discover` + 每请求 `_meta`），并兼容旧版 `initialize` 握手；stdout 只输出 JSON-RPC，日志写 stderr。`initialize` / `server/discover` 返回简短的 `instructions`。
+- 目标选择：`profile` 每次调用可选，缺省用当前配置 profile；实例工具必须且只能给 `code` 或 `label` 之一；不隐式切换实例。配置路径由 `--config` / `SKILL_CONNECT_CONFIG` 或从当前目录搜索 `skill-connect.toml` 确定。
+- 连接与并发：按目标实例持有独立 Client；`instance_busy` / `query_request` / `lookup_skill` / `describe_skill` 使用独立 probe Client，不被同一 Instance 上运行中的任务锁阻塞；MCP 服务用线程化分发，长调用不阻塞其他工具请求。退出时只关闭自己持有的 Client，不终止 Virtuoso/Agent。
+
+| 类别 | 工具 | 说明 |
+| --- | --- | --- |
+| 基础 | `status`、`list_instances`、`instance_busy` | 连接、实例快照与 `idle`/`busy`/`unknown` 探测；`status` 把连接失败作为 `connected=false` 数据返回 |
+| 发现 | `lookup_skill`、`describe_skill` | 在 IL 官方函数名缓存中按正则查找（带 `offset`/`limit` 与截断元数据）；查单函数文档，返回 `ok` / `no_document`，忙或超时返回 `BUSY` / `TIMEOUT` 错误 |
+| 执行 | `skill_exec`、`query_request` | `skill_exec` 默认 60 秒执行超时（范围 1–600 秒），超时/不确定结果带 `request_id`，不自动重放；`query_request` 只查回执 |
+| 长任务 | `skill_submit`、`job_status`、`job_result`、`job_close` | 后台执行 SKILL（沿用 `Client.submit` / `Job`）；`job_result` 可短时间等待并返回 `pending` 或结果；运行中不可取消/关闭 |
+| X11 侧路 | `x11_diagnose`、`x11_screenshot`、`x11_keys`、`x11_close_window`、`x11_key`、`x11_click` | 只读诊断/截图/键名；动作需 `expect_fingerprint`，每次单步执行且不自动重试；`x11_screenshot` 返回 MCP `image` 内容块（PNG base64）与结构化元数据 |
+
+- 副作用标注：`skill_exec` / `skill_submit` 标为 `readOnlyHint=false`、`destructiveHint=true`、`idempotentHint=false`、`openWorldHint=true`；`x11_close_window` 同样为破坏性动作。工具描述与 `instructions` 说明超时不要自动重试。
+- 输出限制：默认文本 64 KiB、结构化 JSON 64 KiB、列表/字典最多 200 项、嵌套深度 8、单字符串 8 KiB；超出时返回截断标记与续取提示，不返回无界数据。可用 `--max-text-bytes` / `--max-structured-bytes` / `--max-items` 调整。活引用只给有界预览与类型，不提供跨调用句柄表。
+- 限流：默认 `skill_exec` 120 次/分钟、`skill_submit` 60、`x11_screenshot` 60、`x11_click`/`x11_key` 240、`x11_close_window` 120；超限返回 `RATE_LIMITED` 与 `retry_after_ms`。可用 `--rate-limit TOOL=N` 逐项覆盖（`N=0` 关闭该项），`--no-rate-limit` 或环境变量 `SKILL_CONNECT_MCP_UNLIMITED=1` 关闭全部。
+- 初版不暴露 `headless`、`exit`、`run`、`open`；`skill_exec` / `skill_submit` 可执行任意 SKILL 副作用，由 MCP 客户端按注解进行审批。
+
+在 MCP 客户端中配置示例（按实际路径替换）：
+
+```json
+{
+  "mcpServers": {
+    "skill-connect": {
+      "command": "skill-connect-mcp",
+      "args": ["--config", "/path/to/skill-connect.toml", "--profile", "eda-01"]
+    }
+  }
+}
+```
 
 ## CLI
 

@@ -174,7 +174,7 @@ print(fn.arglist())     # tuple[Symbol | str, ...]
 
 - `ns.search_functions(pattern)` 只查本地 IL 官方函数补全缓存，按正则 `re.search` 匹配，返回排序去重的 `tuple[FunctionCall, ...]`；空 pattern 匹配全部；仅默认 `IL` 命名空间可用，其他命名空间抛 `ValueError`。
 - `dir(ns.func)` 列出同一缓存；缓存只用于发现候选，不代表完整函数范围，函数是否存在以实际调用为准。
-- `fn.help()` / `fn.__doc__` 按需查询并缓存 cdsFinder 文档；忙或超时返回 `None` 且不缓存；确认无文档（含用户自定义函数等）后缓存 `None`。
+- `fn.help()` / `fn.__doc__` 按需查询并缓存 cdsFinder 文档；忙或超时返回 `None` 且不缓存；确认无文档（含用户自定义函数等）后缓存 `None`。需要区分忙/超时与确认无文档时用 `fn.document()`。
 - `fn.describe()` 捕获 SKILL `describe` 输出并去除首尾空白，无输出返回 `None`；`fn.arglist()` 返回参数元组（元素为 `Symbol` 或字符串，零参数为 `()`，函数不存在抛 `FunctionNotFound`）。
 - 需要完整搜索时用 `ns.func.listFunctions("prefix")`；返回活列表，大结果集可用 `SkillListIter(..., page_size=N)` 或 `to_list()`。
 
@@ -260,7 +260,7 @@ else:
 - `job.wait(timeout)` / `job.result(timeout)` 超时只结束本地等待，不取消任务。
 - `Job` 只存在于当前进程，必须保持 `Client` / `Instance` 会话存活；没有取消接口，`job.close()` 仅在结束后释放结果与活引用。
 - `Instance` 锁在阻塞期间由该 Job 的 SKILL 调用持有，同一 Instance 的普通 SKILL 请求与 `busy()` / `query()` 会等待；同一 Instance 的多个 Job 共享该锁。
-- 结果中的活引用仍属于原会话；需要跨 MCP 工具调用保留 Job 时，由常驻适配层持有 `Job`（当前尚未提供 MCP 任务工具）。
+- 结果中的活引用仍属于原会话；MCP 适配层用常驻进程的 `skill_submit` / `job_*` 工具持有并释放 Job。
 
 ## 忙闲、超时查询与退出
 

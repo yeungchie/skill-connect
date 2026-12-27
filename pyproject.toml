@@ -34,6 +34,7 @@ full = [
 [project.scripts]
 skill-connect = "skill_connect.cli:main"
 skill-connect-server = "skill_connect.server:main"
+skill-connect-mcp = "skill_connect.mcp.server:main"
 
 [dependency-groups]
 dev = [

@@ -117,20 +117,30 @@ class FunctionCall:
     def __doc__(self) -> str | None:
         """按需查询 cdsFinder 文档；忙或超时不缓存，下次访问重试。"""
 
+        try:
+            return self.document()
+        except (BusyError, SkillTimeout):
+            return None
+
+    def document(self, *, timeout: float = 10.0) -> str | None:
+        """Return cdsFinder documentation, raising when the query is unavailable.
+
+        ``None`` means the query succeeded and confirmed there is no
+        documentation. A successful result is cached; busy/timeout failures
+        propagate and are not cached.
+        """
+
         with _instance_guard(self._instance):
             cached = self._doc
             if cached is not MISSING:
                 return cached
-            try:
-                text = self._instance._op(
-                    "function_help",
-                    name=self._name,
-                    namespace=self._namespace,
-                    queue=False,
-                    timeout=10.0,
-                )
-            except (BusyError, SkillTimeout):
-                return None
+            text = self._instance._op(
+                "function_help",
+                name=self._name,
+                namespace=self._namespace,
+                queue=False,
+                timeout=timeout,
+            )
             doc = (text.strip() or None) if isinstance(text, str) else None
             self._doc = doc
             return doc

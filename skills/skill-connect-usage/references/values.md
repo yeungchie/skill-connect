@@ -27,7 +27,7 @@ ns.dpl           # DPL 访问器
 - `ns.var.x` 与 `ns.var["x"]` 读写同一变量；`del ns.var.x` 解除绑定；`ns.var._is_bound("x")` 判断；`ns.var._get("x", default)` 带默认值读取。
 - 任何变量名以 `_` 开头时只能用下标访问，例如 `ns.var["_ref"]`。`ns.variable.get` 这类名字先按 SKILL 符号解析，代理辅助方法统一以下划线开头。
 - 函数调用：`ns.func.name(...)` 或 `ns.func["name"](...)`，其中 `name` 为实际查到的函数名；SKILL `alias` 定义的名字可直接调用。SKILL 命名参数（`fn(?name value)`）在 Python 中用关键字参数 `fn(name=value)` 传递，也接受带 `?` 的键，例如 `ns.func.some_function(param="value")`。
-- 函数文档：`fn.help()` / `fn.__doc__` 按需查询 cdsFinder 文档并缓存；实例忙或查询超时返回 `None` 且不缓存，下次重试；确认无文档（含用户自定义函数等）后缓存 `None`。函数不存在时也可能返回 `None`，不能用 `__doc__` 判断函数是否存在。`inspect.getdoc(fn)` 也可用。
+- 函数文档：`fn.help()` / `fn.__doc__` 按需查询 cdsFinder 文档并缓存；实例忙或查询超时返回 `None` 且不缓存，下次重试；确认无文档（含用户自定义函数等）后缓存 `None`。函数不存在时也可能返回 `None`，不能用 `__doc__` 判断函数是否存在；需要严格区分时用 `fn.document()`（忙/超时抛异常，`None` 仅表示确认无文档）。`inspect.getdoc(fn)` 也可用。
 - 函数元数据：`fn.describe()` 捕获 SKILL `describe` 输出并去除首尾空白，无输出返回 `None`；`fn.arglist()` 返回参数元组 `tuple`（元素为 `Symbol` 或字符串，零参数为 `()`，函数不存在抛 `FunctionNotFound`）。两者以 `queue=False`、10 秒超时查询，忙或超时抛 `BusyError` / `SkillTimeout`。
 - 仅默认命名空间 `IL` 有官方函数补全缓存；默认在首次绑定实例时取得（`lazy_init=True` 时在首次补全或查询时取得），`dir(inst.namespace().func)` 与 `ns.search_functions(pattern="")` 只包含清洗后的小写标识符官方函数名。`search_functions` 在本地缓存中按正则 `re.search` 匹配并返回排序去重的 `tuple[FunctionCall, ...]`；空 pattern 匹配全部，需要全匹配时自行写 `^...$`；不发远端请求；仅 `IL` 命名空间可用，其他命名空间抛 `ValueError`。该列表只用于补全与发现，不代表完整函数范围；不提供变量成员枚举。
 
