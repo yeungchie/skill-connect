@@ -19,6 +19,12 @@ def test_lazy_export_is_cached_after_first_access() -> None:
     assert vars(skill_connect)["Symbol"] is value
 
 
+def test_version_is_a_module_attribute_not_star_export() -> None:
+    assert isinstance(skill_connect.__version__, str)
+    assert skill_connect.__version__
+    assert "__version__" not in skill_connect.__all__
+
+
 def test_function_call_is_exported_from_package_and_values() -> None:
     from skill_connect.values import FunctionCall as ValuesFunctionCall
 

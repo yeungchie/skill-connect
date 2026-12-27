@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "skill-connect"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Drive Cadence Virtuoso SKILL from Python"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -41,12 +41,17 @@ dev = [
     "ruff>=0.9",
     "ty>=0.0.1a2",
     "tomlkit>=0.13",
-    "ipython>=8.12.3",
     "paramiko>=3.5",
+]
+repl = [
+    "ipython>=8.12.3",
 ]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/skill_connect"]
+
+[tool.hatch.version]
+path = "src/skill_connect/__init__.py"
 
 [tool.ruff]
 line-length = 100

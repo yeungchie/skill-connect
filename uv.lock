@@ -1256,7 +1256,6 @@ wheels = [
 
 [[package]]
 name = "skill-connect"
-version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "skill-oo" },
@@ -1285,10 +1284,6 @@ x11 = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "ipython", version = "8.12.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.9'" },
-    { name = "ipython", version = "8.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.9.*'" },
-    { name = "ipython", version = "8.39.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
-    { name = "ipython", version = "9.19.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "paramiko", version = "3.5.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.9'" },
     { name = "paramiko", version = "5.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.9'" },
     { name = "pytest", version = "8.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.9'" },
@@ -1298,6 +1293,12 @@ dev = [
     { name = "tomlkit", version = "0.13.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.9'" },
     { name = "tomlkit", version = "0.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.9'" },
     { name = "ty" },
+]
+repl = [
+    { name = "ipython", version = "8.12.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.9'" },
+    { name = "ipython", version = "8.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.9.*'" },
+    { name = "ipython", version = "8.39.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
+    { name = "ipython", version = "9.19.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
 
 [package.metadata]
@@ -1311,17 +1312,17 @@ requires-dist = [
     { name = "tomlkit", marker = "extra == 'config'", specifier = ">=0.13" },
     { name = "tomlkit", marker = "extra == 'full'", specifier = ">=0.13" },
 ]
-provides-extras = ["config", "ssh-password", "x11", "full"]
+provides-extras = ["config", "full", "ssh-password", "x11"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "ipython", specifier = ">=8.12.3" },
     { name = "paramiko", specifier = ">=3.5" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "ruff", specifier = ">=0.9" },
     { name = "tomlkit", specifier = ">=0.13" },
     { name = "ty", specifier = ">=0.0.1a2" },
 ]
+repl = [{ name = "ipython", specifier = ">=8.12.3" }]
 
 [[package]]
 name = "skill-oo"

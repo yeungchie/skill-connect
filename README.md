@@ -79,6 +79,12 @@ python -m pip install 'skill-connect[ssh-password]'   # SSH 密码认证
 python -m pip install 'skill-connect[config]'         # CLI 编辑 skill-connect.toml
 ```
 
+本地交互试用需要 IPython 补全时，从源码环境额外同步可选依赖组：
+
+```bash
+uv sync --group repl
+```
+
 安装后 `skill-connect` 与 `python -m skill_connect` 等价。
 
 ## 客户端配置
