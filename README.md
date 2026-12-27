@@ -291,6 +291,9 @@ with Client.host("eda-01", user="virtuoso-user") as client:
 - `check=True` 且退出码非零时抛 `subprocess.CalledProcessError`；`timeout` 到期时
   服务端终止整个进程组并抛 `subprocess.TimeoutExpired`，保留已经产生的部分输出；
   `timeout` 从子进程启动后计时，不包含远程 stdin 上传耗时。
+- 远程调用被 `KeyboardInterrupt` 等本地异常中断时，客户端取消该请求并终止服务端
+  进程组，未完成上传的输入临时文件同时释放；本地模式沿用 `subprocess.run` 的终止
+  行为。取消只影响被打断的那次调用，Client 连接仍可继续使用。
 - 默认 `shell=False`，`args` 按可执行文件与参数列表解释；`shell=True` 时按服务端
   shell 命令字符串解释。`cwd`、`env` 都作用于服务端，`env` 接受 `str` 到 `str`
   的映射且为整体替换。

@@ -372,7 +372,7 @@ class Bridge:
     def _handle(self, message: dict[str, Any] | protocol.BinaryFrame) -> bool:
         if isinstance(message, protocol.BinaryFrame):
             kind = message.meta.get("type")
-            if kind in {protocol.RUN, protocol.RUN_INPUT}:
+            if kind in {protocol.RUN, protocol.RUN_INPUT, protocol.RUN_CANCEL}:
                 self.runs.handle(message)
             elif kind in _FILE_KINDS:
                 self.files.handle(message)
@@ -435,7 +435,7 @@ class Bridge:
             if code:
                 self._drop(code, reason="client detached", notify=False)
             return True
-        if kind in {protocol.RUN, protocol.RUN_INPUT}:
+        if kind in {protocol.RUN, protocol.RUN_INPUT, protocol.RUN_CANCEL}:
             self.runs.handle(message)
             return True
         if kind in _FILE_KINDS:

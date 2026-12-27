@@ -665,8 +665,11 @@ class Client:
             "input_size": None if input_bytes is None else len(input_bytes),
         }
         replies = transport.expect(request_id)
+        sent = False
+        completed = False
         try:
             self._send_run_frame(transport, message)
+            sent = True
             if input_bytes is not None:
                 if input_bytes:
                     self._wait_run_ready(
@@ -682,6 +685,11 @@ class Client:
                     timeout=timeout,
                 )
             )
+            completed = True
+        except BaseException:
+            if sent and not completed and not self._closed:
+                self._send_run_cancel(transport, request_id)
+            raise
         finally:
             transport.release(request_id)
 
@@ -929,6 +937,14 @@ class Client:
         except (TransportError, WireError):
             self._on_transport_failure()
             raise
+
+    def _send_run_cancel(self, transport: Transport, request_id: str) -> None:
+        frame = {"type": protocol.RUN_CANCEL, "request_id": request_id}
+        self._trace(frame)
+        try:
+            transport.send(frame)
+        except Exception:
+            self._on_transport_failure()
 
     def _wait_run_ready(
         self,
@@ -1445,6 +1461,8 @@ class Client:
                     message = replies.get(timeout=_REPLY_POLL_INTERVAL)
                     break
                 except queue.Empty:
+                    if self._closed and instance is None:
+                        raise SessionGone("client is closed") from None
                     if instance is not None and (instance._closed or self._closed):
                         raise SessionGone("instance is closed") from None
         else:
@@ -1556,14 +1574,68 @@ def _run_start_exception(message: str, details: dict[str, Any]) -> BaseException
         if filename is not None:
             return OSError(errno, strerror, filename)
         return OSError(errno, strerror)
-    kind = details.get("kind")
+    raw_kind = details.get("kind")
+    kind = raw_kind if isinstance(raw_kind, str) else ""
+    if kind in {"UnicodeEncodeError", "UnicodeDecodeError"}:
+        unicode_error = _unicode_error_from_details(str(kind), details)
+        if unicode_error is not None:
+            return unicode_error
+        return ValueError(message)
     if kind == "ValueError":
         return ValueError(message)
     if kind == "TypeError":
         return TypeError(message)
     if kind == "IndexError":
         return IndexError(message)
+    if kind == "OverflowError":
+        return OverflowError(message)
     return OSError(message)
+
+
+def _unicode_error_from_details(
+    kind: str,
+    details: dict[str, Any],
+) -> UnicodeError | None:
+    raw_encoding = details.get("encoding")
+    raw_reason = details.get("reason")
+    raw_start = details.get("start")
+    raw_end = details.get("end")
+    raw_object = details.get("object")
+    object_kind = details.get("object_kind")
+    if not isinstance(raw_encoding, str) or not isinstance(raw_reason, str):
+        return None
+    if isinstance(raw_start, bool) or not isinstance(raw_start, int):
+        return None
+    if isinstance(raw_end, bool) or not isinstance(raw_end, int):
+        return None
+    obj: str | bytes
+    if object_kind == "str":
+        if not isinstance(raw_object, str):
+            return None
+        obj = raw_object
+    elif object_kind == "bytes":
+        try:
+            decoded = _run.unwire_value(raw_object)
+        except ValueError:
+            return None
+        if not isinstance(decoded, bytes):
+            return None
+        obj = decoded
+    else:
+        return None
+    if kind == "UnicodeEncodeError":
+        if not isinstance(obj, str):
+            return None
+        try:
+            return UnicodeEncodeError(raw_encoding, obj, raw_start, raw_end, raw_reason)
+        except (TypeError, ValueError):
+            return None
+    if not isinstance(obj, bytes):
+        return None
+    try:
+        return UnicodeDecodeError(raw_encoding, obj, raw_start, raw_end, raw_reason)
+    except (TypeError, ValueError):
+        return None
 
 
 def local_path(value: str | os.PathLike[str]) -> Path:

@@ -4,13 +4,15 @@ import os
 import queue
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from skill_connect import Client, protocol
-from skill_connect.errors import ClientClosed, ProtocolError, TransportError
+from skill_connect.errors import ClientClosed, ProtocolError, SessionGone, TransportError
 
 
 def _python(code: str) -> list[str]:
@@ -23,10 +25,12 @@ class _RunTransport:
         *,
         reject_run: bool = False,
         encoding: str = "utf-16-le",
+        reject_details: dict[str, Any] | None = None,
     ) -> None:
         self.sent: list[dict[str, Any]] = []
         self.routes: dict[str, queue.Queue[Any]] = {}
         self.reject_run = reject_run
+        self.reject_details = reject_details
         self.encoding = encoding
         self.hello = queue.Queue()
         self.hello.put(
@@ -43,6 +47,20 @@ class _RunTransport:
         meta = protocol.frame_meta(message)
         if meta.get("type") == protocol.RUN:
             request_id = str(meta["request_id"])
+            if self.reject_details is not None:
+                self.routes[request_id].put(
+                    {
+                        "type": protocol.ERROR,
+                        "request_id": request_id,
+                        "status": protocol.STATUS_ERROR,
+                        "error": {
+                            "code": "RUN_START_FAILED",
+                            "message": "bad",
+                            "details": self.reject_details,
+                        },
+                    }
+                )
+                return
             if self.reject_run:
                 self.routes[request_id].put(
                     {
@@ -197,6 +215,120 @@ def test_remote_run_does_not_upload_input_after_run_is_rejected() -> None:
     assert not any(
         protocol.frame_meta(message).get("type") == protocol.RUN_INPUT for message in transport.sent
     )
+
+
+def test_remote_run_restores_unicode_encode_error() -> None:
+    details = {
+        "kind": "UnicodeEncodeError",
+        "encoding": "utf-8",
+        "reason": "surrogates not allowed",
+        "start": 0,
+        "end": 1,
+        "object": "\ud800",
+        "object_kind": "str",
+        "message": "bad",
+    }
+    client = Client._for_transport(_RunTransport(reject_details=details))
+    try:
+        with pytest.raises(UnicodeEncodeError) as excinfo:
+            client.run(["echo"])
+    finally:
+        client.close()
+
+    assert excinfo.value.encoding == "utf-8"
+    assert excinfo.value.object == "\ud800"
+    assert excinfo.value.start == 0
+    assert excinfo.value.end == 1
+    assert excinfo.value.reason == "surrogates not allowed"
+
+
+def test_remote_run_sends_cancel_on_keyboard_interrupt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = _RunTransport()
+    client = Client._for_transport(transport)
+
+    def interrupt(*args: Any, **kwargs: Any) -> Any:
+        raise KeyboardInterrupt
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(client, "_collect_run_reply", interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                client.run(["echo"])
+
+        assert client._closed is False
+        assert client.run(["echo"], text=True).stdout == "ok"
+    finally:
+        client.close()
+
+    run_frames = [
+        message
+        for message in transport.sent
+        if isinstance(message, dict) and message.get("type") == protocol.RUN
+    ]
+    cancel_frames = [
+        message
+        for message in transport.sent
+        if isinstance(message, dict) and message.get("type") == protocol.RUN_CANCEL
+    ]
+    assert len(run_frames) == 2
+    assert len(cancel_frames) == 1
+    assert cancel_frames[0]["request_id"] == run_frames[0]["request_id"]
+
+
+def test_remote_run_does_not_send_cancel_after_completed_result() -> None:
+    transport = _RunTransport()
+    client = Client._for_transport(transport)
+    try:
+        assert client.run(["echo"], text=True).stdout == "ok"
+    finally:
+        client.close()
+
+    assert not any(
+        isinstance(message, dict) and message.get("type") == protocol.RUN_CANCEL
+        for message in transport.sent
+    )
+
+
+def test_next_reply_without_timeout_observes_closed_client() -> None:
+    transport = _RunTransport()
+    client = Client._for_transport(transport)
+    replies: queue.Queue[Any] = queue.Queue()
+    result: list[BaseException] = []
+
+    def wait_reply() -> None:
+        try:
+            client._next_reply(replies, None)
+        except BaseException as exc:  # noqa: BLE001 - 测试线程需要带回真实异常
+            result.append(exc)
+
+    def close_later() -> None:
+        time.sleep(0.05)
+        client.close()
+
+    wait_thread = threading.Thread(target=wait_reply, daemon=True)
+    close_thread = threading.Thread(target=close_later, daemon=True)
+    wait_thread.start()
+    close_thread.start()
+    try:
+        wait_thread.join(1.0)
+        assert not wait_thread.is_alive(), "waiting for a reply did not observe Client.close()"
+    finally:
+        client.close()
+        wait_thread.join(1.0)
+        close_thread.join(1.0)
+
+    assert len(result) == 1
+    assert isinstance(result[0], SessionGone)
+    assert "client is closed" in str(result[0])
+
+
+def test_timeout_normalization_preserves_numeric_type() -> None:
+    from skill_connect import _run
+
+    assert _run.normalize_timeout(2) == 2
+    assert type(_run.normalize_timeout(2)) is int
 
 
 def test_remote_run_validates_text_options_before_connecting() -> None:

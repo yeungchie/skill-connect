@@ -33,6 +33,7 @@ def test_protocol_exposes_run_frames() -> None:
     assert protocol.RUN == "RUN"
     assert protocol.RUN_READY == "RUN_READY"
     assert protocol.RUN_INPUT == "RUN_INPUT"
+    assert protocol.RUN_CANCEL == "RUN_CANCEL"
     assert protocol.RUN_RESULT == "RUN_RESULT"
     assert protocol.RUN_BEGIN == "RUN_BEGIN"
     assert protocol.RUN_CHUNK == "RUN_CHUNK"

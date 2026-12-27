@@ -70,6 +70,7 @@ client.close() -> None
 - `text=True` / `encoding` / `errors` 返回 `str`；否则 `stdout` / `stderr` 为 `bytes`。
 - 始终采集输出并完整返回，客户端持有完整 `stdout` / `stderr`；不提供 `capture_output`、文件对象重定向、交互式 TTY。
 - 命令在服务端独立进程中运行；`cwd` / `env` 作用于服务端；每次调用不保留状态；超时会终止服务端进程组。
+- 远程调用被 `KeyboardInterrupt` 等本地中断时会取消并终止服务端进程组，未完成上传的输入同时释放；Client 连接仍可继续使用。
 - `Client.run()` 不经过 Agent / CIW 队列；远程模式复用现有 Bridge。
 
 ### `Client.open()` / `Instance.open()`

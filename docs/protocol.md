@@ -253,7 +253,13 @@ RUN_END   {"chunks":2}
   部分输出仍随 `RUN_BEGIN` / `RUN_CHUNK` 传回。
 - 启动失败（如可执行文件或 cwd 不存在）返回 `ERROR` 且 `code="RUN_START_FAILED"`，
   `details` 带 `errno` / `filename` / `strerror` 等信息；客户端还原为对应 `OSError`
-  子类。执行阶段内部错误返回 `RUN_FAILED`。
+  子类。非 `OSError` 启动异常带 `kind` / `message`，Unicode 编解码异常额外带
+  `encoding` / `object` / `object_kind` / `start` / `end` / `reason` 供客户端还原。
+  执行阶段内部错误返回 `RUN_FAILED`。
+- 客户端可在收到最终结果前发送 JSON `RUN_CANCEL`
+  `{"type":"RUN_CANCEL","request_id":"r_..."}` 取消请求。Bridge 对等待输入或上传中的
+  请求删除临时输入文件；对已启动的进程终止其进程组并停止后续结果发送。未知或已完成
+  的请求直接忽略，`RUN_CANCEL` 没有应答帧。
 - 命令输入输出的大块原始字节通过二进制数据帧传输；`args` 等小元数据中的二进制仍用
   `$bytes` Base64 包装。文本解码在客户端按 `text` / `encoding` / `errors` 进行，未指定
   编码时使用服务端 `HELLO_ACK.encoding`。

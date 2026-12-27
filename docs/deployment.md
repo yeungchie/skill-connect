@@ -224,7 +224,8 @@ ycSkillConnect::Start(?logCode nil)  ; 不记录 SKILL 代码正文
 
 Bridge 对成功启动的 `Client.run()` 命令记录 `event_bridge_run_start` /
 `event_bridge_run_finish`：包含 `request_id`、进程 PID、退出码、超时标记、耗时与
-输入/输出字节数；`log_code` 开启时额外记录截断后的命令文本，不记录 stdout/stderr 正文。
+输入/输出字节数；`event_bridge_run_cancel` 记录被 `RUN_CANCEL` 取消的请求；`log_code`
+开启时额外记录截断后的命令文本，不记录 stdout/stderr 正文。
 
 状态与日志位置：
 

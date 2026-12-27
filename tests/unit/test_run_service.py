@@ -130,3 +130,136 @@ def test_run_service_error_details_escape_surrogate_filename() -> None:
     assert details["errno"] == 2
     assert details["filename"] == "bad\\udcffname"
     assert protocol.dumps({"details": details})
+
+
+def test_run_service_cancel_pending_input_closes_temp_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    frames: list[Any] = []
+    service = RunService(frames.append)
+    created: list[Any] = []
+    real_temporary_file = run_module.tempfile.TemporaryFile
+
+    def tracking_temporary_file(*args: Any, **kwargs: Any) -> Any:
+        stream = real_temporary_file(*args, **kwargs)
+        created.append(stream)
+        return stream
+
+    monkeypatch.setattr(run_module.tempfile, "TemporaryFile", tracking_temporary_file)
+    try:
+        service.handle(_run_frame("r_cancel_pending", input_size=4))
+        assert len(created) == 1
+        assert created[0].closed is False
+        assert "r_cancel_pending" in service._pending
+
+        service.handle({"type": protocol.RUN_CANCEL, "request_id": "r_cancel_pending"})
+
+        assert "r_cancel_pending" not in service._pending
+        assert created[0].closed is True
+        assert frames == [{"type": protocol.RUN_READY, "request_id": "r_cancel_pending"}]
+    finally:
+        service.close()
+        for stream in created:
+            if not stream.closed:
+                stream.close()
+
+
+def test_run_service_cancel_running_job_terminates_process(tmp_path: Path) -> None:
+    frames: list[Any] = []
+    service = RunService(frames.append)
+    started = tmp_path / "cancel-started"
+    survived = tmp_path / "cancel-survived"
+    code = (
+        "import pathlib, time; "
+        f"pathlib.Path({str(started)!r}).write_text('started'); "
+        "time.sleep(1.0); "
+        f"pathlib.Path({str(survived)!r}).write_text('survived')"
+    )
+    frame = _run_frame("r_cancel_job", input_size=None)
+    frame["args"] = [sys.executable, "-c", code]
+    try:
+        service.handle(frame)
+        deadline = time.monotonic() + 5.0
+        while not started.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert started.exists()
+
+        service.handle({"type": protocol.RUN_CANCEL, "request_id": "r_cancel_job"})
+        time.sleep(1.2)
+
+        assert not survived.exists()
+        assert "r_cancel_job" not in service._jobs
+        assert frames == []
+    finally:
+        service.close()
+
+
+def test_run_service_cancel_while_spawn_in_progress(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    frames: list[Any] = []
+    service = RunService(frames.append)
+    entered = threading.Event()
+    created: list[subprocess.Popen[Any]] = []
+    real_popen = subprocess.Popen
+
+    def delayed_popen(*args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
+        proc = real_popen(*args, **kwargs)
+        created.append(proc)
+        entered.set()
+        time.sleep(0.3)
+        return proc
+
+    monkeypatch.setattr("skill_connect.bridge.run.subprocess.Popen", delayed_popen)
+    frame = _run_frame("r_cancel_spawn", input_size=None)
+    frame["args"] = [sys.executable, "-c", "import time; time.sleep(5)"]
+    try:
+        service.handle(frame)
+        assert entered.wait(2.0)
+        service.handle({"type": protocol.RUN_CANCEL, "request_id": "r_cancel_spawn"})
+        deadline = time.monotonic() + 5.0
+        while "r_cancel_spawn" in service._jobs and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert "r_cancel_spawn" not in service._jobs
+        assert created[0].poll() is not None
+        assert frames == []
+    finally:
+        service.close()
+        for child in created:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+
+def test_run_service_serializes_unicode_start_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    frames: list[Any] = []
+    service = RunService(frames.append)
+
+    def failing_popen(*args: Any, **kwargs: Any) -> Any:
+        raise UnicodeEncodeError("utf-8", "\ud800", 0, 1, "surrogates not allowed")
+
+    monkeypatch.setattr("skill_connect.bridge.run.subprocess.Popen", failing_popen)
+    try:
+        service.handle(_run_frame("r_unicode", input_size=None))
+        deadline = time.monotonic() + 2.0
+        while not frames and time.monotonic() < deadline:
+            time.sleep(0.01)
+    finally:
+        service.close()
+
+    assert len(frames) == 1
+    error = frames[0]
+    assert error["type"] == protocol.ERROR
+    assert error["error"]["code"] == "RUN_START_FAILED"
+    details = error["error"]["details"]
+    assert details["kind"] == "UnicodeEncodeError"
+    assert details["encoding"] == "utf-8"
+    assert details["object"] == "\ud800"
+    assert details["object_kind"] == "str"
+    assert details["start"] == 0
+    assert details["end"] == 1
+    assert details["reason"] == "surrogates not allowed"
+    payload = protocol.dumps({"details": details})
+    assert protocol.loads(payload) == {"details": details}

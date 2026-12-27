@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, BinaryIO, cast
 
 from .. import _run, protocol, server_log
@@ -61,6 +61,26 @@ def _os_error_details(exc: BaseException) -> dict[str, Any]:
         "strerror": _wire_text(str(raw_strerror)) if raw_strerror is not None else None,
         "message": _wire_text(str(exc)),
     }
+
+
+def _exception_details(exc: BaseException) -> dict[str, Any]:
+    details: dict[str, Any] = {
+        "kind": type(exc).__name__,
+        "message": _wire_text(str(exc)),
+    }
+    if isinstance(exc, (UnicodeEncodeError, UnicodeDecodeError)):
+        details["encoding"] = _wire_text(str(exc.encoding))
+        details["reason"] = _wire_text(str(exc.reason))
+        details["start"] = exc.start
+        details["end"] = exc.end
+        obj = exc.object
+        if isinstance(obj, str):
+            details["object"] = obj
+            details["object_kind"] = "str"
+        elif isinstance(obj, (bytes, bytearray)):
+            details["object"] = _run.wire_value(bytes(obj))
+            details["object_kind"] = "bytes"
+    return details
 
 
 def _terminate_process(proc: subprocess.Popen[Any]) -> None:
@@ -121,6 +141,7 @@ class _RunJob:
     input_file: BinaryIO | None
     proc: subprocess.Popen[Any] | None = None
     thread: threading.Thread | None = None
+    cancelled: threading.Event = field(default_factory=threading.Event)
 
 
 class RunService:
@@ -170,6 +191,15 @@ class RunService:
                 )
                 return
             self._accept_input(message)
+        elif kind == protocol.RUN_CANCEL:
+            if not isinstance(message, dict):
+                self._error(
+                    meta.get("request_id"),
+                    "PROTOCOL_ERROR",
+                    "RUN_CANCEL must be a JSON frame",
+                )
+                return
+            self._cancel(message)
 
     def close(self) -> None:
         with self._lock:
@@ -434,8 +464,34 @@ class RunService:
                 request_id,
                 "RUN_START_FAILED",
                 str(start_error),
-                details={"kind": type(start_error).__name__, "message": str(start_error)},
+                details=_exception_details(start_error),
             )
+
+    def _cancel(self, message: dict[str, Any]) -> None:
+        raw_id = message.get("request_id")
+        if not isinstance(raw_id, str) or not raw_id:
+            return
+        pending: _PendingRun | None = None
+        job: _RunJob | None = None
+        proc: subprocess.Popen[Any] | None = None
+        with self._lock:
+            pending = self._pending.pop(raw_id, None)
+            job = self._jobs.get(raw_id)
+            if job is not None:
+                job.cancelled.set()
+                proc = job.proc
+        if pending is not None:
+            with contextlib.suppress(OSError):
+                pending.file.close()
+        if job is not None:
+            self._event(
+                "event_bridge_run_cancel",
+                request_id=raw_id,
+                pending=pending is not None,
+                started=proc is not None,
+            )
+            if proc is not None and proc.poll() is None:
+                _terminate_process(proc)
 
     def _execute(self, job: _RunJob) -> None:
         out_file: BinaryIO | None = None
@@ -443,7 +499,7 @@ class RunService:
         proc: subprocess.Popen[Any] | None = None
         started = time.monotonic()
         try:
-            if self._closed:
+            if self._closed or job.cancelled.is_set():
                 return
             try:
                 out_file = cast(
@@ -466,7 +522,7 @@ class RunService:
                     details=_os_error_details(exc),
                 )
                 return
-            if self._closed:
+            if self._closed or job.cancelled.is_set():
                 return
             kwargs: dict[str, Any] = {
                 "shell": job.spec.shell,
@@ -493,7 +549,7 @@ class RunService:
                     job.request_id,
                     "RUN_START_FAILED",
                     str(exc),
-                    details={"kind": type(exc).__name__, "message": str(exc)},
+                    details=_exception_details(exc),
                 )
                 return
             assert proc is not None
@@ -501,7 +557,8 @@ class RunService:
             with self._lock:
                 job.proc = proc
                 closing = self._closed
-            if closing:
+                cancelled = job.cancelled.is_set()
+            if closing or cancelled:
                 _terminate_process(proc)
                 with contextlib.suppress(OSError, subprocess.TimeoutExpired):
                     proc.wait(timeout=1.0)
@@ -532,7 +589,7 @@ class RunService:
                     with contextlib.suppress(OSError, subprocess.TimeoutExpired):
                         proc.wait(timeout=1.0)
                     returncode = proc.returncode if proc.returncode is not None else -1
-            if self._closed:
+            if self._closed or job.cancelled.is_set():
                 return
             # 采样当前文件大小作为固定快照，后续读取不从共享偏移上 seek。
             out_size = _file_size(out_file)
@@ -555,6 +612,7 @@ class RunService:
                 out_size=out_size,
                 err_file=err_file,
                 err_size=err_size,
+                cancelled=job.cancelled,
             )
         except Exception as exc:  # noqa: BLE001 - worker must always answer
             if proc is not None and proc.poll() is None:
@@ -586,7 +644,10 @@ class RunService:
         out_size: int,
         err_file: BinaryIO,
         err_size: int,
+        cancelled: threading.Event,
     ) -> None:
+        if cancelled.is_set():
+            return
         metadata = {
             "returncode": returncode,
             "timed_out": timed_out,
@@ -599,6 +660,8 @@ class RunService:
         if out_size + err_size <= inline_limit:
             out_data = _read_at(out_file, 0, out_size)
             err_data = _read_at(err_file, 0, err_size)
+            if cancelled.is_set():
+                return
             self._emit(
                 protocol.BinaryFrame(
                     {
@@ -636,6 +699,8 @@ class RunService:
             offset = 0
             remaining = size
             while remaining > 0:
+                if cancelled.is_set():
+                    return
                 piece = _read_at(stream, offset, min(chunk_size, remaining))
                 if not piece:
                     break
@@ -654,6 +719,8 @@ class RunService:
                     return
                 seq += 1
                 chunks += 1
+        if cancelled.is_set():
+            return
         self._emit(
             {
                 "type": protocol.RUN_END,

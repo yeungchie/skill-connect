@@ -45,7 +45,7 @@ def normalize_timeout(timeout: float | None) -> float | None:
     value = float(timeout)
     if not math.isfinite(value):
         raise ValueError("timeout must be finite")
-    return value
+    return timeout
 
 
 def validate_text_options(

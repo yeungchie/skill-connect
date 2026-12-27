@@ -269,6 +269,81 @@ def test_bridge_run_timeout_and_start_error(tmp_path: Path) -> None:
     assert timeout_error.value.output == "partial"
 
 
+def test_bridge_run_keyboard_interrupt_cancels_remote_process(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = _bridge_client(tmp_path)
+    started = tmp_path / "interrupt-started"
+    survived = tmp_path / "interrupt-survived"
+    code = (
+        "import pathlib, time; "
+        f"pathlib.Path({str(started)!r}).write_text('started'); "
+        "time.sleep(1.0); "
+        f"pathlib.Path({str(survived)!r}).write_text('survived')"
+    )
+
+    def interrupt(
+        replies: Any,
+        *,
+        request_id: str,
+        timeout: float | None,
+    ) -> Any:
+        del replies, request_id, timeout
+        _wait_for_file(started)
+        raise KeyboardInterrupt
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(client, "_collect_run_reply", interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                client.run(_python(code))
+
+        # 新请求按连接顺序排在 RUN_CANCEL 之后，返回即说明取消已被 Bridge 处理。
+        assert client.run(_python("pass"), timeout=5.0).returncode == 0
+        time.sleep(1.2)
+    finally:
+        client.close()
+
+    assert not survived.exists()
+
+
+def test_bridge_run_keyboard_interrupt_during_input_upload_cleans_pending(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = _bridge_client(tmp_path)
+    started = tmp_path / "upload-started"
+    code = f"import pathlib; pathlib.Path({str(started)!r}).write_text('started')"
+
+    def interrupt_upload(
+        transport_obj: Any,
+        request_id: str,
+        data: bytes,
+    ) -> None:
+        client._send_run_frame(
+            transport_obj,
+            protocol.BinaryFrame(
+                {"type": protocol.RUN_INPUT, "request_id": request_id, "seq": 0},
+                data[:4],
+            ),
+        )
+        raise KeyboardInterrupt
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(client, "_send_run_input", interrupt_upload)
+            with pytest.raises(KeyboardInterrupt):
+                client.run(_python(code), input=b"x" * 100)
+
+        assert client.run(_python("pass"), timeout=5.0).returncode == 0
+        time.sleep(0.2)
+    finally:
+        client.close()
+
+    assert not started.exists()
+
+
 def test_bridge_run_timeout_keeps_timeout_when_partial_text_undecodable(
     tmp_path: Path,
 ) -> None:

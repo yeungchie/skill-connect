@@ -92,8 +92,10 @@
   最终持有完整的 `CompletedProcess.stdout` / `stderr`。输出大小在子进程退出时固定，
   后台孙进程继续写 stdout/stderr 不会改动本次结果。
 - 超时、Bridge 收到 `BYE`、SSH 断开或 `Client.close()` 时，服务端终止对应进程组；
-  Bridge 关闭会等待在途 worker 收尾，尚未传完的输入临时文件与输出临时文件随 worker
-  结束清理；正常退出后由命令主动留在后台的孙进程不属于本次结果，Bridge 不会等待。
+  客户端调用被 `KeyboardInterrupt` 等本地异常中断时会发送 `RUN_CANCEL`，服务端终止
+  对应进程组或释放尚未传完的输入临时文件。Bridge 关闭会等待在途 worker 收尾，未完成
+  的输入与输出临时文件随取消或 worker 结束清理；正常退出后由命令主动留在后台的孙
+  进程不属于本次结果，Bridge 不会等待。
 - 同一个 Client 上多个线程可以并发调用 `run()`，请求按 `request_id` 独立路由；
   shell 命令之间没有共享状态。
 

@@ -87,6 +87,6 @@ for _ in range(10):
 ## 服务端命令与文件
 
 - `Client.run()` 不经过 Agent/CIW 队列；远程模式复用现有 SSH/Bridge，在服务端独立子进程与独立进程组执行。每次调用不保留状态（`cd`、环境变量不会跨调用保留）。
-- `Client.run()` 输出完整返回并占用等量内存；不提供流式输出、交互式 TTY、本地文件对象重定向。服务端退出后由命令主动留在后台的孙进程不属于本次结果；超时、Bridge 断开或 `Client.close()` 会终止对应进程组。
+- `Client.run()` 输出完整返回并占用等量内存；不提供流式输出、交互式 TTY、本地文件对象重定向。服务端退出后由命令主动留在后台的孙进程不属于本次结果；超时、本地调用被 `KeyboardInterrupt` 等异常中断、Bridge 断开或 `Client.close()` 会终止对应进程组并释放未完成上传。
 - `Client.open()` 由 Bridge 文件服务处理，不经过 Agent/CIW 队列；`Instance.open()` 的相对路径由 CIW 当前工作目录解析。远程文件对象每次读写按二进制数据帧传输，缺少 `fileno()`；`isatty()` 返回 `False`。
 - `Client.run()` / `Client.open()` 可在一个 Client 上跨多个线程并发调用（不同请求独立路由）；`Client.run()` 的多个调用之间没有共享状态。
