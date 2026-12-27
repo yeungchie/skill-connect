@@ -78,7 +78,7 @@ list(items)                 # 返回原生 list
 - 索引与原地修改作用于原链表槽位；`reverse()`、`sort()`、`insert()`、`del`、切片赋值保持原链表头身份，其他指向同一链表的变量能看到修改。
 - 非空链表不能通过原地修改变成空表：`del` 最后一个元素、`pop()` 唯一元素、切片清空、`*= 0` 等会抛 `ValueError`；需要清空时给槽位显式赋 `[]`。不提供 `clear()`。如果有其他变量共享同一链表，给一个槽位赋 `[]` 只会断开该槽位，其他变量仍指向旧链表；没有既保持共享关系又原地清空的 API。
 - 切片、`to_list()`、`list(...)`、`+`、`*` 返回原生外层 `list`；其中嵌套元素仍可能是 `SkillList`，可继续读写。`to_list(deep=True)` 与迭代器的 `deep=True` 递归把嵌套列表转为原生 list；对象、table 仍是活引用，递归最多展开 32 层，更深处的列表保留为 `SkillList`。
-- 切片和 `to_list()` 会一次物化完整外层列表；大列表批量取值优先 `to_list()`，需要原生嵌套列表时用 `to_list(deep=True)`。`iter(items)`/`list(items)` 默认按服务端字节预算动态分页，客户端只持有当前页；`SkillListIter(items, page_size=N)` 使用固定条数分页，`page_size=1` 每次只取一个元素并实时反映远端修改，`page_size > 1` 或默认分页下已取回页内元素是快照。
+- 切片和 `to_list()` 会一次物化完整外层列表；大列表批量取值优先 `to_list()`，需要原生嵌套列表时用 `to_list(deep=True)`。`iter(items)`/`list(items)` 默认按服务端字节预算动态分页，客户端只持有当前页；`SkillListIter(items, page_size=None, *, deep=False)` 可显式分页：`page_size=None` 动态分页，显式整数按固定条数分页，`deep=True` 把页内嵌套列表转为原生 list。`page_size=1` 每次只取一个元素并实时反映远端修改，`page_size > 1` 或默认分页下已取回页内元素是快照。迭代器只在需要下一页时请求远端，提前停止后不再取页，生成器关闭或被回收时释放远端游标。
 - `sort()` 先把整个列表取回 Python 排序，再原地写回各元素；排序期间远处变化会被覆盖。
 - `index()` / `count()` / `in` 按 SKILL `equal` 比较；`index` 的 `start` / `stop` 与 Python 一致。
 - 索引操作在 SKILL 侧按链表定位，是 O(n) 级别；大列表避免逐元素远程调用，优先在 SKILL 侧批量处理或使用 `to_list()` / 分页。
@@ -174,7 +174,7 @@ cv.__db__.lpp = value
 - `repr(obj)` 优先实时调用 SKILL `printself`；若引用创建时的 `%A` 与 `%N` 一致，则直接使用快照，不发远程调用。实时调用因忙、断开或超时失败时回退到创建时快照并加 `*`；`obj.__skill__.printself()` 可主动刷新快照，发现变化后转为动态 `repr`。
 - `cv.__skill__.attributes()` 首次查询后按对象缓存，供 REPL 补全使用；需要重新拉取时用 `refresh()`。
 - 对象属性每次读写都是一次远端请求（`__db__` 同理）；遍历大量对象逐属性取值会放大往返耗时，批量扫描优先找能返回整表的 SKILL 函数，或在没有结构化批量 API 时把循环放到服务端一次性执行（示例见 `recipes.md` 的“大量对象：批量读取属性”）。
-- `with obj:` 或 `obj.release()` 可提前释放引用；对象回收时按批释放，会话结束时全部释放。
+- `with obj:` 或 `obj.__skill__.release()` 可提前释放引用；对象回收时按批释放，会话结束时全部释放。
 
 ## 在 SKILL 代码中使用活引用
 

@@ -60,6 +60,30 @@ with Client.local() as client:
 - 单个数据库对象上两者通常等价（如 `cv.bBox` 与 `cv.__db__.bBox`）；需要明确 `~>` 语义或写入数据库属性时用 `__db__`。
 - 不确定对象有哪些 `->` 属性时：`obj.__skill__.attributes()`；判断 `->` 属性存在性用 `obj.__skill__.has("name")`。`__db__` 是纯 `~>` 属性视图，没有 `has()` 等辅助方法（调用会被当作 `~>` 属性名）。
 
+## 打开单元窗口与 bbox
+
+```python
+with Client.local() as client:
+    with client.instance("7K4M-2XQ9") as inst:
+        ns = inst.namespace()
+        win = ns.func.geOpen(
+            lib="LIB",
+            cell="CELL",
+            view="layout",
+            viewType="maskLayout",
+            mode="a",              # "r" 只读浏览
+        )
+        cv = win.cellView
+
+        print(cv.__db__.libName, cv.__db__.cellName, cv.__db__.viewName)
+        bbox = cv.__db__.bBox.to_list(deep=True)   # 数据库坐标单位（DBU）
+        print(bbox)
+```
+
+- `geOpen()` 打开或激活单元窗口并返回窗口活引用，`win.cellView` 是该窗口的 cellview；只想取当前编辑单元时用 `ns.func.geGetEditCellView()`。
+- `cv.__db__.bBox` 是 live 列表，`to_list(deep=True)` 才展开成原生嵌套 list。
+- 顶层 label 名字的批量读取见下文“大量对象：批量读取属性”；`cv~>shapes` 是当前 cellview 的顶层 shape 列表，不含子单元内部对象。
+
 ## 窗口对象与 SKILL++ 方法
 
 ```python
@@ -147,6 +171,7 @@ names = result.value.to_list()     # 一次批量传输，得到原生 list[str]
 - 单个或少量对象仍用 `obj.__db__.<attr>` / `obj.<attr>` 结构化访问；批量扫描才是无结构化 API 时的 `inst.exec` 兜底场景。
 - 返回结果尽量是扁平的标量列表；嵌套列表里的元素在 Python 侧仍是活引用 `SkillList`，继续读取仍会逐项请求。
 - 能在 SKILL 侧完成的过滤、统计、去重也放在同一段 SKILL 内，只把最终结果传回客户端。
+- `cv~>shapes` 是 cellview 的顶层 shape 列表（不含子单元内部对象）；label 的文本属性是 `theLabel`。
 
 ## `SkillTable` 与默认值
 
@@ -295,8 +320,11 @@ with Client.from_config() as client:
     session = client.sessions[0]
     with session.x11() as x11:
         dialog = x11.wait_modal(timeout=8.0)
-        if dialog is not None:
-            # 查看优先 diagnose()/结构化属性；属性不足时才 screenshot()
+        if dialog is None:
+            print("NO_DIALOG")      # 可能已解除，或当前没有模态窗口
+        else:
+            print(dialog.window_id, dialog.title, dialog.protocols)
+            # 本轮只做一个动作，下一轮工具调用重新 diagnose() 后再决定
             if "WM_DELETE_WINDOW" in dialog.protocols:
                 x11.close_window(
                     dialog.window_id,
@@ -308,21 +336,6 @@ with Client.from_config() as client:
                     "Escape",
                     expect_fingerprint=dialog.fingerprint,
                 )
-
-            after = x11.diagnose()
-            still = next(
-                (w for w in after.windows if w.window_id == dialog.window_id),
-                None,
-            )
-            if still is not None:
-                shot = x11.screenshot(
-                    scope="content",
-                    window_id=still.window_id,
-                    include_cursor=False,
-                )
-                shot.save("dialog.png")  # 查看 PNG，确定按钮位置或当前焦点
-                shot.click(x11, 54, 60)  # 按实际截图替换像素坐标
-                # 动作后再次查看确认，不要连续盲发
 ```
 
 第三次工具调用，查询迟到回执：
@@ -338,6 +351,7 @@ with Client.from_config() as client:
 - `lazy_init=True` 在 CIW 可能仍被阻塞时很重要：跳过绑定阶段的 `official_functions` 预加载，避免查询前又排入 CIW 队列。
 - 外层工具调用超时必须大于 `Instance` 的 `timeout`（Agent 还会多等约 2 秒）；`exec` 可按单次覆盖 `timeout`，结构化调用只能在创建 Instance 时设置。
 - `query(request_id)` 只读取原请求的迟到回执；`uncertain` 表示仍在运行，继续有限次轮询。普通长操作也按同样方式处理：先接受超时归还控制权，再轮询结果。
+- `close_window()` / `key()` 是异步动作；下一轮先重新 `diagnose()` 或 `wait_modal()` 确认窗口是否消失。窗口仍在时再按 `close_window()` → `key()` → `click()` 的顺序升级：已尝试协议关窗则下一步试键盘，仍无效才 `screenshot()` + `shot.click(x11, px, py)` 点击按钮；不要连续盲发动作。
 - 新的 Client 查询可取得标量结果；若最终结果是 `SkillList` / `SkillTable` / `SkillObject` 等活引用，它仍属于原会话。需要保留原 Client/Instance 的持久 Python/REPL/MCP 进程继续交互，或在原请求完成后重新获取数据。
 - 如果弹窗处理规则能完全写死在脚本里，脚本内部可以在后台线程执行阻塞调用、主线程用 X11 自动处置；那不是 LLM 在一次同步工具调用中的介入方式。
 - `x11.wait_modal()` 返回结构化的 `WindowInfo`，AI 可先按 `protocols/states/focused` 等事实决策；只有需要画面信息时才 `screenshot()`，并用 `shot.click(x11, px, py)` 点击截图目标窗口。

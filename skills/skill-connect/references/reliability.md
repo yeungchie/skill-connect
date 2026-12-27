@@ -24,8 +24,8 @@
 - 发生 `uncertain` 后的处理闭环：
   1. 调用 `inst.query(request_id)` 查询同一请求的迟到回执（不阻塞、不重放）；
   2. 若仍是 `uncertain`，间隔数秒后再查，设置有限次数和截止时间；
-  3. 收到最终 `ok` / `error` 回执后按该结果处理；超过回执保留时间或 `query` 返回 `RECEIPT_NOT_FOUND` 仍未知时，把 `request_id` 和未决状态报告给用户，不要盲重重发。
-- `Result` 中重点看 `status`、`executed`、`retryable`、`request_id`。`retryable` 只是信息，不构成自动重试的许可。`UncertainError` 带 `request_id`；`SkillTimeout` 没有可查的迟到结果（未执行）。
+  3. 收到最终 `ok` / `error` 回执后按该结果处理；超过回执保留时间或 `query` 返回 `status == "rejected"` 且 `error.code == "RECEIPT_NOT_FOUND"` 仍未知时，把 `request_id` 和未决状态报告给用户，不要盲重重发。
+- `Result` 中重点看 `status`、`executed`、`retryable`、`request_id`。`retryable` 只是信息，不构成自动重试的许可。`UncertainError`、`SkillTimeout` 等异常同样带 `request_id`；但 `SkillTimeout` 表示未执行，没有可查的迟到回执，只有 `uncertain` 才需要按 `request_id` 查询。
 - `inst.query(request_id)` 只读已有回执；Agent 只在内存中保留最近回执：约 10 分钟、每实例最多 100 条，Agent 重启即丢失。
 - 当前没有按 `request_id` 阻塞等待的接口，也没有取消已投递给 CIW 的在途请求的能力；客户端断开只能取消尚未被 Worker 取出的排队请求。进程内的 `Job.wait()` / `Job.result()` 只等待本地后台任务，不改变这一语义。
 - 分块传输的大结果只发送一次；完成后 `query()` 的回执带 `chunked=True` 且 `value=None`，不会重放内容。

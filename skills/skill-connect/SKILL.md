@@ -67,7 +67,7 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 | 服务端普通命令 | `client.run([...], ...)`，需要 shell 语法时 `shell=True` | 用 `inst.exec("system(...)")` 或另起 SSH |
 | 启动无头 CIW | `client.headless(command, ...)`，配合 `with` 自动退出；命令模板必须包含 `{script}` | 自己拼 `load.il` 路径或直接手写启动脚本 |
 | 退出 CIW | `inst.exit(timeout=...)`，仅在用户明确要求时调用 | 用 `inst.exec("exit()")` 或直接杀进程 |
-| 清理绑定/连接 | `with`、`inst.close()`（仅解绑）、`client.close()`；引用可由 GC 回收，必要时 `obj.release()` / `with obj:` | 用 `exec` 清 SKILL 侧状态 |
+| 清理绑定/连接 | `with`、`inst.close()`（仅解绑）、`client.close()`；引用可由 GC 回收，必要时 `items.release()`、`obj.__skill__.release()`、`tb._release_now()` 或 `with obj:` | 用 `exec` 清 SKILL 侧状态 |
 
 ## Result、忙闲与错误处理
 
@@ -75,7 +75,7 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 - `inst.exec(code)` 返回 `Result` 包装，不会自动抛业务异常。先看 `result.ok` 或 `status`：`ok` / `error` / `busy` / `timeout` / `uncertain` / `rejected`；需要异常时调用 `result.raise_for_status()`。
   - 关键字段：`value`、`error`（`code`、`message`、`details`、`retryable`）、`request_id`、`executed`、`retryable`、耗时字段、`chunked`。
 - 执行超时按 `Instance` 配置：`session.instance(timeout=...)`、`client.instance(..., timeout=...)`、`client.headless(..., timeout=...)`；默认不限制。`inst.exec(..., timeout=...)` 可单次覆盖。`timeout` 包含排队时间；`queue=True`（默认）等待队列，`queue=False` 在队列非空或 CIW 不空闲时快速返回 `busy`。Agent 队列有容量上限。
-- 未设置超时时，请求不会因等待时间产生 `timeout` 或 `uncertain`；CIW 被弹窗堵住会一直等待，应通过 X11 侧路解除阻塞，或关闭 Instance/Client 结束等待。设置超时后先看 `status` 和 `executed`：`timeout` 且 `executed=False` 表示 deadline 前未执行（可在确认后显式重发）；`uncertain`（通常 `executed=True`）表示已投递但结果未知，绝不能自动重试，应先 `inst.query(request_id)` 查询迟到回执。回执只由 Agent 保存在内存中（约 10 分钟、每实例最多 100 条），Agent 重启即丢失；当前没有按 `request_id` 阻塞等待的接口，也没有取消已投递给 CIW 的在途请求的能力。`query` 仍不确定时按合理间隔有限次轮询；超过保留期或返回 `RECEIPT_NOT_FOUND` 仍未知时，把 `request_id` 报告给用户，不要重发。
+- 未设置超时时，请求不会因等待时间产生 `timeout` 或 `uncertain`；CIW 被弹窗堵住会一直等待，应通过 X11 侧路解除阻塞，或关闭 Instance/Client 结束等待。设置超时后先看 `status` 和 `executed`：`timeout` 且 `executed=False` 表示 deadline 前未执行（可在确认后显式重发）；`uncertain`（通常 `executed=True`）表示已投递但结果未知，绝不能自动重试，应先 `inst.query(request_id)` 查询迟到回执。回执只由 Agent 保存在内存中（约 10 分钟、每实例最多 100 条），Agent 重启即丢失；当前没有按 `request_id` 阻塞等待的接口，也没有取消已投递给 CIW 的在途请求的能力。`query` 仍不确定时按合理间隔有限次轮询；超过保留期或 `query` 返回 `status == "rejected"` 且 `error.code == "RECEIPT_NOT_FOUND"` 仍未知时，把 `request_id` 报告给用户，不要重发。
 - 需要让同步调用立即返回、同时保留原 Python 调用栈时，用 `client.submit(fn, *args, **kwargs)` 返回 `Job`：`fn` 是 Python 可调用对象，不是 SKILL 代码字符串。后台任务阻塞时用 `session.x11()` 查看/处理弹窗，再 `job.wait(timeout)` / `job.result(timeout)` 取结果；`wait` / `result` 的超时只是本地等待，不取消任务。`Job` 仅存在于当前进程，且必须保持 Client/Instance 会话存活；不能取消，`job.close()` 只在完成后释放结果。每次 SKILL 调用等待结果时持有 Instance 锁，期间同 Instance 普通请求会等待，调用间隙也可能被其它请求穿插；同一 Instance 同时只保留一个活跃 Job，运行中不要对该 Instance 发普通 SKILL 请求或 `query()` / `busy()`。
 - `inst.busy()` 返回 `BusyStatus(state, queue_depth, running_request, waited_ms)`；`state` 为 `idle` / `busy` / `unknown`。`unknown` 表示 CIW 未在探测时限内响应，不代表进程已退出。
 - `INSTANCE_GONE` / `InstanceGone`：CIW 或 Agent 已失联；`exec()` 在 `Result` 中给出错误码，结构化接口直接抛异常，不会自动重绑或重试。

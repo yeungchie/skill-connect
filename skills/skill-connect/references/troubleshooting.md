@@ -18,7 +18,7 @@
 | `BusyError` / `status == "busy"` | 队列忙（`queue=False` 快速失败或队列达到上限） | 该结果表示未执行；确认无副作用冲突后可显式重试或改用 `queue=True` |
 | `SkillTimeout` / `status == "timeout"` | 设置了有限超时且 deadline 前未执行（`executed=False`） | 明确未执行；用户确认仍要执行时可显式重发，不要当成未知结果卡住 |
 | `UncertainError` / `status == "uncertain"` | 设置了有限超时，已投递但结果未知（通常 `executed=True`） | 用 `inst.query(request_id)` 做有限次查询；绝不自动重放；超过保留期仍未知就报告 `request_id` |
-| `query()` 返回 `RECEIPT_NOT_FOUND` | 回执不存在或已过期（约 10 分钟、100 条上限） | 结果无法再确认；向用户报告，不要重发有副作用的请求 |
+| `query()` 返回 `status == "rejected"` 且 `error.code == "RECEIPT_NOT_FOUND"` | 回执不存在或已过期（约 10 分钟、100 条上限） | 结果无法再确认；向用户报告，不要重发有副作用的请求 |
 | `UnboundVariable` | SKILL 变量未绑定 | 先用 `_is_bound` / `_get` 检查；必要时初始化变量 |
 | `NamespaceNotFound` | 命名空间不存在 | 核对大小写与命名空间名；检查服务端是否加载了对应库 |
 | `FunctionNotFound` / `AttributeNotFound` / `MethodNotFound` | 名称/大小写错误或对象没有该成员 | 用 `ns.search_functions()` 核对 IL 官方函数名，用 `fn.help()` / `fn.__doc__` / `fn.describe()` / `fn.arglist()` 确认签名；用 `obj.__skill__.has()` 检查 `->` 属性；确认 SKILL 侧名称 |

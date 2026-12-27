@@ -137,7 +137,7 @@ inst.flush_releases() -> None
 - `inst.exec(code)` 仅在没有对应结构化 API 时作为原始 SKILL 兜底；它把 `code` 作为 SKILL 代码执行（默认用 `progn(...)` 包裹），返回 `Result` 包装，不自动抛业务异常，需要时检查 `status`/`error` 或调用 `raise_for_status()`。常规函数、变量、list/table/object 操作应使用 `ns.func` / `ns.var` / 活引用 API，不要用 `exec` 拼接。`queue=False` 时队列忙/CIW 不空闲会立即返回 `busy`。
 - `inst.exec(..., wrap=True)`（默认）会把代码包进 `progn(...)`，这是普通使用的正确选择，适合多语句或赋值；`wrap=False` 原样发送，只在代码已经自行用 `progn(...)` 包好、或确实需要发送原始单个 SKILL 表达式时使用；拿不准时保持默认 `True`。
 - `inst.busy()` 返回 `BusyStatus`；会先向 CIW 发一次 `PING`，1 秒内无响应为 `unknown`。
-- `inst.query(request_id)` 查询同一请求的已有迟到回执；不阻塞等待，也不会重新执行。
+- `inst.query(request_id)` 查询同一请求的已有迟到回执；不阻塞等待，也不会重新执行。回执不存在或已过期时返回 `status == "rejected"`、`error.code == "RECEIPT_NOT_FOUND"` 的 `Result`。
 - `inst.exit(timeout=30.0)` 请求 CIW 优雅退出；成功后实例自动关闭；超时抛 `SkillTimeout`，不会强杀 CIW；重复调用幂等。仅在用户明确要求退出时使用。
 - `inst.close()` 只解除当前客户端绑定并关闭该实例的数据连接；不发送退出请求，不关闭 CIW。退出 `with` 等同于 `close()`。
 - `inst.open()` 见上文；`inst.flush_releases()` 立即冲刷待释放引用。
@@ -192,7 +192,7 @@ result.raise_for_status() -> Result
 
 `ErrorInfo` 字段：`code`、`message`、`repr`、`details`、`request_id`、`retryable`。
 
-`raise_for_status()` 的常见映射：`busy` → `BusyError`；`timeout` → `SkillTimeout`；`uncertain` → `UncertainError`（带 `request_id`）；其余带错误码时映射到对应异常类型，未知时抛 `SkillEvalError`。
+`raise_for_status()` 的常见映射：`busy` → `BusyError`；`timeout` → `SkillTimeout`；`uncertain` → `UncertainError`；其余带错误码时映射到对应异常类型（未登记错误码映射为 `SkillError`），没有错误码时抛 `SkillEvalError`。抛出的异常都会携带可用的 `request_id`。
 
 ### `BusyStatus`
 
