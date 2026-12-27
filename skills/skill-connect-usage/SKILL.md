@@ -1,6 +1,6 @@
 ---
 name: skill-connect-usage
-description: 通过 skill-connect 的 Python API 访问运行中的 Cadence Virtuoso/CIW：发现并绑定实例、调用 SKILL 函数、读写 SKILL 变量、操作活 list/table/数据库对象、执行原始 SKILL 代码、读写文件、执行服务端命令与无头实例，以及使用独立的 X11 侧路进行诊断、截图与受控动作。任务涉及通过 Python 使用 skill-connect 操作 Virtuoso、CIW、cellview 或 SKILL 数据时使用。
+description: 通过 skill-connect 的 Python API 或 MCP 工具接口访问运行中的 Cadence Virtuoso/CIW：发现并绑定实例、调用 SKILL 函数、读写 SKILL 变量、操作活 list/table/数据库对象、执行原始 SKILL 代码、读写文件、执行服务端命令与无头实例，以及使用独立的 X11 侧路进行诊断、截图与受控动作。任务涉及通过 Python 或 MCP 使用 skill-connect 操作 Virtuoso、CIW、cellview 或 SKILL 数据时使用。
 ---
 
 # skill-connect 使用指南
@@ -16,7 +16,7 @@ description: 通过 skill-connect 的 Python API 访问运行中的 Cadence Virt
 - 需要查询可用函数时：`ns.search_functions(pattern="")` 在本地 IL 官方函数补全缓存中按正则 `re.search` 查找，`dir(ns.func)` 列出同一缓存；`ns.func.listFunctions("prefix")` 返回 SKILL 侧活列表（大结果可配合 `SkillListIter`）；`fn.help()` / `fn.__doc__`、`fn.describe()`、`fn.arglist()` 返回单个函数的文档与参数信息。本地缓存只用于补全发现，不代表完整函数范围；实际调用结果为准。
 - 远程 `Client` 有一条 SSH，同时最多绑定一个活跃 `Instance`；需要互不影响的多个远端实例时创建多个 `Client`。本地 `Client` 可以同时绑定多个实例。
 - X11 侧路通过 `client.x11(code, label=...)` 或 `session.x11()` 获取，不创建 `Instance`、不进入 CIW 队列，也不占用远程 Client 的活跃 Instance 名额。`wait_modal()` / `diagnose()` / `keys()` / `screenshot()` 为只读接口；`close_window()` / `key()` / `click()` 为受控动作，需要 `expect_fingerprint`。`WindowInfo` 含 `title`、`wm_class`、`states`、`protocols` 等字段，`diagnose()` 的 `windows` 只包含归属当前 CIW 的顶层窗口；`screenshot()` 返回 PNG 图像与矩形元数据，不提供文字或按钮标签。动作异步生效，可用 `diagnose()` / `screenshot()` 观察后续状态。`close_window()` 只是窗口关闭请求，不等价于 OK/Yes 等语义按钮。CIW 阻塞时 `busy()` 可能是 `unknown`，进程仍可能存活；只有配置执行超时时长请求才可能 `timeout` 或 `uncertain`。
-- 另提供可选的 MCP stdio 适配层（`skill-connect-mcp` / `python -m skill_connect.mcp`），供不能运行 Python 的 AI 客户端使用；其工具覆盖状态与实例、函数发现、`skill_exec`、`query_request`、`job_*` 与 X11 侧路，详见 README 的「MCP 适配层」。
+- 另提供可选的 MCP stdio 适配层（`skill-connect-mcp` / `python -m skill_connect.mcp`），供不能运行 Python 的 AI 客户端使用；其工具覆盖状态与实例、函数发现、`skill_exec`、`query_request`、`job_*` 与 X11 侧路。MCP 专用用法、返回结构与阻塞处理见 `references/mcp.md`，概览见 README 的「MCP 适配层」。
 
 ## 连接与实例选择
 
@@ -157,3 +157,4 @@ ns.var.some_variable = value           # 写入变量；赋值可传 Python 标�
 - `references/reliability.md`：队列、超时、不确定结果、回执、断线、生命周期与 headless 细节。
 - `references/recipes.md`：公开 API 的组合示例。
 - `references/troubleshooting.md`：常见错误、日志定位、已知限制与版本问题。
+- `references/mcp.md`：MCP 工具接口的目标选择、工具清单、返回结构、长任务与 X11 阻塞处理。

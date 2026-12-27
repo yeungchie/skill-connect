@@ -1,0 +1,79 @@
+# MCP 工具接口
+
+MCP 适配层把同一套 `skill-connect` 能力暴露为 MCP 工具。本文说明工具选择、参数、返回结构与跨工具注意事项；各工具参数细则以运行中 MCP server 返回的 `tools/list` schema 为准。
+
+Codex 中工具名带服务器前缀：`mcp__skill_connect__<tool>`，例如 `mcp__skill_connect__status`、`mcp__skill_connect__skill_exec`。其他 MCP 客户端的命名以宿主显示为准。
+
+## 目标选择
+
+- `profile` 可选，缺省使用服务端启动时配置的当前 profile。需要其他 profile 时每次调用显式传入。
+- 实例类工具必须且只能传 `code` 或 `label` 之一；`code` 不区分大小写，连字符和空格会被忽略，`label` 重名时改传 `code`。
+- 不要假设存在隐式的“当前实例”。先调用 `list_instances` 获取最新快照（每次调用重新查询），找不到实例时报告 `INSTANCE_NOT_FOUND`，不要换一个实例重试。
+- `status` 只报告连接与实例可见性：连接失败时返回 `ok=false`、`connected=false` 和 `error`，本身不抛工具错误；配置/profile 错误才是工具错误。
+
+## 工具总览
+
+| 场景 | 工具 |
+| --- | --- |
+| 状态/发现 | `status`、`list_instances`、`instance_busy` |
+| 函数发现 | `lookup_skill`、`describe_skill` |
+| 执行/查询 | `skill_exec`、`query_request` |
+| 后台长任务 | `skill_submit`、`job_status`、`job_result`、`job_close` |
+| X11 侧路只读 | `x11_diagnose`、`x11_screenshot`、`x11_keys` |
+| X11 受控动作 | `x11_close_window`、`x11_key`、`x11_click` |
+
+未暴露能力：`headless` 启动、`exit` 退出、服务端 shell（`run`）、文件 `open`；需要这些操作时使用 Python API。
+
+## 返回结构
+
+`tools/call` 的结果包含：
+
+- `content`：首块是 `text`，内容为 `structuredContent` 的 JSON 文本，已受限截断；`x11_screenshot` 另有 PNG `image` 内容块。
+- `structuredContent`：机器可读的数据；`isError=true` 表示业务失败，此时读取 `error.code` / `error.message` / `request_id` / `retryable`。
+- 常见成功字段：`ok`、`status`、`value`、`instance`、`request_id`、`executed`、`retryable`、耗时字段。
+- `status` 取 `ok` / `error` / `busy` / `timeout` / `uncertain` / `rejected`；`error.code` 给出具体原因（如 `BUSY`、`TIMEOUT`、`UNCERTAIN`、`INSTANCE_NOT_FOUND`、`INVALID_ARGUMENT`、`RATE_LIMITED`）。
+- 输出有界：默认文本 64 KiB、结构化 JSON 64 KiB、列表/字典 200 项、嵌套深度 8、字符串 8 KiB；出现 `truncated=true` / `truncation` 或 `$type` 截断包装时按提示缩小查询范围（例如分段/切片重新执行），不要把截断预览当成完整数据。
+- 活对象（`SkillList`、`SkillTable`、`SkillObject` 等）只返回有界预览，例如 `{"$type": "SkillList", "preview": "SkillList(...)", "live": true}`；没有跨工具调用可持有的句柄。需要更多内容就在 `skill_exec` 中执行精确表达式读取部分数据。
+
+## 执行与恢复
+
+- `skill_exec` 在目标 CIW 执行原始 SKILL 代码，可能产生任意不可逆副作用。默认执行超时 60 秒（范围 1–600 秒，由 `timeout` 参数覆盖）。
+- `status` 为 `timeout` 或 `uncertain` 时保留 `request_id`，绝不自动重放同一请求；副作用可能已经发生。
+- `query_request(code=..., request_id=...)` 只查已有回执、不重放。`error.code == "RECEIPT_NOT_FOUND"` 可能表示请求仍在运行、回执已过期或未知，不等于请求失败；可结合 `instance_busy` / `x11_diagnose` 判断后再决定是否发起新请求。回执由 Agent 保存在内存中（约 10 分钟、每实例最多 100 条）。
+- `instance_busy` 使用独立探测连接，返回 `state`（`idle` / `busy` / `unknown`）、`queue_depth`、`running_request`、`waited_ms`；`unknown` 只表示探测未得到响应，不等于进程退出。
+- 相同请求不要并发重复提交；多个工具调用由 MCP 服务端并行处理，但同一 `Instance` 上的普通执行仍按 `Instance` 锁串行。
+
+## 后台长任务
+
+- `skill_submit` 立即返回 `job_id`，不等待执行完成；省略 `timeout` 表示不设置服务端执行 deadline。
+- `job_status` 查看 `state`（`running` / `finished` / `failed` / `closed`）与耗时/错误摘要。
+- `job_result(job_id, wait_seconds=0)`：在 `wait_seconds`（0–60 秒）内等待；仍在运行返回 `pending=true`、`state="running"`；完成后返回与 `skill_exec` 相同的结果结构；失败返回 `isError=true`。
+- `job_close` 仅在任务结束后释放结果与活引用；运行中会返回 `JOB_RUNNING`，任务不可取消；Job 由当前 MCP 服务进程持有，MCP 进程重启后旧 `job_id` 失效。
+- 长任务运行期间可直接调用 `x11_diagnose` / `x11_screenshot` 等侧路工具；`status`、`list_instances`、`instance_busy`、`query_request` 使用独立探测 Client，不被执行连接上的锁阻塞。
+
+## 函数发现与文档
+
+- `lookup_skill(pattern, limit=50, offset=0)`：在 IL 官方函数名缓存中按 Python 正则 `re.search` 语义匹配；返回 `matches`（名称）、`total`、`offset`、`limit`、`truncated`，有下一页时给 `next_offset`。缓存可能被服务端 `function_cache_prefixes` 限制为子集，不代表全部函数。
+- `describe_skill(name, namespace="IL", timeout=10)`：返回单函数 cdsFinder 文档。`status="ok"`（`has_documentation=true`）或 `status="no_document"`（`documentation=null`，表示确认没有文档）；实例忙/超时返回 `isError=true` 且 `error.code` 为 `BUSY` / `TIMEOUT`，可稍后重试查询，不要把后者当成“无文档”。
+- 先查名称再查文档，不要凭记忆拼写不存在的函数名；`lookup_skill` 只返回名称，参数与返回值语义以 `describe_skill` 和实际调用为准。
+
+## 阻塞与 X11 侧路
+
+CIW 被模态弹窗阻塞时，普通 `skill_exec` 会等待或超时，但 X11 侧路不进入 CIW 队列，也不取 `Instance` 锁：
+
+1. 先调用 `x11_diagnose`（只读）：查看 `agent_alive`、`ciw_alive`、`queue_depth`、`running_request`、`x11_state`、`hint`、顶层窗口的 `title` / `wm_class` / `states` / `protocols` / `fingerprint`。`hint` 可能是 `suspected_modal_dialog` / `operation_in_progress` / `null`。`x11_keys` 可查询当前可用于 `x11_key` 的无修饰键名。
+2. 属性不足以判断提示内容或按钮含义时，才用 `x11_screenshot(scope="window", window_id=...)` 获取图像。结果包含 `image`（PNG）内容块和 `capture_rect`、`window_id`、`window_fingerprint` 等结构化元数据；不提供 OCR 或按钮标签。
+3. 根据窗口属性和截图内容决定动作，动作每次只执行一步且需要 `expect_fingerprint`（取自 `WindowInfo.fingerprint` 或截图 `window_fingerprint`）：
+   - `x11_close_window(window_id, expect_fingerprint=...)`：发送 `WM_DELETE_WINDOW` 关闭请求（不是强杀，要求窗口声明该协议，不等价于 OK/Yes）。
+   - `x11_key(window_id, key, expect_fingerprint=...)`：注入单个无修饰 keysym（如 `Escape`、`Tab`、`Return`）。
+   - `x11_click(window_id, x, y, button=..., expect_fingerprint=...)`：按屏幕根坐标点击活动/聚焦窗口；若坐标来自截图，换算为 `x = capture_rect[0] + px`、`y = capture_rect[1] + py`。
+4. 动作返回 `delivered=true` 只表示事件已投递，`observed_change` 为 `null`（服务端不判定语义结果）；动作后重新调用 `x11_diagnose` / `x11_screenshot` 观察窗口是否消失或变化，不要盲目重复动作。失败不会自动重试；指纹过期、非活动/聚焦、越界、目标消失等都会返回对应 `X11*` 错误。
+
+服务端还需要安装 `skill-connect[x11]` 且未禁用 `x11_actions`；否则 `x11_state` 可能是 `unavailable` 或动作返回 `X11_UNAVAILABLE` / `X11_DISABLED`。
+
+## 限流与错误
+
+- 默认限流：`skill_exec` 120 次/分钟、`skill_submit` 60、`x11_screenshot` 60、`x11_click` / `x11_key` 240、`x11_close_window` 120；超限返回 `status="rate_limited"`、`error.code="RATE_LIMITED"` 和 `error.details.retry_after_ms`。收到限流后等待冷却再调用，不要立刻重试。
+- 参数缺失、未知参数、类型/范围/枚举不符、非法正则等返回 `isError=true` 与 `INVALID_ARGUMENT`；不要通过构造越界参数绕过 schema。
+- 实例不存在（`INSTANCE_NOT_FOUND`）、标签歧义（`AMBIGUOUS_INSTANCE`）、实例失联（`INSTANCE_GONE`）不会自动切换或重试；先重新查询 `list_instances` 并明确选择目标。
+- 任意工具的 `error` 若带 `request_id`，保留它用于后续核对；不要把超时或 `uncertain` 当作失败而自动重新执行。
