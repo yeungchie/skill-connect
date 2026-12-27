@@ -1,5 +1,5 @@
 ---
-name: skill-connect
+name: skill-connect-usage
 description: 通过 skill-connect 的 Python API 访问运行中的 Cadence Virtuoso/CIW：发现并绑定实例、调用 SKILL 函数、读写 SKILL 变量、操作活 list/table/数据库对象、执行原始 SKILL 代码、读写文件、执行服务端命令与无头实例，以及使用独立的 X11 侧路进行诊断、截图与受控动作。任务涉及通过 Python 使用 skill-connect 操作 Virtuoso、CIW、cellview 或 SKILL 数据时使用。
 ---
 
