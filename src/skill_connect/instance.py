@@ -367,6 +367,7 @@ class Instance:
         namespace: str = "",
         args: Sequence[Any] = (),
         kwargs: dict[str, Any] | None = None,
+        form: str | None = None,
         value: Any = None,
         queue: bool = True,
         timeout: float | None = None,
@@ -382,6 +383,7 @@ class Instance:
                 namespace=namespace,
                 args=args,
                 kwargs=kwargs,
+                form=form,
                 value=value,
                 queue=queue,
                 timeout=timeout,
@@ -398,6 +400,7 @@ class Instance:
         namespace: str = "",
         args: Sequence[Any] = (),
         kwargs: dict[str, Any] | None = None,
+        form: str | None = None,
         value: Any = None,
         queue: bool = True,
         timeout: float | None = None,
@@ -427,6 +430,8 @@ class Instance:
             message["loc"] = loc
         if namespace:
             message["namespace"] = namespace
+        if form is not None:
+            message["form"] = form
         if value is not None:
             message["value"] = self._maybe_upload(value)
         response_wait = response_timeout

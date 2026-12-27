@@ -244,9 +244,11 @@ cv.__db__.lpp = value
 
 ## 活引用的 SKILL 表达式
 
-公共函数 `skill_expr(obj)` 接受 `SkillList`、`SkillTable`、`SkillObject` 或可转换为
-SKILL 的标量（`None` / `bool` / `int` / `float` / `str` / `Symbol`），返回可直接
-拼接进 `inst.exec(...)` 的 SKILL 表达式，生成本身不发起远端请求：
+公共函数 `skill_expr(obj)` 接受 `SkillList`、`SkillTable`（含本地字面量）、
+`SkillObject`、`DPL`、`SkillPlist`、`FunctionCall`、`SkillForm`、Python `list` /
+`tuple` / `dict` 或可转换为 SKILL 的标量（`None` / `bool` / `int` / `float` /
+`str` / `Symbol`），返回可直接拼接进 `inst.exec(...)` 的 SKILL 表达式，生成本身
+不发起远端请求：
 
 ```python
 from skill_connect import skill_expr
@@ -258,11 +260,20 @@ cfg = inst.namespace().variable.cfg
 inst.exec(f"tablep({skill_expr(cfg)})")  # ycSkillConnect::RefValue("r_...")
 
 inst.exec(f"1 + {skill_expr(2)}")  # 1 + 2
+
+fn = inst.namespace().func.getVersion
+skill_expr(fn)  # 'getVersion
+
+dpl = inst.namespace().dpl.some_dpl
+skill_expr(dpl)  # IL:::some_dpl
 ```
 
 - 变量槽位的 `SkillList` 返回命名空间变量路径；其他有宿主位置的 `SkillList`
   返回 `ycSkillConnect::LocValue(...)`；无宿主列表以及 `SkillTable` / `SkillObject`
   返回 `ycSkillConnect::RefValue(...)`；
+- `FunctionCall` 返回函数符号表达式（默认命名空间为 `'name`，其他命名空间为
+  `'ns:::name`）；`DPL` 返回变量路径（如 `IL:::name`）；`SkillPlist` 返回
+  `plist('symbol)`；`SkillForm` 原样返回其形式源码；
 - 标量按既有类型映射生成 SKILL 字面量：`None` / `False` → `nil`，`True` → `t`，
   数字、字符串和 `Symbol` 按字面量或 `stringToSymbol(...)` 输出；非有限浮点抛
   `ValueError`，不支持的类型抛 `TypeError`；
@@ -316,6 +327,48 @@ variables._is_bound("x")
 - `ns.search_functions(pattern="")` 在本地 IL 官方函数缓存中按正则 `re.search` 匹配，
   返回排序去重的 `tuple[FunctionCall, ...]`；空 pattern 匹配全部，需要全匹配时自行写
   `^...$`；不发远端请求，仅默认 `IL` 命名空间可用。
+
+## 语法形式与宏调用
+
+`getd` 对 `foreach`、`setof`、`when` 等返回 `(syntax:...)`，它们是 SKILL 语法形式；
+`defmacro` 定义的用户宏也走同一路径。两者都接收未求值的 `form`，不能用普通值参数
+调用。`FunctionCall.form(*args, **kwargs)` 只构造 `SkillForm`，不发送请求；当
+`ns.func` 调用参数中出现 `SkillForm` 时，客户端发送 `call_form`，服务端直接
+`evalstring` 该形式并返回普通结果。
+
+```python
+from skill_connect import Symbol, SkillForm
+
+x = Symbol("x")
+mapped = ns.func.foreach(
+    Symbol("mapcar"),
+    x,
+    ns.var.items,
+    ns.func.plus.form(x, 1),
+)
+```
+
+- 形式构造中 `Symbol("x")` 表示未加引号的符号 `x`，而不是符号值 `'x`；普通调用中
+  `Symbol` 的语义不变；需要带引号的符号字面量时用 `SkillForm("'name")`。
+- 形式参数接受 `skill_expr` 支持的所有类型：活引用与 `FunctionCall` 等编码为对应
+  SKILL 表达式（变量路径或 `LocValue`/`RefValue`），不会提前物化；Python 标量按
+  字面量注入；Python `list` / `tuple` 生成 `list(...)` 值表达式，`dict` 与本地
+  `SkillTable` 生成 table 构造表达式（元素中的 `Symbol` 仍为符号值）；嵌套
+  `SkillForm` 直接嵌入。
+- 需要原始语法时使用 `SkillForm("...")`；它应包含单个 SKILL 表达式，复杂中缀表达式
+  可自行加括号。`ns.func` 只在参数含 `SkillForm` 时切换为 `call_form`，避免把普通
+  调用中的 `Symbol` 误判为宏形式。
+- 选择规则：构造某个 SKILL 函数/语法形式的一次调用时优先用 `fn.form(...)`（自动处理
+  命名空间、参数转换与关键字参数）；只有无法用单次调用表达的原始语法（赋值、属性访问
+  `obj->attr`、`'symbol`、运算符起点、多语句 `{}` 等）才直接写 `SkillForm(...)`。
+  `.form(...)` 返回的就是 `SkillForm`，两者可互相嵌套，且都不执行。
+- `SkillForm` 支持 `+ - * / **`、`< <= > >=` 与一元 `-` 运算符组合，并按表达式
+  优先级补必要括号，例如 `SkillForm("x") > 2` 得到 `x > 2`，`(SkillForm("x") + 1) * 2`
+  得到 `(x + 1) * 2`；`==` / `!=` 保留 Python 对象比较语义，`//`、`%` 与逻辑运算
+  需直接使用 `SkillForm("...")`。多个源码参数会生成 `{...}` 顺序分组（返回最后一个
+  值），例如 `SkillForm("x = 1", "x + 2")` 得到 `{x = 1 x + 2}`；单参数保持原样。
+- 常用语法形式的映射写法与 SKILL 官方语法一致：`foreach(mapcar x list ...)` 中 `mapcar`
+  是 `Symbol("mapcar")`，不是嵌套调用 `ns.func.mapcar(...)`。
 
 ## inst.namespace.<ns>：命名空间作用域
 

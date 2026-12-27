@@ -15,12 +15,16 @@ from skill_connect.errors import (
     UnboundVariable,
 )
 from skill_connect.values import (
+    DPL,
     BoundSymbol,
     DPLAccessor,
     FunctionCall,
     FunctionNamespace,
+    ListLocation,
     NamespaceCollection,
     PlistNamespace,
+    SkillForm,
+    SkillList,
     SkillNamespace,
     SkillObject,
     SkillPlist,
@@ -111,6 +115,8 @@ class FakeInstance:
             if namespace and namespace != "IL":
                 name = f"{namespace}::{name}"
             return ("func", name, kwargs["args"], kwargs["kwargs"])
+        if op == "call_form":
+            return ("form", kwargs["form"])
         if op == "funcall":
             target = kwargs.get("value")
             if target is None:
@@ -450,10 +456,231 @@ def test_function_namespace_preserves_names_and_kwargs() -> None:
     assert functions.foo(1, bar=2) == ("func", "foo", (1,), {"bar": 2})
     assert functions["foo-bar"](3) == ("func", "foo-bar", (3,), {})
     assert functions.names() == ("func", "names", (), {})
+    assert functions.list(Symbol("y")) == ("func", "list", (Symbol("y"),), {})
     assert hasattr(functions, "_names") is False
     assert hasattr(functions, "_refresh") is False
     with pytest.raises(AttributeError):
         assert functions._private is not None
+
+
+def test_function_call_skill_expr() -> None:
+    instance = FakeInstance()
+    assert skill_expr(FunctionNamespace(instance).getVersion) == "'getVersion"
+    assert skill_expr(FunctionNamespace(instance, "ycGeom").Point) == "'ycGeom:::Point"
+    assert instance.calls == []
+
+
+def test_function_call_form_builds_unevaluated_source() -> None:
+    instance = FakeInstance()
+    functions = FunctionNamespace(instance)
+
+    form = functions.printf.form("%s\n", Symbol("x"))
+    assert isinstance(form, SkillForm)
+    assert form.source == 'printf("%s\\n" x)'
+    assert skill_expr(form) == 'printf("%s\\n" x)'
+    assert instance.calls == []
+
+    nested = functions.plus.form(form, 1)
+    assert nested.source == 'plus(printf("%s\\n" x) 1)'
+
+    keyword = functions.dbCreateRect.form(
+        Symbol("cv"),
+        Symbol("layer"),
+        Symbol("purpose"),
+        Symbol("box"),
+        flag=True,
+    )
+    assert keyword.source == "dbCreateRect(cv layer purpose box ?flag t)"
+
+    namespaced = FunctionNamespace(instance, "ycGeom").Point.form(1, 2)
+    assert namespaced.source == "ycGeom:::Point(1 2)"
+
+    literal = functions.printf.form(
+        "%A",
+        [1, [2, 3], Symbol("y")],
+        (4, 5),
+    )
+    assert literal.source == 'printf("%A" list(1 list(2 3) \'y) list(4 5))'
+
+    table = functions.printf.form(
+        "%A",
+        {"k": 1},
+        SkillTable([(Symbol("s"), True)]),
+    )
+    assert table.source == (
+        'printf("%A" ycSkillConnect::_FormTable(list(list("k" 1))) '
+        "ycSkillConnect::_FormTable(list(list('s t))))"
+    )
+
+
+def test_function_call_form_accepts_all_skill_convertible_values() -> None:
+    instance = FakeInstance()
+    functions = FunctionNamespace(instance)
+    values = (
+        None,
+        True,
+        False,
+        42,
+        3.5,
+        "text",
+        Symbol("sym"),
+        SkillList(instance, location=ListLocation.variable("IL", "items")),
+        SkillTable(instance=instance, ref_id="t_live"),
+        SkillTable([(Symbol("local"), 1)]),
+        SkillObject(instance, WireRef("r_obj", "db", "dbObject", "db:0x1", False)),
+        DPL(instance, "cfg"),
+        SkillPlist(instance, "props"),
+        functions.plus,
+        SkillForm("(raw form)"),
+        [1, (2, 3), {"nested": False}],
+        (4, 5),
+        {"key": [6, 7]},
+    )
+
+    form = functions.printf.form("%A", *values)
+    assert form.source == (
+        'printf("%A" nil t nil 42 3.5 "text" sym '
+        "IL:::items "
+        'ycSkillConnect::RefValue("t_live") '
+        "ycSkillConnect::_FormTable(list(list('local 1))) "
+        'ycSkillConnect::RefValue("r_obj") '
+        "IL:::cfg "
+        "plist('props) "
+        "'plus "
+        "(raw form) "
+        'list(1 list(2 3) ycSkillConnect::_FormTable(list(list("nested" nil)))) '
+        "list(4 5) "
+        'ycSkillConnect::_FormTable(list(list("key" list(6 7)))))'
+    )
+
+
+def test_skill_expr_handles_empty_and_nested_containers() -> None:
+    assert skill_expr([]) == "list()"
+    assert skill_expr(()) == "list()"
+    assert skill_expr({}) == "ycSkillConnect::_FormTable(list())"
+    assert skill_expr({"a": [{"b": None}], "c": ()}) == (
+        'ycSkillConnect::_FormTable(list(list("a" list('
+        'ycSkillConnect::_FormTable(list(list("b" nil))))) '
+        'list("c" list())))'
+    )
+
+
+def test_function_call_with_form_switches_to_call_form() -> None:
+    instance = FakeInstance()
+    functions = FunctionNamespace(instance)
+    items = SkillList(
+        instance,
+        location=ListLocation.variable("IL", "items"),
+    )
+
+    body = functions.plus.form(Symbol("x"), 1)
+    result = functions.foreach(Symbol("mapcar"), Symbol("x"), items, body)
+    assert result == ("form", "foreach(mapcar x IL:::items plus(x 1))")
+    assert instance.calls[-1][0] == "call_form"
+
+    result = functions.foreach(Symbol("mapcar"), Symbol("x"), [1, 2, 3], body)
+    assert result == ("form", "foreach(mapcar x list(1 2 3) plus(x 1))")
+
+
+def test_function_call_form_rejects_invalid_symbol_token() -> None:
+    functions = FunctionNamespace(FakeInstance())
+    with pytest.raises(ValueError, match="bare SKILL form symbol"):
+        functions.printf.form(Symbol("a b"))
+
+
+def test_dpl_and_plist_skill_expr() -> None:
+    instance = FakeInstance()
+    assert skill_expr(DPL(instance, "x")) == "IL:::x"
+    assert skill_expr(DPL(instance, "x", "ycGeom")) == "ycGeom:::x"
+    assert skill_expr(SkillPlist(instance, "cfg")) == "plist('cfg)"
+    assert skill_expr(SkillPlist(instance, "cfg", "ycGeom")) == "plist('ycGeom:::cfg)"
+
+
+def test_skill_form_validation() -> None:
+    with pytest.raises(TypeError):
+        SkillForm(1)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        SkillForm()
+    with pytest.raises(TypeError):
+        SkillForm("x", 1)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        SkillForm("   ")
+    with pytest.raises(ValueError):
+        SkillForm("x", "  ")
+    assert skill_expr(SkillForm("  (plus x 1)  ")) == "(plus x 1)"
+
+
+def test_skill_form_multiple_sources_group_in_braces() -> None:
+    assert SkillForm("x").source == "x"
+    grouped = SkillForm("x = 1", " x + 2 ")
+    assert grouped.source == "{x = 1 x + 2}"
+    assert skill_expr(grouped) == "{x = 1 x + 2}"
+    assert (grouped > 2).source == "{x = 1 x + 2} > 2"
+    assert SkillForm("a", "b", "c").source == "{a b c}"
+
+    functions = FunctionNamespace(FakeInstance())
+    assert functions.when.form(grouped, 1).source == "when({x = 1 x + 2} 1)"
+
+
+def test_skill_form_operator_composition() -> None:
+    x = SkillForm("x")
+    y = SkillForm("y")
+
+    assert (x > 2).source == "x > 2"
+    assert (x >= 2).source == "x >= 2"
+    assert (x < 2).source == "x < 2"
+    assert (x <= 2).source == "x <= 2"
+    assert (x + 1).source == "x + 1"
+    assert (x - 1).source == "x - 1"
+    assert (x * 2).source == "x * 2"
+    assert (x / 2).source == "x / 2"
+    assert (x**2).source == "x ** 2"
+    assert (-x).source == "-x"
+
+    assert (2 + x).source == "2 + x"
+    assert (2 - x).source == "2 - x"
+    assert (2 * x).source == "2 * x"
+    assert (2 / x).source == "2 / x"
+    assert (2**x).source == "2 ** x"
+    two = 2
+    assert (two < x).source == "x > 2"
+
+    assert (x + y * 2).source == "x + y * 2"
+    assert ((x + y) * 2).source == "(x + y) * 2"
+    assert (x + (y + 1)).source == "x + (y + 1)"
+    assert ((x + 1) + 2).source == "x + 1 + 2"
+    assert (x - (y - 1)).source == "x - (y - 1)"
+    assert (x / (y * 2)).source == "x / (y * 2)"
+    assert (x**y**2).source == "x ** (y ** 2)"
+    assert ((x**y) ** 2).source == "(x ** y) ** 2"
+    assert (-(x**2)).source == "-(x ** 2)"
+    assert ((-x) ** 2).source == "(-x) ** 2"
+    assert (x + 1 > 2).source == "x + 1 > 2"
+    assert ((x > 2) > y).source == "(x > 2) > y"
+    assert (SkillForm("a + b") * 2).source == "(a + b) * 2"
+
+    functions = FunctionNamespace(FakeInstance())
+    call = functions.plus.form(Symbol("x"), 1)
+    assert (call * 2).source == "plus(x 1) * 2"
+    assert (x > Symbol("limit")).source == "x > limit"
+    assert (x + "a").source == 'x + "a"'
+
+
+def test_skill_form_operator_boundaries() -> None:
+    form = SkillForm("x")
+    with pytest.raises(TypeError, match="no Python truth value"):
+        bool(form)
+    assert not hasattr(SkillForm, "and_")
+    assert not hasattr(SkillForm, "or_")
+    assert not hasattr(SkillForm, "not_")
+    assert (form == 2) is False
+    assert (form != 2) is True
+    with pytest.raises(TypeError):
+        _ = form % 2
+    with pytest.raises(TypeError):
+        _ = form // 2
+    with pytest.raises(TypeError):
+        _ = +form
 
 
 def test_function_namespace_reuses_calls_per_namespace() -> None:
@@ -928,8 +1155,7 @@ def test_skill_table_skill_expr() -> None:
     assert instance.calls == []
 
     local = SkillTable([(Symbol("a"), 1)])
-    with pytest.raises(ValueError):
-        skill_expr(local)
+    assert skill_expr(local) == "ycSkillConnect::_FormTable(list(list('a 1)))"
 
     from skill_connect import skill_expr as exported_skill_expr
 
@@ -959,13 +1185,18 @@ def test_skill_expr_scalars() -> None:
     assert skill_expr(Symbol("1x")) == 'stringToSymbol("1x")'
     assert skill_expr(Symbol("a-b")) == 'stringToSymbol("a-b")'
     assert skill_expr(Symbol("a?!*")) == "'a?!*"
+    assert skill_expr([1, [2, 3], Symbol("y")]) == "list(1 list(2 3) 'y)"
+    assert skill_expr((4, 5)) == "list(4 5)"
+    assert skill_expr({Symbol("a"): 1, "b": [2]}) == (
+        'ycSkillConnect::_FormTable(list(list(\'a 1) list("b" list(2))))'
+    )
 
     with pytest.raises(ValueError, match="non-finite"):
         skill_expr(float("nan"))
     with pytest.raises(ValueError, match="non-finite"):
         skill_expr(float("inf"))
-    with pytest.raises(TypeError, match="scalar"):
-        skill_expr([1, 2])
+    with pytest.raises(TypeError, match="convertible"):
+        skill_expr(b"bytes")
 
 
 def test_table_public_surface_has_no_shadowing_members() -> None:

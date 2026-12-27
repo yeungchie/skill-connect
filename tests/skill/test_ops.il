@@ -753,6 +753,63 @@ let((g_send g_target_ref)
             )
         )
 
+        ; call_form：通过 evalstring 执行宏/语法形式，保持结构化错误返回。
+        let((g_response)
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"length(foreach(mapcar x list(1 2 3) plus(x 1)))\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(
+                !funcall(g_reply_code g_response)
+                    && funcall(g_reply_value g_response) == 3
+                error("ops: call_form must execute macro form")
+            )
+            _FormProbeList = list(1 2 3)
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"length(foreach(mapcar x IL:::_FormProbeList plus(x 1)))\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(
+                !funcall(g_reply_code g_response)
+                    && funcall(g_reply_value g_response) == 3
+                error("ops: call_form must resolve live variable expressions")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"let((tbl) tbl = ycSkillConnect::_FormTable(list(list('a 1) list('b 2))) tbl['a])\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(
+                !funcall(g_reply_code g_response)
+                    && funcall(g_reply_value g_response) == 1
+                error("ops: call_form must construct tables from form data")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"let((tbl) tbl = ycSkillConnect::_FormTable(list()) if(tablep(tbl) 1 0))\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(
+                !funcall(g_reply_code g_response)
+                    && funcall(g_reply_value g_response) == 1
+                error("ops: call_form must construct empty tables")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"let((tbl) tbl = ycSkillConnect::_FormTable(list(list('a list(1 2)) list('b ycSkillConnect::_FormTable(list(list('c 3)))))) if(listp(tbl['a]) && car(tbl['a]) == 1 && cadr(tbl['a]) == 2 && tablep(tbl['b]) && tbl['b]['c] == 3 1 0))\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(
+                !funcall(g_reply_code g_response)
+                    && funcall(g_reply_value g_response) == 1
+                error("ops: call_form must construct nested tables and lists")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(funcall(g_reply_code g_response) == "INVALID_FORM"
+                error("ops: call_form empty form must report INVALID_FORM")
+            )
+        )
+
         ; official_functions 不携带 ref，不得被引用校验拒绝。
         let((g_orig g_send)
             g_orig = getd('ycSkillConnect::_EnsureOfficialFunctionCache)
@@ -796,6 +853,7 @@ let((g_send g_target_ref)
             when(boundp('_PlistDelProbe) eval(list('unbindVar '_PlistDelProbe)))
             when(boundp('_UnsetProbe) eval(list('unbindVar '_UnsetProbe)))
             when(boundp('_IlNsProbe) eval(list('unbindVar '_IlNsProbe)))
+            when(boundp('_FormProbeList) eval(list('unbindVar '_FormProbeList)))
             when(boundp('_OpsLast) eval(list('unbindVar '_OpsLast)))
         )
     )

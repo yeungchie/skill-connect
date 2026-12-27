@@ -2,8 +2,9 @@
 
 from typing import Any
 
-from ._common import MISSING, _skill_scalar_expr
+from ._common import MISSING, _skill_value_expr
 from .dpl import DPL, DPLAccessor
+from .form import SkillForm
 from .list import ListLocation, SkillList, SkillListIter
 from .namespace import (
     FunctionCall,
@@ -21,18 +22,9 @@ RemoteRef = SkillObject
 
 
 def skill_expr(obj: Any) -> str:
-    """Return a SKILL expression for a live reference or convertible scalar."""
+    """Return a SKILL expression for any value supported by the bridge."""
 
-    method = getattr(obj, "__skill_expr__", None)
-    if callable(method):
-        return method()
-    scalar = _skill_scalar_expr(obj)
-    if scalar is not None:
-        return scalar
-    raise TypeError(
-        "skill_expr() expects a SKILL-convertible scalar or an object with "
-        f"__skill_expr__(), got {type(obj).__name__}"
-    )
+    return _skill_value_expr(obj)
 
 
 __all__ = [
@@ -49,6 +41,7 @@ __all__ = [
     "RemoteRef",
     "SkillList",
     "SkillListIter",
+    "SkillForm",
     "SkillNamespace",
     "SkillObject",
     "SkillPlist",

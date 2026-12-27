@@ -365,7 +365,7 @@ cfg["count"] = 3
   table 默认值返回。
 - 不可序列化对象返回 `SkillObject`，属性与 funobj 按 SKILL 名字访问，支持 TAB 补全。
 - `nil` 与空 list 都是 `SkillList()`。
-- `skill_expr(obj)` 返回可拼进 `inst.exec(...)` 的 SKILL 表达式（不访问远端）；支持 `SkillList` / `SkillTable` / `SkillObject` 以及 `None` / `bool` / `int` / `float` / `str` / `Symbol` 标量。执行前需保持来源活对象存活，仅用于性能场景的原始 SKILL 拼接。
+- `skill_expr(obj)` 返回可拼进 `inst.exec(...)` 的 SKILL 表达式（不访问远端）；支持 `SkillList` / `SkillTable`（含本地字面量）/ `SkillObject` / `FunctionCall` / `DPL` / `SkillPlist` / `SkillForm`、Python `list` / `tuple` / `dict` 以及 `None` / `bool` / `int` / `float` / `str` / `Symbol`。执行前需保持来源活对象存活，仅用于性能场景的原始 SKILL 拼接。
 - `_` 开头的名字保留给 Python；SKILL 侧同名变量用下标访问，例如 `ns.variable["_ref"]`。
 - 命名空间通过 `inst.namespace.<ns>` / `inst.namespace(name)` 选择；绑定后的
   `ns.function` / `ns.variable` / `ns.plist` / `ns.dpl` 不接受 `NS::name` 这类跨命名空间限定名。
@@ -381,6 +381,30 @@ cfg["count"] = 3
 - `ns.search_functions(pattern="")` 在本地 IL 官方函数缓存中按正则 `re.search` 过滤，
   返回排序去重的 `tuple[FunctionCall, ...]`，不发远端请求；空 pattern 匹配全部，
   需要全匹配时自行写 `^...$`。
+- SKILL 语法形式（如 `foreach`、`when`）及用户宏的参数是未求值形式。用
+  `FunctionCall.form(*args, **kwargs)` 构造 `SkillForm`；调用 `ns.func` 且参数含
+  `SkillForm` 时，服务端执行该形式并完成语法/宏展开。形式参数接受 `skill_expr` 支持的
+  所有类型：顶层的 `Symbol("x")` 是未加引号的符号；活引用与 `FunctionCall` 等按
+  对应 SKILL 表达式运行时解析，标量按字面量注入，Python `list` / `tuple` / `dict`
+  与本地 `SkillTable` 生成 `list(...)` / table 构造表达式，嵌套 `SkillForm` 原样
+  嵌入；`SkillForm("...")` 也可用于原始形式兜底。
+  `SkillForm` 可用 `+ - * / **`、`< <= > >=` 与一元 `-` 组合成新形式并保留优先级，
+  例如 `(SkillForm("x") + 1) * 2` 生成 `(x + 1) * 2`；`==` / `!=`、`//`、`%` 与
+  逻辑运算不重载，需要时直接写 `SkillForm("...")`。传多个源码参数时自动用 `{...}`
+  顺序分组并返回最后一个值，例如 `SkillForm("x = 1", "x + 2")` 生成 `{x = 1 x + 2}`。
+  选择上，构造一次已知函数/语法形式调用优先用 `fn.form(...)`；无法用单次调用表达的
+  原始语法、运算符起点或多语句再用 `SkillForm(...)`，两者可互相嵌套且都不执行。
+  普通调用中的 `Symbol` 仍作为符号值传递，不会切换调用模式。
+
+```python
+x = Symbol("x")
+mapped = ns.func.foreach(
+    Symbol("mapcar"),                 # foreach 的映射函数选择符
+    x,                                # 循环变量
+    ns.var.items,                     # 活引用，不展开
+    ns.func.plus.form(x, 1),          # 构造 (plus x 1) 形式
+)
+```
 - `inst.exec()` 是原始 SKILL 逃生口，返回 `Result`；常规操作使用结构化接口。
 - 结构化调用与活引用操作继承所属 `Instance` 的 `timeout`；未配置时不设 deadline。
   `inst.exec(..., timeout=...)` 可按次覆盖。

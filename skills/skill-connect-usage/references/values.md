@@ -176,7 +176,7 @@ obj.__db__.some_attribute = value
 
 ## 在 SKILL 代码中使用活引用
 
-公共函数 `skill_expr(obj)` 接受 `SkillList`、`SkillTable`、`SkillObject` 或其他可转换为 SKILL 的标量（`None` / `bool` / `int` / `float` / `str` / `Symbol`），返回可直接拼接进 `inst.exec(...)` 的 SKILL 表达式；生成本身不访问远端：
+公共函数 `skill_expr(obj)` 接受 `SkillList`、`SkillTable`（含本地字面量）、`SkillObject`、`DPL`、`SkillPlist`、`FunctionCall`、`SkillForm`、Python `list` / `tuple` / `dict` 或其他可转换为 SKILL 的标量（`None` / `bool` / `int` / `float` / `str` / `Symbol`），返回可直接拼接进 `inst.exec(...)` 的 SKILL 表达式；生成本身不访问远端：
 
 ```python
 from skill_connect import skill_expr
@@ -191,13 +191,43 @@ nested = tb["nested"]
 inst.exec(f"some_function({skill_expr(nested)})")  # ycSkillConnect::LocValue("...")
 
 inst.exec(f"1 + {skill_expr(2)}")  # 1 + 2
+
+fn = inst.namespace().func.getVersion
+skill_expr(fn)  # 'getVersion
+
+dpl = inst.namespace().dpl.some_dpl
+skill_expr(dpl)  # IL:::some_dpl
 ```
 
 - 变量槽位的 `SkillList` 直接返回命名空间变量路径（如 `IL:::items`）；其他有宿主位置的 `SkillList` 返回 `ycSkillConnect::LocValue(...)`；无宿主列表以及 `SkillTable` / `SkillObject` 返回 `ycSkillConnect::RefValue(...)`。
+- `FunctionCall` 生成函数符号表达式（默认命名空间 `'name`，其他命名空间 `'ns:::name`）；`DPL` 生成变量路径；`SkillPlist` 生成 `plist('symbol)`；`SkillForm` 原样返回其形式源码；Python `list` / `tuple` 生成 `list(...)`，`dict` 与本地 `SkillTable` 生成 table 构造表达式。
 - 标量映射：`None` / `False` → `nil`，`True` → `t`，整数与有限浮点用数字字面量，字符串转义为 SKILL 字符串，`Symbol` 生成 `'name`，不适合直接书写的名字生成等价的符号构造表达式；非有限浮点抛 `ValueError`，其他不支持的类型抛 `TypeError`。
 - 表达式指向远端当前值，不是快照；执行时读取当时的内容。
 - 表达式字符串不持有引用。执行前必须让来源活对象保持存活，例如先赋给局部变量；`skill_expr(ns.variable.cfg)` 这类临时链式结果可能在执行前被回收。依赖 `$ref` 的表达式在 `release()`、对象被回收或会话关闭后失效；变量路径指向槽位本身，执行时读取槽位当时的值。
 - 该接口返回可拼入 `inst.exec(...)` 的表达式；无需拼接时也可直接使用结构化 API。
+
+## 语法形式与宏调用
+
+`getd` 对 `foreach` / `setof` / `when` / `if` / `let` 等返回 `(syntax:...)`，它们是 SKILL 语法形式；`defmacro` 定义的用户宏也使用同一路径。调用方无需区分，关键是传入未求值形式。`FunctionCall.form(*args, **kwargs)` 只构造形式、不发请求；当 `ns.func.name(...)` 的参数含 `SkillForm` 时，客户端发送 `call_form`，服务端用 `evalstring` 执行整条形式：
+
+```python
+from skill_connect import Symbol, SkillForm
+
+x = Symbol("x")
+mapped = ns.func.foreach(
+    Symbol("mapcar"),
+    x,
+    ns.var.items,
+    ns.func.plus.form(x, 1),
+)
+```
+
+- 选择规则：构造某个 SKILL 函数/语法形式的一次调用时优先用 `fn.form(...)`；只有无法用单次调用表达的原始语法（赋值、属性访问 `obj->attr`、`'symbol`、运算符起点、多语句 `{}` 等）才直接写 `SkillForm(...)`。`.form(...)` 返回的就是 `SkillForm`，两者可互相嵌套，且都不执行。
+- 形式中的 `Symbol("x")` 表示未加引号的符号 `x`；普通调用中的 `Symbol` 仍表示符号值；需要符号字面量 `'x` 时用 `SkillForm("'x")`。
+- 形式参数接受 `skill_expr` 支持的所有类型：活引用与 `FunctionCall` 等生成对应 SKILL 表达式，Python 标量生成字面量，Python `list` / `tuple` 生成 `list(...)`，`dict` 与本地 `SkillTable` 生成 table 构造表达式，嵌套 `SkillForm` 原样嵌入。
+- 需要原始语法时用 `SkillForm("...")`；普通调用中参数不含 `SkillForm` 时不会切换为形式模式。
+- `SkillForm` 支持 `+ - * / **`、`< <= > >=` 与一元 `-` 运算符组合并保留优先级，例如 `SkillForm("x") > 2` 得到 `x > 2`；多个源码参数会生成 `{...}` 顺序分组（返回最后一个值），例如 `SkillForm("x = 1", "x + 2")` 得到 `{x = 1 x + 2}`；`==` / `!=` 保留 Python 对象比较语义，`//`、`%` 与逻辑运算需直接使用 `SkillForm("...")`。
+- 高性能场景优先把多步语句、循环或条件写进单个 `SkillForm`（多参数以 `{...}` 顺序执行），通过一次 `call_form` 在服务端完成，避免 Python 侧逐元素多次远端请求。
 
 ## plist、DPL 与 `Symbol`
 

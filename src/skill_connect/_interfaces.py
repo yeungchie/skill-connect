@@ -19,6 +19,7 @@ class InstanceLike(Protocol):
         namespace: str = "",
         args: Sequence[Any] = (),
         kwargs: dict[str, Any] | None = None,
+        form: str | None = None,
         value: Any = None,
         queue: bool = True,
         timeout: float | None = None,

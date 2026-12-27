@@ -230,6 +230,7 @@ procedure(_OpNeedsRef(t_op "t")  ; -> t | nil
                 "is_bound"
                 "namespace_get"
                 "call_func"
+                "call_form"
                 "function_help"
                 "function_describe"
                 "function_arglist"
@@ -648,6 +649,19 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                             return(t)
                         )
                         b_direct = t
+                    )
+                    ("call_form"
+                        t_code = _Field(g_req "form")
+                        unless(
+                            stringp(t_code) && t_code != ""
+                            _SendErr(
+                                t_request
+                                "INVALID_FORM"
+                                "form must be a non-empty string"
+                                "error"
+                            )
+                            return(t)
+                        )
                     )
                     ("function_help"
                         let((l_help_result t_help_text)

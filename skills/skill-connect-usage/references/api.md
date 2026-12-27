@@ -240,7 +240,7 @@ from skill_connect import (
     Client, LocalClient, RemoteClient, Instance, Job, JobStatus, Result,
     SessionInfo, BusyStatus, ErrorInfo,
     NamespaceCollection, SkillNamespace, SkillList, SkillListIter,
-    SkillTable, SkillObject, SkillPlist, DPL, FunctionCall, Symbol, RemoteRef,
+    SkillTable, SkillObject, SkillPlist, DPL, FunctionCall, SkillForm, Symbol, RemoteRef,
     Diagnosis, WindowInfo, Screenshot, X11Session, skill_expr,
 )
 ```

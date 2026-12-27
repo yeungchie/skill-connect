@@ -6,7 +6,12 @@ from collections.abc import Iterator
 from typing import Any
 
 from .._interfaces import InstanceLike
-from ._common import DEFAULT_NAMESPACE, _as_symbol, _bound_name
+from ._common import (
+    DEFAULT_NAMESPACE,
+    _as_symbol,
+    _bound_name,
+    _qualified_symbol_expr,
+)
 from .list import ListLocation, SkillList
 from .wire import Symbol
 
@@ -57,6 +62,12 @@ class SkillPlist:
 
     def _refresh(self) -> SkillPlist:
         return self
+
+    def __skill_expr__(self) -> str:
+        """Return a SKILL expression that reads this symbol's property list."""
+
+        symbol = _qualified_symbol_expr(self._namespace, self._symbol)
+        return f"plist({symbol})"
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):

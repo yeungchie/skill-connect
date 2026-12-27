@@ -13,8 +13,10 @@ from ._common import (
     MISSING,
     _bound_name,
     _instance_guard,
+    _qualified_symbol_expr,
 )
 from .dpl import DPLAccessor
+from .form import SkillForm, build_call_form
 from .list import ListLocation, SkillList
 from .plist import PlistNamespace
 
@@ -179,6 +181,11 @@ class FunctionCall:
         return tuple(value)
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        if any(isinstance(arg, SkillForm) for arg in args) or any(
+            isinstance(value, SkillForm) for value in kwargs.values()
+        ):
+            form = self.form(*args, **kwargs)
+            return self._instance._op("call_form", form=form.source)
         return self._instance._op(
             "call_func",
             name=self._name,
@@ -186,6 +193,16 @@ class FunctionCall:
             args=args,
             kwargs=kwargs,
         )
+
+    def form(self, *args: Any, **kwargs: Any) -> SkillForm:
+        """Build an unevaluated SKILL call form without executing it."""
+
+        return build_call_form(self._namespace, self._name, args, kwargs)
+
+    def __skill_expr__(self) -> str:
+        """Return a SKILL expression denoting this function symbol."""
+
+        return _qualified_symbol_expr(self._namespace, self._name)
 
     def __repr__(self) -> str:
         if self._namespace:

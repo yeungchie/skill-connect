@@ -43,6 +43,26 @@ procedure(_ToSkillTable(g_pairs t_session "gt")  ; -> table
         g_table
     )
 )
+
+
+procedure(_FormTable(l_entries "l")  ; -> table
+    ; 按 `(key value)` 对列表构造 table，供形式调用注入 Python dict / 本地 SkillTable。
+    ;
+    ; **参数**
+    ;   l_entries  (list) - 每项为 `(key value)` 对的列表
+    ;
+    ; **返回**
+    ;   (table) - 新建 table
+    let((g_table)
+        g_table = makeTable("ycSkillConnectFormTable")
+        foreach(g_pair l_entries
+            when(listp(g_pair) && length(g_pair) == 2
+                g_table[car(g_pair)] = cadr(g_pair)
+            )
+        )
+        g_table
+    )
+)
 procedure(_ArgGet(t_id t_session "tt")  ; -> any
     ; 取一个已完成上传的大参数。
     ;

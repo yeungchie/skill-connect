@@ -7,7 +7,7 @@ from typing import Any
 
 from .._interfaces import InstanceLike
 from ..errors import TableKeyNotConvertible
-from ._common import _finalize_release, _ref_skill_expr
+from ._common import _finalize_release, _ref_skill_expr, _skill_table_expr
 from .list import ListLocation, SkillList
 from .wire import Symbol, key_identity
 
@@ -62,7 +62,7 @@ class SkillTable:
         """Return a SKILL expression that resolves this live table."""
 
         if self._ref_id is None:
-            raise ValueError("local SkillTable has no SKILL expression")
+            return _skill_table_expr(self._to_entries())
         return _ref_skill_expr(self._ref_id)
 
     def _lookup(self, key: Any) -> tuple[bool, Any]:

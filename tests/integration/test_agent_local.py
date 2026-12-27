@@ -6,7 +6,7 @@ import pytest
 
 from skill_connect.client import Client
 from skill_connect.errors import SessionGone, SkillConnectError, SkillEvalError, SkillTimeout
-from skill_connect.values import SkillList, SkillListIter, SkillTable, Symbol
+from skill_connect.values import SkillForm, SkillList, SkillListIter, SkillTable, Symbol
 
 
 def test_exec_roundtrip_over_local_transport(stack) -> None:
@@ -319,6 +319,44 @@ def test_function_describe_and_arglist_roundtrip(stack) -> None:
         assert arglist_request["op"] == "function_arglist"
         assert arglist_request["name"] == "dbCreateRect"
         assert arglist_request["namespace"] == "IL"
+    finally:
+        client.close()
+
+
+def test_macro_form_roundtrip_over_local_transport(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        ciw.live_lists = True
+        inst = client.instance("ABCD2345")
+        ns = inst.namespace()
+        ns.var.items = [1, 2, 3]
+
+        result = ns.func.foreach(
+            Symbol("mapcar"),
+            Symbol("x"),
+            ns.var.items,
+            ns.func.plus.form(Symbol("x"), 1),
+        )
+        assert result == "foreach(mapcar x IL:::items plus(x 1))"
+        assert ciw.form_requests[-1]["op"] == "call_form"
+        assert ciw.form_requests[-1]["form"] == result
+
+        literal = ns.func.foreach(
+            Symbol("mapcar"),
+            Symbol("x"),
+            [1, 2, 3],
+            ns.func.plus.form(Symbol("x"), 1),
+        )
+        assert literal == "foreach(mapcar x list(1 2 3) plus(x 1))"
+        assert ciw.form_requests[-1]["form"] == literal
+
+        condition = SkillForm("1") + 1 >= 2
+        selected = ns.func.when(condition, ns.func.list.form(5, 6))
+        assert selected == "when(1 + 1 >= 2 list(5 6))"
+
+        grouped = ns.func.when(SkillForm("t"), SkillForm("1 + 1", "3 + 3"))
+        assert grouped == "when(t {1 + 1 3 + 3})"
     finally:
         client.close()
 

@@ -330,12 +330,16 @@ FILE_CLOSE     {"type":"FILE_CLOSE","request_id":"r_...","handle":"f_..."}
 deadline（包含排队时间）。`EXIT` 请求仍必须携带有限正数。未设置 deadline 的 `EXEC`/`OP`
 不会超时返回 `timeout` 或 `uncertain`，而是等待结果；实例/通道消失时仍返回错误。
 
-v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func` / `function_help` / `function_describe` / `function_arglist` / `funcall` / `attrs` / `items` / `preview` / `get_var` / `set_var` / `unset_var` / `plist_get` / `plist_set` / `plist_del` / `dpl_check` / `dpl_get` / `dpl_set` / `dpl_del` / `dpl_has` / `dpl_len` / `dpl_keys` / `dpl_items` / `dpl_head` / `dpl_list` / `table_get` / `table_set` / `table_del` / `table_has` / `table_len` / `table_keys` / `table_items` / `namespace_get` / `official_functions`，
+v1 的 op：`attr_get` / `attr_set` / `db_get` / `db_set` / `call` / `call_func` / `call_form` / `function_help` / `function_describe` / `function_arglist` / `funcall` / `attrs` / `items` / `preview` / `get_var` / `set_var` / `unset_var` / `plist_get` / `plist_set` / `plist_del` / `dpl_check` / `dpl_get` / `dpl_set` / `dpl_del` / `dpl_has` / `dpl_len` / `dpl_keys` / `dpl_items` / `dpl_head` / `dpl_list` / `table_get` / `table_set` / `table_del` / `table_has` / `table_len` / `table_keys` / `table_items` / `namespace_get` / `official_functions`，
 以及下列列表操作。
 
 `call` 执行 `obj->name(...)`；`funcall` 执行 `funcall(fn ...)`，其中 `fn` 可以来自
 `ref`（funobj）或 `value`（symbol）。Python 侧的 `SkillObject` 在 `funobj` / `symbol`
 类型上支持直接调用，服务端返回的 symbol 也会绑定实例后支持调用。
+
+`call_form` 携带 `form` 字段（非空 SKILL 表达式文本），由服务端 `evalstring` 执行；
+用于语法形式与用户宏的未求值调用。返回、错误、deadline、排队与普通 OP 相同；不要求
+`ref`，也不经过 `fboundp` / `funcall` 检查。
 
 `namespace` 是可选字段，缺省或空串按默认命名空间 `IL` 处理；带 `namespace` 的
 `call_func` / `function_help` / `function_describe` / `function_arglist` / `get_var` / `set_var` / `is_bound` / `plist_get` 用

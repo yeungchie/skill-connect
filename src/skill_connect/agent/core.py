@@ -1340,6 +1340,7 @@ class Agent:
                         "loc",
                         "args",
                         "kwargs",
+                        "form",
                         "value",
                     )
                     if key in message
@@ -1666,6 +1667,7 @@ class Agent:
                 {
                     "args": message.get("args"),
                     "kwargs": message.get("kwargs"),
+                    "form": message.get("form"),
                     "value": message.get("value"),
                 }
             )

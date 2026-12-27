@@ -87,12 +87,33 @@ def _skill_string(value: str) -> str:
 
 
 _SKILL_SYMBOL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_?!*]*$")
+_SKILL_NAMESPACE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _skill_symbol_expr(name: str) -> str:
     if _SKILL_SYMBOL_RE.fullmatch(name):
         return f"'{name}"
     return f"stringToSymbol({_skill_string(name)})"
+
+
+def _qualified_symbol_expr(namespace: str, name: str) -> str:
+    """Return a SKILL expression denoting a symbol in a namespace."""
+
+    namespace = str(namespace) or DEFAULT_NAMESPACE
+    if namespace == DEFAULT_NAMESPACE:
+        return _skill_symbol_expr(name)
+    if _SKILL_NAMESPACE_RE.fullmatch(namespace) and _SKILL_SYMBOL_RE.fullmatch(name):
+        return f"'{namespace}:::{name}"
+    return f"findSymbol({_skill_string(name)} ?namespace {_skill_string(namespace)})"
+
+
+def _qualified_variable_expr(namespace: str, name: str) -> str:
+    """Return a SKILL expression resolving a variable in a namespace."""
+
+    namespace = str(namespace) or DEFAULT_NAMESPACE
+    if _SKILL_NAMESPACE_RE.fullmatch(namespace) and _SKILL_SYMBOL_RE.fullmatch(name):
+        return f"{namespace}:::{name}"
+    return f"symeval(findSymbol({_skill_string(name)} ?namespace {_skill_string(namespace)}))"
 
 
 def _skill_scalar_expr(value: Any) -> str | None:
@@ -114,6 +135,38 @@ def _skill_scalar_expr(value: Any) -> str | None:
             raise ValueError("skill_expr() cannot encode a non-finite float")
         return repr(number)
     return None
+
+
+def _skill_value_expr(value: Any) -> str:
+    """Return a SKILL expression for any value supported by ``to_wire``."""
+
+    if isinstance(value, (list, tuple)):
+        return _skill_list_expr(value)
+    if isinstance(value, dict):
+        return _skill_table_expr(value.items())
+    hook = getattr(value, "__skill_expr__", None)
+    if callable(hook):
+        return str(hook())
+    scalar = _skill_scalar_expr(value)
+    if scalar is not None:
+        return scalar
+    raise TypeError(
+        f"cannot convert {type(value).__name__} to a SKILL expression: "
+        "expected a SKILL-convertible scalar, list/tuple, dict, or "
+        "an object with __skill_expr__()"
+    )
+
+
+def _skill_list_expr(values: Any) -> str:
+    items = " ".join(_skill_value_expr(value) for value in values)
+    return f"list({items})"
+
+
+def _skill_table_expr(entries: Any) -> str:
+    pairs = " ".join(
+        f"list({_skill_value_expr(key)} {_skill_value_expr(value)})" for key, value in entries
+    )
+    return f"ycSkillConnect::_FormTable(list({pairs}))"
 
 
 def _ref_skill_expr(ref_id: str) -> str:

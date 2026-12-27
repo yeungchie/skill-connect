@@ -116,6 +116,7 @@ addToNamespace("ycSkillConnect"
         _ToSkill
         _ToSkillList
         _ToSkillTable
+        _FormTable
         _ArgGet
         _ArgCleanup
         _ArgBegin

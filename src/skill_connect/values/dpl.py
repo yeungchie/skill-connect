@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from .._interfaces import InstanceLike
-from ._common import DEFAULT_NAMESPACE, _bound_name
+from ._common import DEFAULT_NAMESPACE, _bound_name, _qualified_variable_expr
 from .list import ListLocation, SkillList
 from .wire import Symbol
 
@@ -45,6 +45,11 @@ class DPL:
             namespace=self._namespace,
             args=args,
         )
+
+    def __skill_expr__(self) -> str:
+        """Return a SKILL expression resolving this DPL variable slot."""
+
+        return _qualified_variable_expr(self._namespace, self._symbol)
 
     @property
     def _head(self) -> Any:

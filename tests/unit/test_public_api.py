@@ -10,6 +10,7 @@ def test_dir_lists_lazy_exports() -> None:
     names = dir(skill_connect)
     assert "Client" in names
     assert "SkillListIter" in names
+    assert "SkillForm" in names
     assert "SkillTable" in names
     assert all(name in names for name in skill_connect.__all__)
 
@@ -27,8 +28,10 @@ def test_version_is_a_module_attribute_not_star_export() -> None:
 
 def test_function_call_is_exported_from_package_and_values() -> None:
     from skill_connect.values import FunctionCall as ValuesFunctionCall
+    from skill_connect.values import SkillForm as ValuesSkillForm
 
     assert skill_connect.FunctionCall is ValuesFunctionCall
+    assert skill_connect.SkillForm is ValuesSkillForm
 
 
 def test_result_types_and_errors_are_exported_from_package() -> None:

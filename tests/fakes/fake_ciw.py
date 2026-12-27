@@ -37,6 +37,7 @@ class FakeCiw:
         self.describe_requests: list[dict[str, Any]] = []
         self.arglists: dict[str, list[Any]] = {}
         self.arglist_requests: list[dict[str, Any]] = []
+        self.form_requests: list[dict[str, Any]] = []
         self.official_functions: list[str] = []
         self.exec_deadlines: list[str] = []
         self.op_deadlines: list[str] = []
@@ -234,6 +235,14 @@ class FakeCiw:
             body = {
                 "status": "ok",
                 "value": to_wire(self.arglists.get(key, [])),
+            }
+            self._send(f"RES_DATA {request_id} {json.dumps(body)}")
+            return
+        if op == "call_form":
+            self.form_requests.append(payload)
+            body = {
+                "status": "ok",
+                "value": to_wire(payload.get("form", "")),
             }
             self._send(f"RES_DATA {request_id} {json.dumps(body)}")
             return

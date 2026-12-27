@@ -20,6 +20,7 @@ from e2e.support import (
 )
 from skill_connect import (
     Client,
+    SkillForm,
     SkillList,
     SkillListIter,
     SkillObject,
@@ -596,6 +597,9 @@ def test_remote_namespaces_functions_and_completion(
         assert utf8.instance is instance
         assert utf8.func.CharCount("abc") == 3
         assert utf8.func["CharCount"] is utf8.func.CharCount
+        assert skill_expr(namespace.func.e2eAdd) == "'e2eAdd"
+        assert instance.exec(f"funcall({skill_expr(namespace.func.e2eAdd)} 4 5)").value == 9
+        assert skill_expr(utf8.func.CharCount) == "'ycUtf8:::CharCount"
 
         with pytest.raises(ValueError, match="qualified name"):
             namespace.func["ycUtf8::CharCount"]
@@ -717,6 +721,52 @@ def test_remote_live_list_and_identity(
         assert not instance.exec(f"eq({a_name} {d_name})").value
         assert instance.exec(f"equal({a_name} {d_name})").value is True
         assert instance.exec(f"equal({skill_expr(a)} list(1 2 3 4))").value is True
+
+        form_name = "e2eFormList" + suffix
+        names.append(form_name)
+        setattr(ns.var, form_name, [1, 2, 3])
+        form_list = getattr(ns.var, form_name)
+        x = Symbol("x")
+        mapped = ns.func.foreach(
+            Symbol("mapcar"),
+            x,
+            form_list,
+            ns.func.plus.form(x, 1),
+        )
+        assert isinstance(mapped, SkillList)
+        assert mapped.to_list() == [2, 3, 4]
+        mapped_literal = ns.func.foreach(
+            Symbol("mapcar"),
+            x,
+            [1, 2, 3],
+            ns.func.plus.form(x, 1),
+        )
+        assert isinstance(mapped_literal, SkillList)
+        assert mapped_literal.to_list() == [2, 3, 4]
+        raw = ns.func.when(SkillForm("t"), ns.func.list.form(3, 4))
+        assert isinstance(raw, SkillList)
+        assert raw.to_list() == [3, 4]
+        mapped_operator = ns.func.foreach(
+            Symbol("mapcar"),
+            x,
+            [1, 2],
+            (SkillForm("x") + 1) * 2,
+        )
+        assert isinstance(mapped_operator, SkillList)
+        assert mapped_operator.to_list() == [4, 6]
+        selected = ns.func.when(
+            SkillForm("1") + 1 >= 2,
+            ns.func.list.form(5, 6),
+        )
+        assert isinstance(selected, SkillList)
+        assert selected.to_list() == [5, 6]
+        grouped = ns.func.when(SkillForm("t"), SkillForm("1 + 1", "3 + 3"))
+        assert grouped == 6
+        grouped_condition = ns.func.when(
+            SkillForm("t"),
+            SkillForm("1 + 1", "3 + 3") > 5,
+        )
+        assert grouped_condition is True
 
         nested_name = "e2eNested" + suffix
         names.append(nested_name)
