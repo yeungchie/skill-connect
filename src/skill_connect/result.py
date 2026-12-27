@@ -55,9 +55,15 @@ class Result:
         if self.ok:
             return self
         if self.status == protocol.STATUS_BUSY:
-            raise BusyError(self.error.message if self.error else "instance is busy")
+            raise BusyError(
+                self.error.message if self.error else "instance is busy",
+                request_id=self.request_id,
+            )
         if self.status == protocol.STATUS_TIMEOUT:
-            raise SkillTimeout(self.error.message if self.error else "execution timed out")
+            raise SkillTimeout(
+                self.error.message if self.error else "execution timed out",
+                request_id=self.request_id,
+            )
         if self.status == protocol.STATUS_UNCERTAIN:
             raise UncertainError(
                 self.error.message if self.error else "result is uncertain",
@@ -71,7 +77,7 @@ class Result:
                 request_id=self.request_id,
                 retryable=self.error.retryable,
             )
-        raise SkillEvalError("SKILL execution failed")
+        raise SkillEvalError("SKILL execution failed", request_id=self.request_id)
 
 
 @dataclass

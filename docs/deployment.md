@@ -116,6 +116,7 @@ log_dir = "/home/virtuoso-user/.skill-connect/logs"
 # function_cache_prefixes = ["db", "ge"]
 # x11_screenshot = true
 # x11_screen_scope = true
+x11_actions = true
 # x11_max_pixels = 16777216
 # x11_max_bytes = 33554432
 runtime_dir = "/run/user/1001/skill-connect"
@@ -141,6 +142,9 @@ X11 诊断与截图侧路：分别为截图总开关、是否允许 `scope="scre
 `diagnose()` 仍返回 `x11_state="unavailable"` 的诊断对象，`screenshot()` 抛
 `X11Unavailable`。安装该 extra 时使用与服务端 `run-python.sh` 相同的 Python 解释器
 （无需重新执行 `install`）。
+
+`x11_actions` 控制 `close_window()` / `click()` / `key()` 等输入注入动作，默认 `true`
+并在生成的配置模板中显式写出；不需要输入注入时改为 `false` 并重启 Agent/Bridge。
 
 `config.toml` 只在首次 `install` 时创建，之后不会被覆盖；修改后无需重新安装，
 下一次启动 Agent/Bridge 时生效。

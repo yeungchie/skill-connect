@@ -145,6 +145,8 @@ def test_toml_template_uses_actual_user_paths(tmp_path: Path) -> None:
     log_dir = prefix / "logs"
     assert f'log_dir = "{log_dir}"' in text
     assert f'runtime_dir = "{runtime}"' in text
+    assert "\nx11_actions = true\n" in text
+    assert "# x11_actions = true" not in text
 
 
 def test_modes_are_group_readable_by_default() -> None:

@@ -532,7 +532,7 @@ with Client.from_config() as client:
 - `x11.click(window_id, x, y, *, button="left", expect_fingerprint=..., timeout=5.0)` 使用根坐标；`x11.key(window_id, key, *, expect_fingerprint=..., timeout=5.0)` 发送单个 keysym（如 `Escape`/`Tab`/`Return`）；`x11.close_window(window_id, *, expect_fingerprint=..., timeout=5.0)` 发送 ICCCM `WM_DELETE_WINDOW` ClientMessage（要求窗口声明该协议，不要求活动/聚焦；不是强杀）。
 - 所有动作必须带 `expect_fingerprint`（来自 `WindowInfo.fingerprint` 或 `shot.window_fingerprint`）；服务端动作前重新校验归属与指纹，`click`/`key` 还校验活动/聚焦与坐标范围。失败不重试；成功仅表示事件已发送，需稍候再查看确认（优先 `diagnose()`，需要画面时才 `screenshot()`）。
 - 侧路关闭/超时抛 `SessionGone`/`X11Timeout`；其余常见错误：`X11Unavailable`、`X11Disabled`、`ScreenshotTooLarge`、`X11Busy`、`X11CaptureFailed`、`X11TargetGone`、`X11OwnershipMismatch`、`X11NotActive`、`X11FingerprintMismatch`、`X11InvalidPoint`、`X11ActionFailed`。
-- 服务端需安装 `skill-connect[x11]`（`python-xlib`；`full` 含全部可选依赖）；`~/.skill-connect/server/config.toml` 的 `[server]` 支持 `x11_screenshot`、`x11_screen_scope`、`x11_actions`、`x11_max_pixels`、`x11_max_bytes`。不提供自动恢复、图像识别或自动重试。
+- 服务端需安装 `skill-connect[x11]`（`python-xlib`；`full` 含全部可选依赖）；`~/.skill-connect/server/config.toml` 的 `[server]` 支持 `x11_screenshot`、`x11_screen_scope`、`x11_actions`、`x11_max_pixels`、`x11_max_bytes`。`x11_actions` 默认 `true`（模板显式写出），不需要输入注入时设为 `false`。不提供自动恢复、图像识别或自动重试。
 
 ## CLI
 

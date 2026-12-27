@@ -93,7 +93,7 @@ def _toml_template(prefix: Path, runtime_dir: Path) -> str:
         "# ./run-python.sh when `skill-connect-server install` runs. Re-run\n"
         "# install from the Python environment you want the server to use.\n"
         "#\n"
-        "# Optional values below are commented out; uncomment to override.\n"
+        "# Below are generated values/defaults; commented entries are optional overrides.\n"
         "\n"
         "[server]\n"
         f'log_dir = "{log_dir}"\n'
@@ -103,7 +103,7 @@ def _toml_template(prefix: Path, runtime_dir: Path) -> str:
         '# function_cache_prefixes = ["db", "ge"]\n'
         "# x11_screenshot = true\n"
         "# x11_screen_scope = true\n"
-        "# x11_actions = true\n"
+        "x11_actions = true\n"
         "# x11_max_pixels = 16777216\n"
         "# x11_max_bytes = 33554432\n"
         f'runtime_dir = "{runtime_dir}"\n'
