@@ -14,18 +14,14 @@
 
 ## 超时与不确定结果
 
-- 执行超时在创建 `Instance` 时显式配置：`session.instance(timeout=30.0)`、`client.instance(code, timeout=30.0)` 或 `client.headless(..., timeout=30.0)`；默认 `None`（不限制）。`inst.exec(code, timeout=...)` 可单次覆盖。`busy()`、`query()`、`exit(timeout=30.0)` 等控制操作保留各自的有限超时，不受 Instance 默认值影响。
-- 对话式 AI 通过同步工具调用执行 SKILL 时，可把显式短 `timeout` 当作控制权租约：到期后先结束本次工具调用，用 X11 侧路观察/处置弹窗，再 `query(request_id)` 轮询结果；流程见 `recipes.md`。
-- 设置了 `timeout` 时，它是包含排队等待时间的端到端 deadline。处理结果时先看 `status` 与 `executed`，不要只看异常类：
-  - `timeout` 且 `executed=False`：deadline 前尚未执行，明确未执行；用户确认仍要执行时可显式重发。
-  - `uncertain`（通常 `executed=True`）：请求已投递给 CIW，但 deadline 内未收到最终结果；必须视为“可能已执行”，绝不自动重试。
-  - 执行后返回 `error` 且 `executed=True`：代码已经运行并报错，也可能已有部分副作用；不要自动重跑。
-- 未设置超时时不会因等待时间产生 `timeout` 或 `uncertain`。CIW 被模态框或死锁阻塞时会一直等待：用 X11 侧路诊断并解除阻塞，或 `inst.close()` / `client.close()` 结束等待（等待中的客户端调用收到 `SessionGone`）；实例/CIW 本身消失仍会尽快返回 `INSTANCE_GONE` / `InstanceGone`。
-- 发生 `uncertain` 后的处理闭环：
-  1. 调用 `inst.query(request_id)` 查询同一请求的迟到回执（不阻塞、不重放）；
-  2. 若仍是 `uncertain`，间隔数秒后再查，设置有限次数和截止时间；
-  3. 收到最终 `ok` / `error` 回执后按该结果处理；超过回执保留时间或 `query` 返回 `status == "rejected"` 且 `error.code == "RECEIPT_NOT_FOUND"` 仍未知时，把 `request_id` 和未决状态报告给用户，不要盲重重发。
-- `Result` 中重点看 `status`、`executed`、`retryable`、`request_id`。`retryable` 只是信息，不构成自动重试的许可。`UncertainError`、`SkillTimeout` 等异常同样带 `request_id`；但 `SkillTimeout` 表示未执行，没有可查的迟到回执，只有 `uncertain` 才需要按 `request_id` 查询。
+- 执行超时在创建 `Instance` 时显式配置：`session.instance(timeout=30.0)`、`client.instance(code, timeout=30.0)` 或 `client.headless(..., timeout=30.0)`；默认 `None`（不限制）。`inst.exec(code, timeout=...)` 可单次覆盖。`busy(timeout=...)`、`exit(timeout=...)` 等控制操作使用各自的超时，不受 `Instance` 默认值影响；`query(request_id)` 只查询已有回执。
+- 设置了 `timeout` 时，它是包含排队等待时间的端到端 deadline；结果按 `status` 与 `executed` 区分：
+  - `timeout` 且 `executed=False`：deadline 前尚未执行；
+  - `uncertain`（通常 `executed=True`）：已投递给 CIW，但 deadline 内未收到最终结果，可能已执行；重试可能重复副作用；
+  - `error` 且 `executed=True`：代码已经运行并报错，也可能已有部分副作用。
+- 未设置超时时不会因等待时间产生 `timeout` 或 `uncertain`。CIW 被模态框或死锁阻塞时会一直等待；`inst.close()` / `client.close()` 会结束等待，等待中的客户端调用收到 `SessionGone`。实例/CIW 本身消失会返回 `INSTANCE_GONE` / `InstanceGone`。
+- `inst.query(request_id)` 查询同一请求的迟到回执（不阻塞、不重放）；仍为 `uncertain` 表示尚未完成，最终回执为 `ok` / `error`。回执保留约 10 分钟、每实例最多 100 条，过期或不存在时 `query` 返回 `status == "rejected"` 且 `error.code == "RECEIPT_NOT_FOUND"`。
+- `Result` 字段包括 `status`、`executed`、`retryable`、`request_id`。`retryable` 是信息字段，不构成自动重试。`UncertainError`、`SkillTimeout` 等异常同样带 `request_id`；`SkillTimeout` 表示未执行，没有可查的迟到回执，`uncertain` 对应可查询的迟到回执。
 - `inst.query(request_id)` 只读已有回执；Agent 只在内存中保留最近回执：约 10 分钟、每实例最多 100 条，Agent 重启即丢失。
 - 当前没有按 `request_id` 阻塞等待的接口，也没有取消已投递给 CIW 的在途请求的能力；客户端断开只能取消尚未被 Worker 取出的排队请求。进程内的 `Job.wait()` / `Job.result()` 只等待本地后台任务，不改变这一语义。
 - 分块传输的大结果只发送一次；完成后 `query()` 的回执带 `chunked=True` 且 `value=None`，不会重放内容。
@@ -50,7 +46,7 @@ for _ in range(10):
 - `Job` 仅在当前进程内有效；`Client` / `Instance` 必须保持存活。进程退出或 CLI 单次调用结束后不能恢复 Job。
 - 任务本身没有执行 deadline；`fn` 内的 SKILL 调用仍按所属 `Instance` 的 `timeout` 运行（默认 `None` 表示不限时）。`job.wait(timeout)` / `job.result(timeout)` 只限制本地等待，不取消后台任务。
 - 运行中不能取消：`job.close()` 只允许在任务结束后释放结果、异常与活引用，运行中抛 `JobRunning`；关闭后取结果抛 `JobClosed`。
-- 每次 SKILL 调用等待结果时持有 `Instance` 锁，同一 Instance 的普通请求在该调用期间会等待；调用之间仍可能被其它请求穿插。可继续使用 `session.x11()`；建议每个 Instance 同时只保留一个活跃 Job。
+- 每次 SKILL 调用等待结果时持有 `Instance` 锁，同一 Instance 的普通请求在该调用期间会等待；调用之间仍可能被其它请求穿插。`session.x11()` 不受该锁影响；同一 Instance 可同时运行多个 Job，它们共享该锁并可能相互等待。
 - `Instance.close()` / `Client.close()` 会让任务内阻塞中的连接调用以 `SessionGone` / `ClientClosed` 结束，不调用客户端 API 的纯 Python 代码仍会运行到自然结束；不自动重试。
 - 结果为原始 Python 对象；活引用在原会话存活期间有效，`job.close()` 或丢弃 Job 后按引用回收规则释放。跨会话/跨进程不保留活引用。
 
@@ -74,7 +70,6 @@ for _ in range(10):
 - `Instance.exit(timeout=30.0)`：请求 CIW 优雅退出；会把 EXIT 排入与 `EXEC`/`OP` 相同的队列，等待 CIW 进程确实消失后才返回；成功后实例自动关闭并从 `active_instances` 摘除；重复调用幂等。
   - 等待超时抛 `SkillTimeout`，实例仍保留原绑定；如果 EXIT 还在队列中，超时后不会执行；
   - 实例已失联抛 `InstanceGone`；`close()` 后调用抛 `SessionGone`；
-  - 仅在用户明确要求退出 CIW 时调用，不能用它做清理或探测。
 - `Client.close()` / 退出 `with client:`：关闭客户端拥有的传输；远程会使在途请求以 `SessionGone` 失败；同时清理本 Client 启动且尚未退出的无头实例。
 - 活引用由客户端对象生命周期管理：GC 时批量发送释放；`release()` / `with` 可立即释放；正常 `BYE` 发送 `RELEASE_SESSION` 一次性释放该会话全部引用。
 - 引用不设 TTL 与数量上限；`ycSkillConnect::Stop()` 或 Agent 异常退出后，CIW 侧清空所有会话引用、传输和大参数，再次 `Start()` 从空开始。
@@ -84,7 +79,7 @@ for _ in range(10):
 
 - `client.headless(command=None, ..., startup_timeout=60.0, timeout=None)` 通过命令模板启动无头 Virtuoso/CIW；`command` 省略时取 profile 的 `headless_command`。`startup_timeout` 只限制启动到就绪；`timeout` 配置返回 Instance 的默认执行超时（默认不限制）。
 - 模板由服务端 `/bin/sh -c` 执行，必须把 `{script}` 作为独立 shell 参数（会被替换为固定 `headless.il` 路径）；模板必须让 CIW 进程在前台运行到退出。需要环境模块、登录环境或内部 wrapper 时要写进模板或 wrapper；不会自动读取 `.bashrc` / `.cshrc`。
-- `headless.il` 按需加载服务端 `load.il`：`virtuoso -nograph` 等经 `.cdsinit` 已加载时直接复用；`dbAccess -load` 不读 `.cdsinit`，会自动加载。
+- `headless.il` 按需加载服务端 `load.il`：启动器经 `.cdsinit` 已加载服务端 skill 时直接复用，未预加载时自动加载。
 - `startup_timeout` 只限制从启动到就绪的时间；启动超时或进程提前退出抛 `SkillConnectError`，错误包含 stdout/stderr 日志路径和尾部。
 - 返回普通 `Instance`；退出 `with` 自动 `inst.exit()`；`Client.close()` 也会清理自己启动且尚未退出的无头进程。启动失败保留日志，正常退出后清理日志。
 - `cwd` 指定启动进程的工作目录；`code` 省略时客户端生成 8 位 code；`label`、`runtime`、`log_dir`、`log_level`、`log_max_bytes`、`log_code` 透传启动参数。
@@ -93,5 +88,5 @@ for _ in range(10):
 
 - `Client.run()` 不经过 Agent/CIW 队列；远程模式复用现有 SSH/Bridge，在服务端独立子进程与独立进程组执行。每次调用不保留状态（`cd`、环境变量不会跨调用保留）。
 - `Client.run()` 输出完整返回并占用等量内存；不提供流式输出、交互式 TTY、本地文件对象重定向。服务端退出后由命令主动留在后台的孙进程不属于本次结果；超时、Bridge 断开或 `Client.close()` 会终止对应进程组。
-- `Client.open()` 由 Bridge 文件服务处理，不经过 Agent/CIW 队列；`Instance.open()` 的相对路径需要先向 CIW 查询 `getWorkingDir()`。远程文件对象每次读写按二进制数据帧传输，缺少 `fileno()`；`isatty()` 返回 `False`。
+- `Client.open()` 由 Bridge 文件服务处理，不经过 Agent/CIW 队列；`Instance.open()` 的相对路径由 CIW 当前工作目录解析。远程文件对象每次读写按二进制数据帧传输，缺少 `fileno()`；`isatty()` 返回 `False`。
 - `Client.run()` / `Client.open()` 可在一个 Client 上跨多个线程并发调用（不同请求独立路由）；`Client.run()` 的多个调用之间没有共享状态。

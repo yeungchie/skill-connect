@@ -4,7 +4,7 @@
 
 ## Client
 
-不要直接调用 `Client(...)`；使用下面三个工厂方法。
+`Client` 实例由以下工厂方法创建：
 
 ```python
 Client.local(*, runtime=None, inline=None, chunk=None) -> LocalClient
@@ -20,7 +20,7 @@ Client.host(host, *, user=None, password=None, key=None, port=None,
 - `Client.host()`：按 SSH destination 连接；`host` 可以是主机名、IP 或 `~/.ssh/config` 的 Host 别名。构造时不建立 SSH。
 - `Client.from_config()`：读取 `skill-connect.toml`；查找优先级为显式 `path` > `SKILL_CONNECT_CONFIG` > 从当前目录逐级向上。`profile` 只选择本次档案。
 - `code` 参数按规范化后的值匹配：不区分大小写，连字符和空格会被去除。
-- `inline` / `chunk`、SSH 选项、`key` / `password` 等只用于特殊传输场景；普通使用交给配置或 `from_config()`。
+- `inline` / `chunk`、SSH 选项、`key` / `password` 用于特殊传输场景。
 
 常用属性与方法：
 
@@ -45,9 +45,9 @@ client.flush_releases(code=None) -> None
 client.close() -> None
 ```
 
-- `client.instance()` 用于已知 `code` 或 `label` 但尚未取得会话快照时，必须给出其一；不会读取 `[current].instance`。已有 `SessionInfo` 时优先用 `session.instance()`。远程 Client 同时只能有一个活跃 Instance；本地 Client 可多个。`lazy_init=True` 跳过绑定阶段初始化，留待首次需要时加载；默认 `False`。`timeout` 为该 Instance 的默认执行超时，默认 `None`（不限制）；已活跃实例只接受省略或相同值的 `timeout`，改值前先 `close()`。
+- `client.instance()` 至少给出 `code` 或 `label` 之一，不会读取 `[current].instance`。`session.instance()` 等价于 `client.instance(session.code, ...)`。远程 Client 同时只能有一个活跃 Instance；本地 Client 可多个。`lazy_init=True` 跳过绑定阶段初始化，留待首次需要时加载；默认 `False`。`timeout` 为该 Instance 的默认执行超时，默认 `None`（不限制）；已活跃实例只接受省略或相同值的 `timeout`，改值前先 `close()`。
 - `client.current()` 仅用于 `ycSkillConnect::RunPython` / `RunPythonCode` 子进程中的 `LocalClient`：从环境注入读取当前实例 `code` / `label`，等价于用它调用 `client.instance()` 并返回 `Instance`；无活动 Agent 或不在这些入口启动时抛 `SkillConnectError`。
-- `client.sessions` 已过滤确认不可用的实例，只返回当前存活实例；正常返回项中 `agent_alive` / `ciw_alive` 均为真，字段用于诊断和展示。`SessionInfo` 是查询时快照；不要长期缓存旧快照，重新查询 `sessions` 或使用 `session.instance()` 都会重新校验。
+- `client.sessions` 已过滤确认不可用的实例，只返回当前存活实例；正常返回项中 `agent_alive` / `ciw_alive` 均为真，字段用于诊断和展示。`SessionInfo` 是查询时快照；重新查询 `sessions` 或使用 `session.instance()` 都会重新校验。
 - `check_connection()` 首次会建立并完成连接握手；成功后保留连接。失败不会自动重连。
 - 远程首次操作才懒建连；一个远程 Client 共用一条 SSH/Bridge。`close()` 或退出 `with` 会使在途请求失败。
 
@@ -55,12 +55,12 @@ client.close() -> None
 
 - `client.submit(fn, *args, **kwargs) -> Job` 在守护线程中执行普通 Python 可调用对象 `fn`，立即返回 `Job`；不单独建立连接，不改变当前会话。
 - `Job` 是进程内对象；跨工具调用需要常驻进程并保持 `Client` / `Instance` 存活。`Client.close()` 或 `Instance.close()` 会让阻塞中的连接调用以 `SessionGone` / `ClientClosed` 结束，但不会强杀纯 Python 代码。
-- `fn` 内部 SKILL 调用仍遵循所属 `Instance` 的 `timeout`；`Job` 本身没有执行 deadline。每次 SKILL 调用等待结果时持有 `Instance` 锁，调用之间可能被其它请求穿插；运行期间不要对同一 Instance 发普通 SKILL / `query` / `busy` 请求（可能等待 `Instance` 锁），可继续用 `session.x11()`；同一 Instance 建议只保留一个活跃 Job。
+- `fn` 内部 SKILL 调用仍遵循所属 `Instance` 的 `timeout`；`Job` 本身没有执行 deadline。每次 SKILL 调用等待结果时持有 `Instance` 锁，调用之间可能被其它请求穿插；普通 SKILL / `query()` / `busy()` 请求也需要 `Instance` 锁，可能等待；同一 Instance 可同时运行多个 Job，它们共享该锁并可能相互等待。`session.x11()` 不受该锁影响。
 
 ### `Client.x11()`
 
 - `client.x11(code=None, *, label=None) -> X11Session`：解析当前存活实例并返回独立的 X11 旁路句柄，必须给出 `code` 或 `label`。
-- 已有 `SessionInfo` 时优先 `session.x11()`，无需再传 `session.code`。
+- `session.x11()` 等价于 `client.x11(session.code)`。
 - 不创建 `Instance`、不触发 `official_functions`、不占用 `RemoteClient` 的单活跃 Instance 名额；支持 `with`。
 
 ### `Client.run()`
@@ -75,8 +75,8 @@ client.close() -> None
 ### `Client.open()` / `Instance.open()`
 
 - 参数对齐内置 `open`：`file`、`mode`、`buffering`、`encoding`、`errors`、`newline`；不支持 `opener`、`closefd`、旧式 `U` 模式；不接受整数 fd。
-- `Client.open()` 的相对路径按目标账号 HOME 解析；`Instance.open()` 的相对路径按 Virtuoso 当前工作目录（`getWorkingDir()`）解析；绝对路径直接透传。不做 `~` 展开。
-- 不需要自己拼 HOME 路径：相对路径交给 `open()` 解析。需要显示 Virtuoso 当前工作目录时，使用结构化访问器 `inst.namespace().func.getWorkingDir()`；不要用 `client.run(["pwd"])` 猜。
+- `Client.open()` 的相对路径按目标账号 HOME 解析；`Instance.open()` 的相对路径按 Virtuoso 当前工作目录解析；绝对路径直接透传。不做 `~` 展开。
+- 相对路径由 `open()` 解析；Virtuoso 当前工作目录由 CIW 的运行环境决定。
 - 远程模式返回兼容 `io` 的文件对象（支持 `read` / `write` / `readline` / 迭代 / `seek` / `tell` / `truncate` / `flush` / `with`）；没有本地 fd，`fileno()` 抛 `io.UnsupportedOperation`，`isatty()` 返回 `False`。
 - 文件数据按二进制块通过 Bridge 传输；`read()` 不传大小会读到内存，超大文件请分块。
 - `Client.open()` 不经过 CIW；`Instance.open()` 的相对路径解析会查询一次 CIW 工作目录。
@@ -86,7 +86,7 @@ client.close() -> None
 - 启动无头 Virtuoso/CIW 并返回普通 `Instance`；`command` 省略时使用配置档案中的 `headless_command`。
 - 启动模板由服务端 `/bin/sh -c` 执行，必须包含 `{script}`，它会被替换为固定的 `headless.il` 路径；模板必须让 CIW 进程保持前台直到退出。
 - 不会读取 `.bashrc` / `.cshrc`；环境模块或内部 wrapper 需写进模板。
-- `headless.il` 会按需加载服务端 `load.il`：`dbAccess -load` 走自动加载，`virtuoso -nograph` 等已加载时复用。
+- `headless.il` 会按需加载服务端 `load.il`：未预加载服务端 skill 的启动器会自动加载，已加载的启动器直接复用。
 - `with` 退出时自动 `inst.exit()`；`Client.close()` 也会清理本 Client 启动且尚未退出的无头实例。
 - `startup_timeout` 只限制启动到就绪；`timeout` 是返回的 `Instance` 的默认执行超时（默认 `None` 不限制）。启动失败错误含日志路径与尾部。详见 `reliability.md`。
 
@@ -106,7 +106,7 @@ last_seen: float | None
 agent_version: str
 ```
 
-- `session.instance(lazy_init=False, timeout=None)` 是已选定会话后的首选绑定入口，等价于 `client.instance(session.code, lazy_init=..., timeout=...)`，并返回绑定的 `Instance`。
+- `session.instance(lazy_init=False, timeout=None)` 等价于 `client.instance(session.code, lazy_init=..., timeout=...)`，并返回绑定的 `Instance`。
 - `session.x11()` 返回该会话对应的 `X11Session`，等价于 `client.x11(session.code)`，不占用活跃 Instance 名额。
 - 这些是查询时快照；再次使用前若担心变化，重新读取 `client.sessions`。
 
@@ -129,16 +129,17 @@ inst.close() -> None
 inst.flush_releases() -> None
 ```
 
-- `inst.namespace` 不是命名空间本身，而是集合：`inst.namespace()` 返回默认 `IL`；`inst.namespace("ycPathLib")`、`.ycPathLib`、`["ycPathLib"]` 返回命名空间作用域。详见 `values.md`。
+- `inst.namespace` 不是命名空间本身，而是集合：`inst.namespace()` 返回默认 `IL`；`inst.namespace("SomeNamespace")`、`.SomeNamespace`、`["SomeNamespace"]` 返回命名空间作用域。详见 `values.md`。
 - `SkillNamespace.search_functions(pattern="") -> tuple[FunctionCall, ...]` 在本地 IL 官方函数补全缓存中按正则 `re.search` 查找并返回排序去重的函数对象，不发远端请求；空 pattern 匹配全部，需要全匹配时自行写 `^...$`；仅默认 `IL` 命名空间支持，其他命名空间抛 `ValueError`。`FunctionCall.help()` 与 `fn.__doc__` 等价，按需查询并缓存 cdsFinder 文档。
 - `FunctionCall.describe() -> str | None` 捕获 SKILL `describe` 输出并去除首尾空白；`FunctionCall.arglist() -> tuple` 返回参数元组。两者按需查询，详见 `values.md`。
-- `inst.timeout` 是创建 `Instance` 时配置的默认执行超时，默认 `None` 表示不设 deadline。`inst.exec(..., timeout=None)` 继承该值，传正数可单次覆盖；结构化调用与活引用操作同样继承 Instance 超时。`busy()`、`query()`、`exit()` 保留各自的有限控制超时。
+- `ns.func.listFunctions(pattern)` 是 SKILL 侧函数，返回匹配子串或正则的公开函数名活列表；可选第二参数控制是否查询 SKILL VM。返回列表可按 `SkillListIter` 迭代。
+- `inst.timeout` 是创建 `Instance` 时配置的默认执行超时，默认 `None` 表示不设 deadline。`inst.exec(..., timeout=None)` 继承该值，传正数可单次覆盖；结构化调用与活引用操作同样继承 Instance 超时。`busy(timeout=1.0)`、`exit(timeout=30.0)` 使用各自的超时；`query(request_id)` 只查询已有回执，不等待原请求完成。
 - `ns.func.xxx(...)` 等结构化调用直接返回 SKILL 函数返回值，失败或超时直接抛异常（如 `UncertainError`）。
-- `inst.exec(code)` 仅在没有对应结构化 API 时作为原始 SKILL 兜底；它把 `code` 作为 SKILL 代码执行（默认用 `progn(...)` 包裹），返回 `Result` 包装，不自动抛业务异常，需要时检查 `status`/`error` 或调用 `raise_for_status()`。常规函数、变量、list/table/object 操作应使用 `ns.func` / `ns.var` / 活引用 API，不要用 `exec` 拼接。`queue=False` 时队列忙/CIW 不空闲会立即返回 `busy`。
-- `inst.exec(..., wrap=True)`（默认）会把代码包进 `progn(...)`，这是普通使用的正确选择，适合多语句或赋值；`wrap=False` 原样发送，只在代码已经自行用 `progn(...)` 包好、或确实需要发送原始单个 SKILL 表达式时使用；拿不准时保持默认 `True`。
+- `inst.exec(code)` 把 `code` 作为 SKILL 代码执行（默认用 `progn(...)` 包裹），返回 `Result`，不自动抛业务异常；可检查 `status` / `error` 或调用 `raise_for_status()`。`queue=False` 时队列忙或 CIW 不空闲会立即返回 `busy`。
+- `inst.exec(..., wrap=True)`（默认）会把代码包进 `progn(...)`；`wrap=False` 原样发送代码。
 - `inst.busy()` 返回 `BusyStatus`；会先向 CIW 发一次 `PING`，1 秒内无响应为 `unknown`。
 - `inst.query(request_id)` 查询同一请求的已有迟到回执；不阻塞等待，也不会重新执行。回执不存在或已过期时返回 `status == "rejected"`、`error.code == "RECEIPT_NOT_FOUND"` 的 `Result`。
-- `inst.exit(timeout=30.0)` 请求 CIW 优雅退出；成功后实例自动关闭；超时抛 `SkillTimeout`，不会强杀 CIW；重复调用幂等。仅在用户明确要求退出时使用。
+- `inst.exit(timeout=30.0)` 请求 CIW 优雅退出（会结束 CIW 进程）；成功后实例自动关闭；超时抛 `SkillTimeout`，不会强杀 CIW；重复调用幂等。
 - `inst.close()` 只解除当前客户端绑定并关闭该实例的数据连接；不发送退出请求，不关闭 CIW。退出 `with` 等同于 `close()`。
 - `inst.open()` 见上文；`inst.flush_releases()` 立即冲刷待释放引用。
 
@@ -160,12 +161,12 @@ x11.close() -> None
 - X11 请求走 Agent 侧路，不进入 CIW 队列、不获取 `Instance._lock`；CIW 被模态弹窗阻塞时仍可用。`X11Session` 不占用远程 Client 的活跃实例名额。
 - `wait_modal(timeout=8.0)` 轮询 `diagnose()` 等待模态窗口，返回优先活动/聚焦的 `WindowInfo`，超时返回 `None`；不截图。
 - `keys(timeout=5.0)` 经 Agent 侧路读取当前 X keymap，返回 `key()` 可直接使用的无修饰键 keysym 名称（排序去重）；不进入 CIW 队列、不取 `Instance._lock`，弹窗阻塞时仍可查询。当前不支持 Shift/组合键；需要 Shift 的符号不会作为基础键列出。
-- 查看与操作分开，且先理解内容再决定动作：查看优先 `diagnose()`（属性/状态），属性不足以说明弹窗提示文字与按钮含义时才 `screenshot()` 读取画面内容；明确要执行的动作后，再选成本较低的手段：关闭/取消窗口且声明 `WM_DELETE_WINDOW` 时用 `close_window()`，特定按键用 `key()`，需要视觉定位按钮才用 `click()`。`close_window()` 是窗口关闭请求，不等价于 OK/Yes 等语义按钮；每次动作后重新查看确认。
+- 只读接口与动作接口分开：`wait_modal()` / `diagnose()` 返回窗口与队列属性，`screenshot()` 返回图像（不提供文字或按钮标签），`keys()` 返回当前 keymap 基础键名；`close_window()` 发送 `WM_DELETE_WINDOW` 请求，`key()` 与 `click()` 注入输入事件。`WindowInfo.title` 等属性可能不包含提示正文或按钮文字；动作异步生效，之后可用 `diagnose()` / `screenshot()` 观察状态。
 - `Diagnosis` 字段：`agent_alive`、`ciw_alive`、`queue_depth`、`running_request`、`x11_state`、`x11_error`、`display`、`windows`、`active_window_id`、`focused_window_id`、`hint`、`observed_at`；`hint` 为 `suspected_modal_dialog` / `operation_in_progress` / `None`。
 - `WindowInfo` 字段：`window_id`、`frame_window_id`、`title`、`wm_class`、`pid`、`client_rect`、`frame_rect`、`window_types`、`states`、`transient_for`、`resource_base`、`viewable`、`active`、`focused`、`modal`、`fingerprint`、`protocols`（`WM_PROTOCOLS` 声明的协议名元组）。
 - `Screenshot` 字段：`png`、`width`、`height`、`captured_at`、`scope`、`include_cursor`、`window_id`、`frame_window_id`、`capture_rect`、`client_rect`、`frame_rect`、`cursor_position`、`window_fingerprint`；`save(path)` 保存 PNG 文件；`shot.click(x11, px, py, button="left", timeout=5.0)` 用截图内像素坐标点击该截图的目标窗口（自动换算根坐标并携带截图指纹；无目标窗口的屏幕截图会报错）。
 - `click` 的 `x/y` 为屏幕根坐标，可由截图坐标换算：`root_x = capture_rect[0] + px`、`root_y = capture_rect[1] + py`；`button` 为 `left` / `middle` / `right`。`key` 为单个 X11 keysym 名称（如 `Escape`、`Tab`、`Return`）。
-- `close_window()` 发送 ICCCM `WM_DELETE_WINDOW` ClientMessage（不是强杀）；目标窗口必须声明 `WM_DELETE_WINDOW`，且不需要处于活动/聚焦状态。它只表示关闭请求，不等价于语义按钮（如 OK/Yes），应先查看弹窗内容决定动作；协议关窗是异步请求，调用后应稍候再用 `diagnose()` 确认。
+- `close_window()` 发送 ICCCM `WM_DELETE_WINDOW` ClientMessage（不是强杀）；目标窗口必须声明 `WM_DELETE_WINDOW`，且不需要处于活动/聚焦状态。它只表示关闭请求，不等价于语义按钮（如 OK/Yes）；协议关窗是异步请求，调用后可用 `diagnose()` 确认。
 - `click()` / `key()` / `close_window()` 是显式单步动作，必须带 `expect_fingerprint`；服务端重新校验目标归属和指纹，`click` / `key` 还校验活动/聚焦状态与点击范围后执行一次，失败不重试。`screenshot()` 的 `window_fingerprint` 可与 `WindowInfo.fingerprint` 对照。
 
 ## 结果与状态对象

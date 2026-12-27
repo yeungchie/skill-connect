@@ -4,14 +4,14 @@
 
 ```python
 inst.namespace()              # 默认命名空间 IL
-inst.namespace("ycPathLib")   # 等价于 inst.namespace.ycPathLib / inst.namespace["ycPathLib"]
+inst.namespace("SomeNamespace")   # 等价于 .SomeNamespace / ["SomeNamespace"]
 ```
 
 ## 命名空间作用域
 
 ```python
-ns = inst.namespace("ycPathLib")
-ns.name          # "ycPathLib"
+ns = inst.namespace("SomeNamespace")
+ns.name          # "SomeNamespace"
 ns.instance      # 所属 Instance
 
 ns.function      # 函数访问器；短别名 ns.func
@@ -25,9 +25,9 @@ ns.dpl           # DPL 访问器
 - 名字是合法 Python 标识符时可用属性访问；下划线开头、含特殊字符或 Python 关键字的名字用下标访问。下划线开头保留给代理辅助方法。
 - `ns.func.foo is ns.func["foo"]`：同一命名空间的同一函数对象复用；不同命名空间互不复用。函数名原样保留，不做大小写或驼峰转换。
 - `ns.var.x` 与 `ns.var["x"]` 读写同一变量；`del ns.var.x` 解除绑定；`ns.var._is_bound("x")` 判断；`ns.var._get("x", default)` 带默认值读取。
-- 任何变量名以 `_` 开头时只能用下标访问，例如 `ns.var["_ref"]`。`ns.variable.get` 这类名字优先按 SKILL 符号解析，代理辅助方法统一以下划线开头。
-- 函数调用：`ns.func.name(...)` 或 `ns.func["name"](...)`；SKILL `alias(f ff)` 定义的名字可直接调用。SKILL 命名参数（`fn(?name value)`）在 Python 中用关键字参数 `fn(name=value)` 传递，也接受带 `?` 的键，例如 `ns.func.geOpen(lib="LIB", cell="CELL", view="layout")`。
-- 函数文档：`fn.help()` / `fn.__doc__` 按需查询 cdsFinder 文档并缓存；实例忙或查询超时返回 `None` 且不缓存，下次重试；确认无文档（含用户过程和 `yc*` 函数）后缓存 `None`。函数不存在时也可能返回 `None`，不能用 `__doc__` 判断函数是否存在。`inspect.getdoc(fn)` 也可用。
+- 任何变量名以 `_` 开头时只能用下标访问，例如 `ns.var["_ref"]`。`ns.variable.get` 这类名字先按 SKILL 符号解析，代理辅助方法统一以下划线开头。
+- 函数调用：`ns.func.name(...)` 或 `ns.func["name"](...)`，其中 `name` 为实际查到的函数名；SKILL `alias` 定义的名字可直接调用。SKILL 命名参数（`fn(?name value)`）在 Python 中用关键字参数 `fn(name=value)` 传递，也接受带 `?` 的键，例如 `ns.func.some_function(param="value")`。
+- 函数文档：`fn.help()` / `fn.__doc__` 按需查询 cdsFinder 文档并缓存；实例忙或查询超时返回 `None` 且不缓存，下次重试；确认无文档（含用户自定义函数等）后缓存 `None`。函数不存在时也可能返回 `None`，不能用 `__doc__` 判断函数是否存在。`inspect.getdoc(fn)` 也可用。
 - 函数元数据：`fn.describe()` 捕获 SKILL `describe` 输出并去除首尾空白，无输出返回 `None`；`fn.arglist()` 返回参数元组 `tuple`（元素为 `Symbol` 或字符串，零参数为 `()`，函数不存在抛 `FunctionNotFound`）。两者以 `queue=False`、10 秒超时查询，忙或超时抛 `BusyError` / `SkillTimeout`。
 - 仅默认命名空间 `IL` 有官方函数补全缓存；默认在首次绑定实例时取得（`lazy_init=True` 时在首次补全或查询时取得），`dir(inst.namespace().func)` 与 `ns.search_functions(pattern="")` 只包含清洗后的小写标识符官方函数名。`search_functions` 在本地缓存中按正则 `re.search` 匹配并返回排序去重的 `tuple[FunctionCall, ...]`；空 pattern 匹配全部，需要全匹配时自行写 `^...$`；不发远端请求；仅 `IL` 命名空间可用，其他命名空间抛 `ValueError`。该列表只用于补全与发现，不代表完整函数范围；不提供变量成员枚举。
 
@@ -78,11 +78,11 @@ list(items)                 # 返回原生 list
 - 索引与原地修改作用于原链表槽位；`reverse()`、`sort()`、`insert()`、`del`、切片赋值保持原链表头身份，其他指向同一链表的变量能看到修改。
 - 非空链表不能通过原地修改变成空表：`del` 最后一个元素、`pop()` 唯一元素、切片清空、`*= 0` 等会抛 `ValueError`；需要清空时给槽位显式赋 `[]`。不提供 `clear()`。如果有其他变量共享同一链表，给一个槽位赋 `[]` 只会断开该槽位，其他变量仍指向旧链表；没有既保持共享关系又原地清空的 API。
 - 切片、`to_list()`、`list(...)`、`+`、`*` 返回原生外层 `list`；其中嵌套元素仍可能是 `SkillList`，可继续读写。`to_list(deep=True)` 与迭代器的 `deep=True` 递归把嵌套列表转为原生 list；对象、table 仍是活引用，递归最多展开 32 层，更深处的列表保留为 `SkillList`。
-- 切片和 `to_list()` 会一次物化完整外层列表；大列表批量取值优先 `to_list()`，需要原生嵌套列表时用 `to_list(deep=True)`。`iter(items)`/`list(items)` 默认按服务端字节预算动态分页，客户端只持有当前页；`SkillListIter(items, page_size=None, *, deep=False)` 可显式分页：`page_size=None` 动态分页，显式整数按固定条数分页，`deep=True` 把页内嵌套列表转为原生 list。`page_size=1` 每次只取一个元素并实时反映远端修改，`page_size > 1` 或默认分页下已取回页内元素是快照。迭代器只在需要下一页时请求远端，提前停止后不再取页，生成器关闭或被回收时释放远端游标。
+- 切片和 `to_list()` 会一次物化完整外层列表；`to_list(deep=True)` 同时展开嵌套列表。`iter(items)`/`list(items)` 默认按服务端字节预算动态分页，客户端只持有当前页；`SkillListIter(items, page_size=None, *, deep=False)` 可显式分页：`page_size=None` 动态分页，显式整数按固定条数分页，`deep=True` 把页内嵌套列表转为原生 list。`page_size=1` 每次只取一个元素并实时反映远端修改，`page_size > 1` 或默认分页下已取回页内元素是快照。迭代器只在需要下一页时请求远端，提前停止后不再取页，生成器关闭或被回收时释放远端游标。
 - `sort()` 先把整个列表取回 Python 排序，再原地写回各元素；排序期间远处变化会被覆盖。
 - `index()` / `count()` / `in` 按 SKILL `equal` 比较；`index` 的 `start` / `stop` 与 Python 一致。
-- 索引操作在 SKILL 侧按链表定位，是 O(n) 级别；大列表避免逐元素远程调用，优先在 SKILL 侧批量处理或使用 `to_list()` / 分页。
-- `repr` 由服务端生成 SKILL 风格文本（每层最多 5 个元素、最多两层、超长字符串截断），生成失败显示 `SkillList(<unavailable>)`；不要用它作为数据源。
+- 索引操作在 SKILL 侧按链表定位，是 O(n) 级别；每个元素访问都是一次远端请求，批量操作可放到 SKILL 侧或使用 `to_list()` / 分页。
+- `repr` 由服务端生成 SKILL 风格文本（每层最多 5 个元素、最多两层、超长字符串截断），生成失败显示 `SkillList(<unavailable>)`；它是展示文本，数据通过索引 / `to_list()` 读取。
 - 不可哈希，不能作为 dict key 或 set 元素。
 - `items.release()` 或 `with items:` 可提前释放引用；不调用则由 Python GC 批量释放。引用不设 TTL；会话结束后由服务端统一清理。
 
@@ -113,16 +113,14 @@ for key in tb:
 - 辅助接口以下划线开头：`_get(key, default=None)`、`_keys()`、`_values()`、`_items()`、`_to_entries()`、`_to_dict()`、`_refresh()`、`_release_now()`。`tb.keys`、`tb.values`、`tb.get`、`tb.release` 是查同名 symbol key，不是辅助方法。
 - `_to_dict()` 仅在所有 key 可哈希且互不冲突时可用，否则抛 `TableKeyNotConvertible`；没有默认 `nil` 的缺失 key 语义，需要原样访问请用下标。
 - `del tb[key]` 删除 key；`tb[key] = None` 只把值设置为 nil，不移除 key。
-- 本地构造的 `SkillTable` 传给 SKILL 时会创建新 table，无默认值；缺键读回 `Symbol("unbound")`。需要默认值 `nil` 时在 SKILL 侧建表再赋值：
+- 本地构造的 `SkillTable` 传给 SKILL 时会创建新 table，无默认值；缺键读回 `Symbol("unbound")`。需要默认值 `nil` 时在 SKILL 侧创建带默认值的 table 再赋值：
 
 ```python
 from skill_connect import Symbol, SkillTable
 
 local = SkillTable([(Symbol("name"), "top"), ("note", "created from Python")])
 inst.namespace().variable.cfg = local
-
-table = inst.namespace().func.makeTable("cfg", None)  # 默认值 nil 的活引用
-inst.namespace().variable.cfg = table
+# 需要默认值 nil 时，可调用 SKILL 侧创建 table 的函数后赋值；函数名与参数可从函数发现接口查询
 ```
 
 - `with tb:` 或 `tb._release_now()` 可提前释放引用；引用按会话隔离，不设 TTL。
@@ -147,7 +145,7 @@ for name in obj:        # ->? 的属性名
 ```python
 obj.__skill__.attributes()       # list[Symbol]
 obj.__skill__.attribute_pairs()
-obj.__skill__.has("attr")        # 不要用 hasattr 判断存在性
+obj.__skill__.has("attr")        # 存在性检查
 obj.__skill__.get("attr")
 obj.__skill__.set("attr", "x")
 obj.__skill__.call("methodName", arg1, arg2)
@@ -159,21 +157,21 @@ obj.__skill__.printself()
 obj.__skill__.release()
 ```
 
-数据库对象的 `~>` 属性通过 `__db__` 访问，例如 cellview 的库/单元/视图名：
+数据库对象的 `~>` 属性通过 `__db__` 访问：
 
 ```python
-print(cv.__db__.libName, cv.__db__.cellName, cv.__db__.viewName)
-cv.__db__.lpp = value
+print(obj.__db__.some_attribute)
+obj.__db__.some_attribute = value
 ```
 
-- 单个数据库对象通常也支持直接属性访问（如 `cv.bBox` 走 `->`，与 `cv.__db__.bBox` 走 `~>` 常返回相同结果）；`__db__` 用于明确表达 `~>` 语义。SKILL 侧 `~>` 对列表左值会逐项取值，Python 侧不隐式展开，需要显式遍历或服务端批量处理。
-- `__db__` 只提供 `~>` 属性读写（属性、下标与赋值），没有 `has()` / `get()` / `attributes()` 等辅助方法；`cv.__db__.has("bBox")` 会被当作访问 `cv~>has` 并静默得到空 `SkillList()`。属性存在性检查用 `__skill__.has()`（仅检查 `->` 属性）；`~>` 缺失属性同样返回 nil，不要用空值判断存在。
+- 单个数据库对象通常也支持直接属性访问（`obj.attr` 走 `->`，`obj.__db__.attr` 走 `~>`，两者常返回相同结果）；`__db__` 用于明确表达 `~>` 语义。SKILL 侧 `~>` 对列表左值会逐项取值，Python 侧不隐式展开，需要显式遍历或服务端批量处理。
+- `__db__` 只提供 `~>` 属性读写（属性、下标与赋值），没有 `has()` / `get()` / `attributes()` 等辅助方法；`obj.__db__.has("x")` 会被当作访问 `obj~>has` 并静默得到空 `SkillList()`。`->` 属性存在性检查用 `__skill__.has()`；`~>` 缺失属性同样返回 nil。
 - funobj 与绑定实例的 symbol 可以直接调用：`fn(1)`、`fn(arg=2)`。名字与 Python 辅助方法冲突时用 `obj.__skill__.call("name", ...)`。
 - `SkillObject` 传参或赋值时以活引用传回，在 CIW 端仍是同一对象。
-- `hasattr(obj, "foo")` 不可靠：缺失属性可能静默返回 nil（表现为空 `SkillList()`）也可能报错；`obj.__skill__.has("foo")` 只检查 `->` 属性，确认存在性用它，不要用空值判断。
+- `hasattr(obj, "foo")` 不可靠：缺失属性可能静默返回 nil（表现为空 `SkillList()`）也可能报错；`->` 属性存在性由 `obj.__skill__.has("foo")` 返回。
 - `repr(obj)` 优先实时调用 SKILL `printself`；若引用创建时的 `%A` 与 `%N` 一致，则直接使用快照，不发远程调用。实时调用因忙、断开或超时失败时回退到创建时快照并加 `*`；`obj.__skill__.printself()` 可主动刷新快照，发现变化后转为动态 `repr`。
 - `cv.__skill__.attributes()` 首次查询后按对象缓存，供 REPL 补全使用；需要重新拉取时用 `refresh()`。
-- 对象属性每次读写都是一次远端请求（`__db__` 同理）；遍历大量对象逐属性取值会放大往返耗时，批量扫描优先找能返回整表的 SKILL 函数，或在没有结构化批量 API 时把循环放到服务端一次性执行（示例见 `recipes.md` 的“大量对象：批量读取属性”）。
+- 对象属性每次读写都是一次远端请求（`__db__` 同理）；遍历大量对象逐属性取值会放大往返耗时，可寻找一次返回整表数据的函数，或在没有对应结构化接口时把循环放到服务端一次性执行。
 - `with obj:` 或 `obj.__skill__.release()` 可提前释放引用；对象回收时按批释放，会话结束时全部释放。
 
 ## 在 SKILL 代码中使用活引用
@@ -184,38 +182,38 @@ cv.__db__.lpp = value
 from skill_connect import skill_expr
 
 items = inst.namespace().variable.items
-inst.exec(f"length({skill_expr(items)})")   # IL:::items
+inst.exec(f"some_function({skill_expr(items)})")   # IL:::items
 
 tb = inst.namespace().variable.cfg
-inst.exec(f"tablep({skill_expr(tb)})")      # ycSkillConnect::RefValue("r_...")
+inst.exec(f"some_function({skill_expr(tb)})")      # ycSkillConnect::RefValue("r_...")
 
 nested = tb["nested"]
-inst.exec(f"length({skill_expr(nested)})")  # ycSkillConnect::LocValue("...")
+inst.exec(f"some_function({skill_expr(nested)})")  # ycSkillConnect::LocValue("...")
 
 inst.exec(f"1 + {skill_expr(2)}")  # 1 + 2
 ```
 
 - 变量槽位的 `SkillList` 直接返回命名空间变量路径（如 `IL:::items`）；其他有宿主位置的 `SkillList` 返回 `ycSkillConnect::LocValue(...)`；无宿主列表以及 `SkillTable` / `SkillObject` 返回 `ycSkillConnect::RefValue(...)`。
-- 标量映射：`None` / `False` → `nil`，`True` → `t`，整数与有限浮点用数字字面量，字符串转义为 SKILL 字符串，`Symbol` 生成 `'name`，不适合直接书写的名字用 `stringToSymbol("...")`；非有限浮点抛 `ValueError`，其他不支持的类型抛 `TypeError`。
+- 标量映射：`None` / `False` → `nil`，`True` → `t`，整数与有限浮点用数字字面量，字符串转义为 SKILL 字符串，`Symbol` 生成 `'name`，不适合直接书写的名字生成等价的符号构造表达式；非有限浮点抛 `ValueError`，其他不支持的类型抛 `TypeError`。
 - 表达式指向远端当前值，不是快照；执行时读取当时的内容。
-- 表达式字符串不持有引用。执行前必须让来源活对象保持存活，例如先赋给局部变量；不要直接把 `skill_expr(ns.variable.cfg)` 这类临时链式结果用于后续 `exec`。依赖 `$ref` 的表达式在 `release()`、对象被回收或会话关闭后失效；变量路径指向槽位本身，执行时读取槽位当时的值。
-- 该接口只用于确需拼接原始 SKILL 的性能场景；常规操作仍优先使用结构化 API。
+- 表达式字符串不持有引用。执行前必须让来源活对象保持存活，例如先赋给局部变量；`skill_expr(ns.variable.cfg)` 这类临时链式结果可能在执行前被回收。依赖 `$ref` 的表达式在 `release()`、对象被回收或会话关闭后失效；变量路径指向槽位本身，执行时读取槽位当时的值。
+- 该接口返回可拼入 `inst.exec(...)` 的表达式；无需拼接时也可直接使用结构化 API。
 
 ## plist、DPL 与 `Symbol`
 
 ```python
-a = inst.namespace().plist(Symbol("a"))   # plist 活映射
-a = inst.namespace().plist.a              # 等价写法
+a = inst.namespace().plist(Symbol("some_plist"))   # plist 活映射
+a = inst.namespace().plist.some_plist      # 等价写法
 a.x
 a["y"] = 20
 del a.x
 a._to_dict()
 
-d = inst.namespace().dpl.a                # DPL 活引用
-d = inst.namespace().dpl["a"]
-d.x                                       # get(d 'x)
-d.x = 10                                  # putprop(d 10 'x)
-del d.x                                   # remprop
+d = inst.namespace().dpl.some_dpl          # DPL 活引用
+d = inst.namespace().dpl["some_dpl"]
+d.x                                        # 读取属性
+d.x = 10                                   # 写入属性
+del d.x                                    # 删除属性
 d._head
 d._keys()
 d._items()
@@ -223,6 +221,6 @@ d._to_list()
 ```
 
 - `SkillPlist` 是活映射，即使 plist 为空也可以继续写入；辅助接口以下划线开头，同名 key 用下标访问。
-- `ns.dpl` 首次读取时校验变量已绑定且为合法 DPL；变量不存在抛 `UnboundVariable`，结构非法抛 `DPLFormatError`。DPL 属性名按 SKILL 语义是 symbol，`d.x` 与 `d["x"]` 等价；属性名以下划线开头时用下标。缺失属性按 SKILL `get` 的结果返回空值，不报错。
+- `ns.dpl` 首次读取时校验变量已绑定且为合法 DPL；变量不存在抛 `UnboundVariable`，结构非法抛 `DPLFormatError`。DPL 属性名是 symbol，`d.x` 与 `d["x"]` 等价；属性名以下划线开头时用下标。缺失属性返回空值，不报错。
 - plist 与 DPL 的辅助接口都以下划线开头（如 `_get` / `_keys` / `_items` / `_to_dict` / `_refresh`），避免与同名 SKILL 属性冲突。
 - `Symbol("name")` 用于显式创建 symbol：`SkillTable` 的 symbol key、plist key、需要 symbol 参数的函数调用。`tb.a` 与 `tb["a"]` 不混用。
