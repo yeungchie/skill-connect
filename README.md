@@ -555,7 +555,7 @@ python -m skill_connect.mcp --config /path/to/skill-connect.toml
 | --- | --- | --- |
 | 基础 | `status`、`list_instances`、`instance_busy` | 连接、实例快照与 `idle`/`busy`/`unknown` 探测；`status` 把连接失败作为 `connected=false` 数据返回 |
 | 发现 | `lookup_skill`、`describe_skill` | 在 IL 官方函数名缓存中按正则查找（带 `offset`/`limit` 与截断元数据）；查单函数文档，返回 `ok` / `no_document`，忙或超时返回 `BUSY` / `TIMEOUT` 错误 |
-| 执行 | `skill_exec`、`query_request` | `skill_exec` 默认 60 秒执行超时（范围 1–600 秒），超时/不确定结果带 `request_id`，不自动重放；`query_request` 只查回执 |
+| 执行 | `skill_exec`、`query_request` | `skill_exec` 默认 60 秒执行超时（范围 1–600 秒），只返回最终 SKILL 返回值（`printf`/stdout 不采集），超时/不确定结果带 `request_id`，不自动重放；`query_request` 只查回执 |
 | 长任务 | `skill_submit`、`job_status`、`job_result`、`job_close` | 后台执行 SKILL（沿用 `Client.submit` / `Job`）；`job_result` 可短时间等待并返回 `pending` 或结果；运行中不可取消/关闭 |
 | X11 侧路 | `x11_diagnose`、`x11_screenshot`、`x11_keys`、`x11_close_window`、`x11_key`、`x11_click` | 只读诊断/截图/键名；动作需 `expect_fingerprint`，每次单步执行且不自动重试；`x11_screenshot` 返回 MCP `image` 内容块（PNG base64）与结构化元数据 |
 

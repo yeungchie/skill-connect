@@ -36,6 +36,7 @@ MCP 不是 skill-connect 的必需入口：批处理脚本、一次性自动化�
 - `status` 取 `ok` / `error` / `busy` / `timeout` / `uncertain` / `rejected`；`error.code` 给出具体原因（如 `BUSY`、`TIMEOUT`、`UNCERTAIN`、`INSTANCE_NOT_FOUND`、`INVALID_ARGUMENT`、`RATE_LIMITED`）。
 - 输出有界：默认文本 64 KiB、结构化 JSON 64 KiB、列表/字典 200 项、嵌套深度 8、字符串 8 KiB；出现 `truncated=true` / `truncation` 或 `$type` 截断包装时按提示缩小查询范围（例如分段/切片重新执行），不要把截断预览当成完整数据。
 - 活对象（`SkillList`、`SkillTable`、`SkillObject` 等）只返回有界预览，例如 `{"$type": "SkillList", "preview": "SkillList(...)", "live": true}`；没有跨工具调用可持有的句柄。需要更多内容就在 `skill_exec` 中执行精确表达式读取部分数据。
+- `skill_exec` / `job_result` 的 `value` 只来自 SKILL 代码的最终返回值；`printf` / stdout 输出不会进入 MCP 响应。要把数据带回给 AI，请把表达式作为 SKILL 返回值（需要完整嵌套数据时先在 SKILL 侧转成字符串/标量或分段返回；嵌套 `SkillList` 的预览可能折叠为 `...`，不要从预览反推完整数据）。
 
 ## 执行与恢复
 

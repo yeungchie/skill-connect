@@ -232,8 +232,9 @@ def _build_definitions() -> list[dict[str, Any]]:
     add(
         "skill_exec",
         "Execute raw SKILL source in the target Virtuoso CIW and return a structured Result. "
-        "Arbitrary SKILL side effects are possible. A timeout/uncertain result carries "
-        "request_id; do not replay it automatically. Use query_request to reconcile.",
+        "The returned value is the final SKILL return value; printf/stdout output is not "
+        "captured. Arbitrary SKILL side effects are possible. A timeout/uncertain result "
+        "carries request_id; do not replay it automatically. Use query_request to reconcile.",
         _schema(
             {
                 "skill_code": {"type": "string", "minLength": 1, "maxLength": 64000},
@@ -255,8 +256,9 @@ def _build_definitions() -> list[dict[str, Any]]:
     add(
         "skill_submit",
         "Submit raw SKILL source for asynchronous execution on a background job and return "
-        "job_id immediately. Same side-effect and no-auto-retry rules as skill_exec. "
-        "Omit timeout for no execution deadline; use job_status/job_result/job_close.",
+        "job_id immediately. Same result-value, side-effect and no-auto-retry rules as "
+        "skill_exec (printf/stdout output is not captured). Omit timeout for no execution "
+        "deadline; use job_status/job_result/job_close.",
         _schema(
             {
                 "skill_code": {"type": "string", "minLength": 1, "maxLength": 64000},
