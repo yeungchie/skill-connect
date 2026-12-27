@@ -4,6 +4,8 @@ MCP 适配层把同一套 `skill-connect` 能力暴露为 MCP 工具。本文说
 
 Codex 中工具名带服务器前缀：`mcp__skill_connect__<tool>`，例如 `mcp__skill_connect__status`、`mcp__skill_connect__skill_exec`。其他 MCP 客户端的命名以宿主显示为准。
 
+若当前会话的工具列表中没有这些 MCP 工具、但任务需要操作 Virtuoso/CIW/SKILL 数据，先提醒用户可以启用或重载项目的 MCP 适配层；用户明确不启用时，再使用 Python API（见 `SKILL.md`）。
+
 ## 目标选择
 
 - `profile` 可选，缺省使用服务端启动时配置的当前 profile。需要其他 profile 时每次调用显式传入。
