@@ -151,6 +151,9 @@ with Client.from_config("path/to/skill-connect.toml", profile="lab") as client:
 
 ## Python 快速开始
 
+所有公开的客户端、值类型、结果类型与异常都从 `skill_connect` 顶层导入；
+`values` / `result` / `errors` 子模块仅作内部实现分层，不是独立 API 入口。
+
 ```python
 from skill_connect import Client
 
@@ -357,11 +360,16 @@ cfg["count"] = 3
 - `_` 开头的名字保留给 Python；SKILL 侧同名变量用下标访问，例如 `ns.variable["_ref"]`。
 - 命名空间通过 `inst.namespace.<ns>` / `inst.namespace(name)` 选择；绑定后的
   `ns.function` / `ns.variable` / `ns.plist` / `ns.dpl` 不接受 `NS::name` 这类跨命名空间限定名。
-- 同一命名空间内函数访问对象会复用；`fn.__doc__` 按需查询 cdsFinder 文档并缓存，
+- 同一命名空间内函数访问对象（`FunctionCall`）会复用；`fn.help()` / `fn.__doc__` 按需查询 cdsFinder 文档并缓存，
   实例忙或超时返回 `None`（下次重试），用户过程与 `yc*` 函数没有 cdsFinder 文档。
+  `fn.describe()` 捕获 SKILL `describe` 输出并去除首尾空白（无输出返回 `None`），
+  `fn.arglist()` 返回参数元组 `tuple`（零参数为 `()`，函数不存在抛 `FunctionNotFound`）。
 - 首次创建实例时客户端会取得一份官方函数名列表并缓存在实例上，仅用于默认命名空间
   `IL` 的 `dir(inst.namespace().func)` / IPython 函数补全；该列表只包含可点号访问的
   小写官方函数名，不限制实际调用范围，也不提供变量成员枚举。
+- `ns.search_functions(pattern="")` 在本地 IL 官方函数缓存中按正则 `re.search` 过滤，
+  返回排序去重的 `tuple[FunctionCall, ...]`，不发远端请求；空 pattern 匹配全部，
+  需要全匹配时自行写 `^...$`。
 - `inst.exec()` 是原始 SKILL 逃生口，返回 `Result`；常规操作使用结构化接口。
 - 结构化调用与活引用操作继承所属 `Instance` 的 `timeout`；未配置时不设 deadline。
   `inst.exec(..., timeout=...)` 可按次覆盖。

@@ -630,7 +630,7 @@ def test_remote_function_doc_cache(
     frames = []
     remote_client.trace = frames.append
     call = namespace.func[e2e_config.doc_function]
-    first = call.__doc__
+    first = call.help()
     assert isinstance(first, str)
     assert first.strip()
     help_frames = [frame for frame in frames if frame.get("op") == "function_help"]
@@ -638,6 +638,7 @@ def test_remote_function_doc_cache(
 
     same = namespace.func[e2e_config.doc_function]
     assert same is call
+    assert same.help() == first
     assert same.__doc__ == first
     assert len([frame for frame in frames if frame.get("op") == "function_help"]) == 1
 

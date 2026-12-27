@@ -6,6 +6,7 @@ from ._common import MISSING, _skill_scalar_expr
 from .dpl import DPL, DPLAccessor
 from .list import ListLocation, SkillList, SkillListIter
 from .namespace import (
+    FunctionCall,
     FunctionNamespace,
     NamespaceCollection,
     SkillNamespace,
@@ -39,6 +40,7 @@ __all__ = [
     "BoundSymbol",
     "DPL",
     "DPLAccessor",
+    "FunctionCall",
     "FunctionNamespace",
     "ListLocation",
     "NamespaceCollection",

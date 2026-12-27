@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import contextlib
+import re
 from typing import TYPE_CHECKING, Any
 
 from .._interfaces import InstanceLike
-from ..errors import BusyError, NamespaceNotFound, SkillTimeout, UnboundVariable
+from ..errors import BusyError, NamespaceNotFound, ProtocolError, SkillTimeout, UnboundVariable
 from ._common import (
     DEFAULT_NAMESPACE,
     MISSING,
@@ -50,29 +51,36 @@ class FunctionNamespace:
 
     _instance: InstanceLike
     _namespace: str
-    _calls: dict[str, _FunctionCall]
+    _calls: dict[str, FunctionCall]
 
     def __init__(self, instance: InstanceLike, namespace: str = "") -> None:
         object.__setattr__(self, "_instance", instance)
         object.__setattr__(self, "_namespace", str(namespace) or DEFAULT_NAMESPACE)
         object.__setattr__(self, "_calls", {})
 
-    def _call(self, name: Any) -> _FunctionCall:
+    def _call_locked(self, text: str) -> FunctionCall:
+        calls = object.__getattribute__(self, "_calls")
+        call = calls.get(text)
+        if call is None:
+            call = FunctionCall(self._instance, text, namespace=self._namespace)
+            calls[text] = call
+        return call
+
+    def _call(self, name: Any) -> FunctionCall:
         text = _bound_name(name)
         with _instance_guard(self._instance):
-            calls = object.__getattribute__(self, "_calls")
-            call = calls.get(text)
-            if call is None:
-                call = _FunctionCall(self._instance, text, namespace=self._namespace)
-                calls[text] = call
-            return call
+            return self._call_locked(text)
 
-    def __getattr__(self, name: str) -> _FunctionCall:
+    def _calls_for(self, names: list[str]) -> tuple[FunctionCall, ...]:
+        with _instance_guard(self._instance):
+            return tuple(self._call_locked(name) for name in names)
+
+    def __getattr__(self, name: str) -> FunctionCall:
         if name.startswith("_"):
             raise AttributeError(name)
         return self._call(name)
 
-    def __getitem__(self, name: Any) -> _FunctionCall:
+    def __getitem__(self, name: Any) -> FunctionCall:
         return self._call(name)
 
     def __dir__(self) -> list[str]:
@@ -91,7 +99,7 @@ class FunctionNamespace:
         return "<function namespace>"
 
 
-class _FunctionCall:
+class FunctionCall:
     __slots__ = ("_instance", "_name", "_namespace", "_doc")
 
     _instance: InstanceLike
@@ -126,6 +134,39 @@ class _FunctionCall:
             doc = (text.strip() or None) if isinstance(text, str) else None
             self._doc = doc
             return doc
+
+    def help(self) -> str | None:
+        """Return the cached cdsFinder documentation for this function."""
+
+        return self.__doc__
+
+    def describe(self) -> str | None:
+        """Return the captured SKILL ``describe`` output for this function."""
+
+        with _instance_guard(self._instance):
+            text = self._instance._op(
+                "function_describe",
+                name=self._name,
+                namespace=self._namespace,
+                queue=False,
+                timeout=10.0,
+            )
+        return (text.strip() or None) if isinstance(text, str) else None
+
+    def arglist(self) -> tuple[Any, ...]:
+        """Return the SKILL argument list for this function."""
+
+        with _instance_guard(self._instance):
+            value = self._instance._op(
+                "function_arglist",
+                name=self._name,
+                namespace=self._namespace,
+                queue=False,
+                timeout=10.0,
+            )
+        if not isinstance(value, (list, tuple)):
+            raise ProtocolError("server returned an invalid argument list")
+        return tuple(value)
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         return self._instance._op(
@@ -297,19 +338,21 @@ class SkillNamespace:
             return True
         return bool(self._instance._op("namespace_get", name=self._name))
 
-    def search_functions(self, prefix: str = "") -> tuple[str, ...]:
-        """Search the cached official IL function names by prefix locally."""
+    def search_functions(self, pattern: str = "") -> tuple[FunctionCall, ...]:
+        """Search the cached official IL function names with a regular expression."""
 
         if self._name != DEFAULT_NAMESPACE:
             raise ValueError("search_functions is only available in the default IL namespace")
-        if not isinstance(prefix, str):
-            raise TypeError("prefix must be a string")
+        if not isinstance(pattern, str):
+            raise TypeError("pattern must be a string")
+        regex = re.compile(pattern)
         loader = getattr(self._instance, "_load_official_functions", None)
         if callable(loader):
             names = loader() or ()
         else:
             names = getattr(self._instance, "_official_functions", None) or ()
-        return tuple(sorted({name for name in names if name.startswith(prefix)}))
+        matches = sorted({name for name in names if regex.search(name)})
+        return self._function._calls_for(matches)
 
     def __repr__(self) -> str:
         if self._name == DEFAULT_NAMESPACE:

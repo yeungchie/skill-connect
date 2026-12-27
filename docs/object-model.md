@@ -95,7 +95,7 @@ table._release_now()  # 提前释放 $ref；也可用 with table:
 Python 端也可以直接构造 `SkillTable`，传给 SKILL 后会还原成一个新的原生 table：
 
 ```python
-from skill_connect.values import SkillTable, Symbol
+from skill_connect import SkillTable, Symbol
 
 cfg = SkillTable(
     [
@@ -295,10 +295,13 @@ variables._is_bound("x")
 - 函数名原样保留，不做驼峰/蛇形转换；
 - 同一命名空间的函数访问会复用同一个对象（`ns.func.foo is ns.func["foo"]`），
   不同命名空间的同名函数互不复用；
-- 函数访问对象的 `__doc__` 按需查询 cdsFinder 文档并缓存：查询不排队
+- 函数访问对象（`FunctionCall`）的 `help()` / `__doc__` 按需查询 cdsFinder 文档并缓存：查询不排队
   （`queue=False`）、超时 10 秒；实例忙或超时返回 `None` 且不缓存、下次访问重试；
   服务端确认无文档（含用户过程与 `yc*` 函数）缓存为 `None`；`inspect.getdoc()`
   可直接使用；
+- `FunctionCall.describe()` 捕获 SKILL `describe` 输出并去除首尾空白（无输出返回 `None`）；
+  `FunctionCall.arglist()` 返回参数元组 `tuple`（零参数为 `()`，函数不存在抛 `FunctionNotFound`），
+  两者以 `queue=False`、超时 10 秒查询，忙或超时抛 `BusyError` / `SkillTimeout`；
 - SKILL `alias(f ff)` 定义的名字可以直接调用：服务端会先把 alias 展开到目标函数再调用，
   位置参数与关键字参数都按原语义传递；Python 侧名字保持 `f`；
 - Python 关键字、非标识符或与代理方法冲突的名字用下标；
@@ -308,6 +311,9 @@ variables._is_bound("x")
   IPython 补全将官方函数名与代理自身属性合并，仅对默认命名空间 `IL` 生效。
   该列表只用于补全提示，不限制实际调用范围；不提供变量枚举或其他命名空间的成员补全；
   函数文档缓存随函数访问对象持有，没有单独的刷新接口。
+- `ns.search_functions(pattern="")` 在本地 IL 官方函数缓存中按正则 `re.search` 匹配，
+  返回排序去重的 `tuple[FunctionCall, ...]`；空 pattern 匹配全部，需要全匹配时自行写
+  `^...$`；不发远端请求，仅默认 `IL` 命名空间可用。
 
 ## inst.namespace.<ns>：命名空间作用域
 

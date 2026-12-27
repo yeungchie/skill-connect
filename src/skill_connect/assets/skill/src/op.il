@@ -231,6 +231,8 @@ procedure(_OpNeedsRef(t_op "t")  ; -> t | nil
                 "namespace_get"
                 "call_func"
                 "function_help"
+                "function_describe"
+                "function_arglist"
                 "funcall"
                 "plist_get"
                 "plist_set"
@@ -269,6 +271,8 @@ procedure(_OpNeedsNamespace(t_op "t")  ; -> t | nil
             foreach(t_name list(
                 "call_func"
                 "function_help"
+                "function_describe"
+                "function_arglist"
                 "get_var"
                 "set_var"
                 "unset_var"
@@ -359,6 +363,7 @@ procedure(_OpForceValue(t_op "t")  ; -> t | nil
                 "attrs"
                 "items"
                 "official_functions"
+                "function_arglist"
                 "dpl_get"
                 "dpl_keys"
                 "dpl_items"
@@ -425,6 +430,51 @@ procedure(_PairWire(g_found g_value t_session "ggt")  ; -> str
             if(g_found "{\"$t\":\"t\"}" "{\"$t\":\"false\"}")
             t_value
         )
+    )
+)
+
+
+procedure(_WarmHelp()  ; -> t
+    ; 预热 help/cdsFinder；首次加载提示由调用方丢弃，避免混入捕获文本。
+    ;
+    ; **返回**
+    ;   (t) - 预热完成
+    unless(fboundp('help)
+        errset(
+            ycWith(w ycIO::ToString()
+                let((poport)
+                    poport = w->port()
+                    funcall('help 'help)
+                )
+            )
+            nil
+        )
+    )
+    t
+)
+
+
+procedure(_FunctionSymbol(t_name t_namespace "tt")  ; -> sym | nil
+    ; 按命名空间解析函数符号；IL/全局作用域允许尚未登记的官方函数名。
+    ;
+    ; **参数**
+    ;   t_name      (str) - 函数名
+    ;   t_namespace (str) - 命名空间；IL/全局作用域允许按名字构造符号
+    ;
+    ; **返回**
+    ;   (sym|nil) - 解析到的符号；非 IL 命名空间缺失时为 nil
+    let((t_symbol)
+        t_symbol = if(
+            t_namespace
+            findSymbol(t_name ?namespace t_namespace)
+            stringToSymbol(t_name)
+        )
+        when(
+            !t_symbol
+            && (t_namespace == nil || t_namespace == "IL")
+            t_symbol = stringToSymbol(t_name)
+        )
+        t_symbol
     )
 )
 
@@ -601,33 +651,9 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                     )
                     ("function_help"
                         let((l_help_result t_help_text)
-                            ; 命名空间内缺失的符号不 fallback 到全局同名 API，避免文档串味。
-                            t_symbol = if(
-                                t_namespace
-                                findSymbol(t_name ?namespace t_namespace)
-                                stringToSymbol(t_name)
-                            )
-                            ; IL/全局作用域下允许按名字构造符号，供尚未进入符号表的标准 API 查文档。
-                            when(
-                                and(
-                                    !t_symbol
-                                    or(t_namespace == nil t_namespace == "IL")
-                                )
-                                t_symbol = stringToSymbol(t_name)
-                            )
+                            t_symbol = _FunctionSymbol(t_name t_namespace)
                             when(t_symbol
-                                unless(fboundp('help)
-                                    ; help 是 nlambda；预热独立捕获并丢弃首次 cdsFinder 冷启动提示。
-                                    errset(
-                                        ycWith(w ycIO::ToString()
-                                            let((poport)
-                                                poport = w->port()
-                                                funcall('help 'help)
-                                            )
-                                        )
-                                        nil
-                                    )
-                                )
+                                _WarmHelp()
                                 l_help_result = errset(
                                     ycWith(w ycIO::ToString()
                                         let((poport)
@@ -649,6 +675,73 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                                 )
                             )
                             g_value = if(stringp(t_help_text) t_help_text "")
+                            b_done = t
+                        )
+                    )
+                    ("function_describe"
+                        let((l_describe_result t_describe_text)
+                            t_symbol = _FunctionSymbol(t_name t_namespace)
+                            when(t_symbol
+                                _WarmHelp()
+                                l_describe_result = errset(
+                                    ycWith(w ycIO::ToString()
+                                        let((poport)
+                                            poport = w->port()
+                                            muffleWarnings(funcall('describe t_symbol))
+                                        )
+                                        t_describe_text = w->text()
+                                    )
+                                    nil
+                                )
+                                unless(l_describe_result
+                                    _SendErr(
+                                        t_request
+                                        "DESCRIBE_UNAVAILABLE"
+                                        "describe is not available in this session"
+                                        "error"
+                                    )
+                                    return(t)
+                                )
+                            )
+                            g_value = if(stringp(t_describe_text) t_describe_text "")
+                            b_done = t
+                        )
+                    )
+                    ("function_arglist"
+                        let((l_arglist_result)
+                            t_symbol = _FunctionSymbol(t_name t_namespace)
+                            unless(t_symbol
+                                _SendErr(
+                                    t_request
+                                    "FUNCTION_NOT_FOUND"
+                                    "function is not defined"
+                                    "error"
+                                )
+                                return(t)
+                            )
+                            l_arglist_result = errset(
+                                muffleWarnings(funcall('arglist t_symbol))
+                                nil
+                            )
+                            unless(l_arglist_result
+                                _SendErr(
+                                    t_request
+                                    "ARGLIST_UNAVAILABLE"
+                                    "arglist is not available in this session"
+                                    "error"
+                                )
+                                return(t)
+                            )
+                            g_value = car(l_arglist_result)
+                            unless(listp(g_value)
+                                _SendErr(
+                                    t_request
+                                    "FUNCTION_NOT_FOUND"
+                                    "function is not defined"
+                                    "error"
+                                )
+                                return(t)
+                            )
                             b_done = t
                         )
                     )

@@ -130,7 +130,8 @@ inst.flush_releases() -> None
 ```
 
 - `inst.namespace` 不是命名空间本身，而是集合：`inst.namespace()` 返回默认 `IL`；`inst.namespace("ycPathLib")`、`.ycPathLib`、`["ycPathLib"]` 返回命名空间作用域。详见 `values.md`。
-- `SkillNamespace.search_functions(prefix="") -> tuple[str, ...]` 在本地 IL 官方函数补全缓存中按前缀查找，不发远端请求；仅默认 `IL` 命名空间支持，其他命名空间抛 `ValueError`。
+- `SkillNamespace.search_functions(pattern="") -> tuple[FunctionCall, ...]` 在本地 IL 官方函数补全缓存中按正则 `re.search` 查找并返回排序去重的函数对象，不发远端请求；空 pattern 匹配全部，需要全匹配时自行写 `^...$`；仅默认 `IL` 命名空间支持，其他命名空间抛 `ValueError`。`FunctionCall.help()` 与 `fn.__doc__` 等价，按需查询并缓存 cdsFinder 文档。
+- `FunctionCall.describe() -> str | None` 捕获 SKILL `describe` 输出并去除首尾空白；`FunctionCall.arglist() -> tuple` 返回参数元组。两者按需查询，详见 `values.md`。
 - `inst.timeout` 是创建 `Instance` 时配置的默认执行超时，默认 `None` 表示不设 deadline。`inst.exec(..., timeout=None)` 继承该值，传正数可单次覆盖；结构化调用与活引用操作同样继承 Instance 超时。`busy()`、`query()`、`exit()` 保留各自的有限控制超时。
 - `ns.func.xxx(...)` 等结构化调用直接返回 SKILL 函数返回值，失败或超时直接抛异常（如 `UncertainError`）。
 - `inst.exec(code)` 仅在没有对应结构化 API 时作为原始 SKILL 兜底；它把 `code` 作为 SKILL 代码执行（默认用 `progn(...)` 包裹），返回 `Result` 包装，不自动抛业务异常，需要时检查 `status`/`error` 或调用 `raise_for_status()`。常规函数、变量、list/table/object 操作应使用 `ns.func` / `ns.var` / 活引用 API，不要用 `exec` 拼接。`queue=False` 时队列忙/CIW 不空闲会立即返回 `busy`。
@@ -191,7 +192,7 @@ result.raise_for_status() -> Result
 
 `ErrorInfo` 字段：`code`、`message`、`repr`、`details`、`request_id`、`retryable`。
 
-`raise_for_status()` 的常见映射：`busy` → `BusyError`；`timeout` → `SkillTimeout`；`uncertain` → `UncertainError`（带 `request_id`）；其余带错误码时按 `skill_connect.errors` 映射，未知时抛 `SkillEvalError`。
+`raise_for_status()` 的常见映射：`busy` → `BusyError`；`timeout` → `SkillTimeout`；`uncertain` → `UncertainError`（带 `request_id`）；其余带错误码时映射到对应异常类型，未知时抛 `SkillEvalError`。
 
 ### `BusyStatus`
 
@@ -221,7 +222,7 @@ job.close() -> None
 
 ## 异常
 
-从 `skill_connect.errors` 导入；统一基类是 `SkillConnectError`，它带 `code`、`message`、`details`、`request_id`、`retryable`。
+全部从 `skill_connect` 顶层导入；统一基类是 `SkillConnectError`，它带 `code`、`message`、`details`、`request_id`、`retryable`。
 
 - 协议/传输：`ProtocolError`、`WireError`、`FrameTooLarge`、`HandshakeError`、`TransportError`、`ConnectionClosed`、`ClientClosed`。
 - 客户端任务：`JobRunning`、`JobClosed`。
@@ -235,12 +236,11 @@ job.close() -> None
 ```python
 from skill_connect import (
     Client, LocalClient, RemoteClient, Instance, Job, JobStatus, Result,
+    SessionInfo, BusyStatus, ErrorInfo,
     NamespaceCollection, SkillNamespace, SkillList, SkillListIter,
-    SkillTable, SkillObject, SkillPlist, DPL, Symbol, RemoteRef,
+    SkillTable, SkillObject, SkillPlist, DPL, FunctionCall, Symbol, RemoteRef,
     Diagnosis, WindowInfo, Screenshot, X11Session, skill_expr,
 )
-
-from skill_connect.result import SessionInfo, BusyStatus
 ```
 
-实际导出列表以 `skill_connect.__all__` 为准；`RemoteRef` 是 `SkillObject` 的旧别名，新代码统一用 `SkillObject`。类型细节见 `values.md`。
+异常类同样从 `skill_connect` 顶层导入。实际导出列表以 `skill_connect.__all__` 为准；`RemoteRef` 是 `SkillObject` 的旧别名，新代码统一用 `SkillObject`。类型细节见 `values.md`。

@@ -216,9 +216,12 @@ assert ns.var.sc_flag == 3
 ns = inst.namespace()
 print("dbCreateRect" in dir(ns.func))   # 仅 IL 官方补全缓存
 print(ns.func.dbCreateRect.__doc__)     # 无文档、函数不存在、实例忙或超时时可能为 None
+print(ns.func.dbCreateRect.describe())  # 捕获 SKILL describe 输出，可能为 None
+print(ns.func.dbCreateRect.arglist())   # tuple[Symbol | str, ...]
 
-# 在本地 IL 官方函数缓存中按前缀查找（不发远端请求）
-print(ns.search_functions("db"))        # tuple[str, ...]
+# 在本地 IL 官方函数缓存中按正则查找（不发远端请求）
+for fn in ns.search_functions("^db.*Rect$"):
+    print(fn, fn.help())                # tuple[FunctionCall, ...]
 
 # 需要搜索缓存之外的函数（用户函数、特殊名字等）时再用 SKILL 侧 listFunctions
 from skill_connect import SkillListIter
@@ -227,8 +230,9 @@ for name in SkillListIter(live_names, page_size=200):
     print(name)
 ```
 
-- `ns.search_functions(prefix)` 只查本地 IL 官方函数补全缓存，不发远端请求；仅默认 `IL` 命名空间可用，其他命名空间抛 `ValueError`。
-- `fn.__doc__` 会按需查询并缓存；用户过程与 `yc*` 函数通常没有 cdsFinder 文档，返回 `None`；不存在的函数名也可能返回 `None`，不能据此判断存在性。
+- `ns.search_functions(pattern)` 只查本地 IL 官方函数补全缓存，按正则 `re.search` 匹配并返回排序去重的 `tuple[FunctionCall, ...]`，不发远端请求；空 pattern 匹配全部，需要全匹配时自行写 `^...$`；仅默认 `IL` 命名空间可用，其他命名空间抛 `ValueError`。
+- `fn.help()` / `fn.__doc__` 会按需查询并缓存；用户过程与 `yc*` 函数通常没有 cdsFinder 文档，返回 `None`；不存在的函数名也可能返回 `None`，不能据此判断存在性。
+- `fn.describe()` 返回捕获的 SKILL `describe` 文本，无输出为 `None`；`fn.arglist()` 返回参数元组，内置函数是类型模板，用户过程是定义中的参数名与 argstring，函数不存在抛 `FunctionNotFound`。
 - 不要仅凭 `dir()` / `search_functions()` 判断函数是否存在或可调用，它们只是 IL 官方补全列表。
 - 需要完整搜索时用 `ns.func.listFunctions(...)`；返回值是活引用，大结果集用 `SkillListIter(..., page_size=N)` 或 `to_list()`，不要一次性无界物化。
 
@@ -268,8 +272,7 @@ AI 通过同步工具调用执行 SKILL 时，单次调用若一直阻塞，LLM 
 第一次工具调用，发起操作并在超时后输出 `request_id`：
 
 ```python
-from skill_connect import Client
-from skill_connect.errors import UncertainError
+from skill_connect import Client, UncertainError
 
 with Client.from_config() as client:
     session = client.sessions[0]

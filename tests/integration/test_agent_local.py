@@ -6,7 +6,7 @@ import pytest
 
 from skill_connect.client import Client
 from skill_connect.errors import SessionGone, SkillConnectError, SkillEvalError, SkillTimeout
-from skill_connect.values import SkillList, SkillListIter, SkillTable
+from skill_connect.values import SkillList, SkillListIter, SkillTable, Symbol
 
 
 def test_exec_roundtrip_over_local_transport(stack) -> None:
@@ -188,9 +188,15 @@ def test_search_functions_uses_cached_official_functions(stack) -> None:
         inst = client.instance("ABCD2345")
         namespace = inst.namespace()
 
-        assert namespace.search_functions("db") == ("dbCreateRect",)
-        assert namespace.search_functions() == ("dbCreateRect", "geOpen")
+        assert namespace.search_functions("db") == (namespace.func.dbCreateRect,)
+        assert namespace.search_functions("Create") == (namespace.func.dbCreateRect,)
+        assert namespace.search_functions("^db.*Rect$") == (namespace.func.dbCreateRect,)
+        assert namespace.search_functions() == (
+            namespace.func.dbCreateRect,
+            namespace.func.geOpen,
+        )
         assert namespace.search_functions("missing") == ()
+        assert namespace.search_functions("dbCreateRect")[0] is namespace.func.dbCreateRect
         assert sum('"op":"official_functions"' in line for line in ciw.lines) == 1
 
         with pytest.raises(ValueError):
@@ -219,7 +225,7 @@ def test_lazy_init_defers_until_completion(stack) -> None:
         assert "dbCreateRect" in function_dir
         assert "Bad?" not in function_dir
         assert "_hidden" not in function_dir
-        assert inst.namespace().search_functions("db") == ("dbCreateRect",)
+        assert inst.namespace().search_functions("db") == (inst.namespace().func.dbCreateRect,)
         assert inst._official_functions == ("dbCreateRect",)
         assert sum('"op":"official_functions"' in line for line in ciw.lines) == 1
     finally:
@@ -270,6 +276,7 @@ def test_function_doc_roundtrip_and_cache(stack) -> None:
     try:
         inst = client.instance("ABCD2345")
         call = inst.namespace().func.dbCreateRect
+        assert call.help() == "Draws a rectangle."
         assert call.__doc__ == "Draws a rectangle."
         assert inst.namespace().func["dbCreateRect"] is call
         assert call.__doc__ == "Draws a rectangle."
@@ -279,6 +286,39 @@ def test_function_doc_roundtrip_and_cache(stack) -> None:
         assert request["op"] == "function_help"
         assert request["name"] == "dbCreateRect"
         assert request["namespace"] == "IL"
+    finally:
+        client.close()
+
+
+def test_function_describe_and_arglist_roundtrip(stack) -> None:
+    agent, ciw = stack
+    ciw.describe_docs["dbCreateRect"] = (
+        "Symbol dbCreateRect has a function definition.\n"
+        'Its argument list is (g_general g_general "gg")\n'
+    )
+    ciw.arglists["dbCreateRect"] = [Symbol("t_string"), Symbol("S_stringSymbol"), "tS"]
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        call = inst.namespace().func.dbCreateRect
+
+        assert call.describe() == (
+            "Symbol dbCreateRect has a function definition.\n"
+            'Its argument list is (g_general g_general "gg")'
+        )
+        arglist_result = call.arglist()
+        assert arglist_result == (Symbol("t_string"), Symbol("S_stringSymbol"), "tS")
+        assert isinstance(arglist_result, tuple)
+
+        describe_request = ciw.describe_requests[0]
+        assert describe_request["op"] == "function_describe"
+        assert describe_request["name"] == "dbCreateRect"
+        assert describe_request["namespace"] == "IL"
+
+        arglist_request = ciw.arglist_requests[0]
+        assert arglist_request["op"] == "function_arglist"
+        assert arglist_request["name"] == "dbCreateRect"
+        assert arglist_request["namespace"] == "IL"
     finally:
         client.close()
 

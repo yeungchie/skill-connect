@@ -19,6 +19,33 @@ def test_lazy_export_is_cached_after_first_access() -> None:
     assert vars(skill_connect)["Symbol"] is value
 
 
+def test_function_call_is_exported_from_package_and_values() -> None:
+    from skill_connect.values import FunctionCall as ValuesFunctionCall
+
+    assert skill_connect.FunctionCall is ValuesFunctionCall
+
+
+def test_result_types_and_errors_are_exported_from_package() -> None:
+    import skill_connect.errors as errors
+    import skill_connect.result as result
+
+    error_names = [
+        name
+        for name, value in vars(errors).items()
+        if isinstance(value, type)
+        and issubclass(value, Exception)
+        and value.__module__ == errors.__name__
+    ]
+    assert error_names
+    for name in error_names:
+        assert name in skill_connect.__all__
+        assert getattr(skill_connect, name) is getattr(errors, name)
+
+    for name in ("ErrorInfo", "SessionInfo", "BusyStatus", "Result"):
+        assert name in skill_connect.__all__
+        assert getattr(skill_connect, name) is getattr(result, name)
+
+
 def test_unknown_attribute_raises() -> None:
     with pytest.raises(AttributeError):
         _ = skill_connect.NoSuchExport

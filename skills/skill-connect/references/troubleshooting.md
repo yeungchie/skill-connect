@@ -21,7 +21,7 @@
 | `query()` 返回 `RECEIPT_NOT_FOUND` | 回执不存在或已过期（约 10 分钟、100 条上限） | 结果无法再确认；向用户报告，不要重发有副作用的请求 |
 | `UnboundVariable` | SKILL 变量未绑定 | 先用 `_is_bound` / `_get` 检查；必要时初始化变量 |
 | `NamespaceNotFound` | 命名空间不存在 | 核对大小写与命名空间名；检查服务端是否加载了对应库 |
-| `FunctionNotFound` / `AttributeNotFound` / `MethodNotFound` | 名称/大小写错误或对象没有该成员 | 用 `ns.search_functions()` 核对 IL 官方函数名，读 `__doc__` 确认签名；用 `obj.__skill__.has()` 检查 `->` 属性；确认 SKILL 侧名称 |
+| `FunctionNotFound` / `AttributeNotFound` / `MethodNotFound` | 名称/大小写错误或对象没有该成员 | 用 `ns.search_functions()` 核对 IL 官方函数名，用 `fn.help()` / `fn.__doc__` / `fn.describe()` / `fn.arglist()` 确认签名；用 `obj.__skill__.has()` 检查 `->` 属性；确认 SKILL 侧名称 |
 | `RefInvalid` / `RefExpired` | 活引用所属会话已失效或引用已过期 | 重新从实例读取并获取新引用；旧引用不能跨会话使用 |
 | `ListIndexError` / `ListValueError` / `ListTargetInvalid` | 索引越界、原地操作把非空链表变成空表，或宿主槽位失效 | 检查索引；清空改用 `slot = []`；重新获取活引用 |
 | `TableKeyNotConvertible` | `_to_dict()` 遇到不可哈希或冲突的 key | 改用 `_items()` / `_to_entries()` 逐项处理 |
@@ -54,7 +54,7 @@
 ## 已知限制
 
 - X11 只提供侧路只读 `diagnose()` / `screenshot()` 与显式单步 `close_window()` / `key()` / `click()`；没有自动恢复、图像识别、语义按钮或自动重试。CIW 被模态对话框/死锁堵住时不要假设进程已死或强制 `exit()`；按 `recipes.md` 的独立优先级闭环处理：查看优先 `diagnose()`、按需才 `screenshot()`；操作优先 `close_window()`、其次 `key()`、最后 `click()`；长请求用 `inst.query(request_id)` 取回迟到回执。
-- 没有变量成员枚举，也没有所有命名空间的函数枚举；`ns.search_functions(prefix)` 与 `dir(ns.func)` 只覆盖本地 IL 官方函数补全缓存且不发远端请求。缓存外需要完整搜索时用 `ns.func.listFunctions("prefix")` 并配合 `SkillListIter(..., page_size=N)` 或 `to_list()`；查签名用 `fn.__doc__`（返回 `None` 也可能表示函数不存在）。不要用 `exec` 拼接这些已有 API。
+- 没有变量成员枚举，也没有所有命名空间的函数枚举；`ns.search_functions(pattern)` 与 `dir(ns.func)` 只覆盖本地 IL 官方函数补全缓存且不发远端请求。缓存外需要完整搜索时用 `ns.func.listFunctions("prefix")` 并配合 `SkillListIter(..., page_size=N)` 或 `to_list()`；查签名用 `fn.help()` / `fn.__doc__`（返回 `None` 也可能表示函数不存在）。不要用 `exec` 拼接这些已有 API。
 - 同一 `Instance` 的公开请求串行；没有按 `request_id` 阻塞等待或取消已投递请求的能力，也没有流式输出 API。`client.submit()` 的 `Job` 只管理当前进程内的后台调用，不能取消任务。
 - `x11.keys()` 只列当前 keymap 的基础层键名；`x11.key()` 不支持 Shift 和组合键。需要其他键名时先 `x11.keys()` 确认当前 Agent display 的可用集合。
 - 远程 `Client` 同时最多一个活跃实例；本地 `Client` 可多实例。需要多个远程实例时使用多个 Client。

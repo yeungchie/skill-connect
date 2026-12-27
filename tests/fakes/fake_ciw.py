@@ -33,6 +33,10 @@ class FakeCiw:
         self.xfers: dict[str, dict[str, Any]] = {}
         self.help_docs: dict[str, str] = {}
         self.help_requests: list[dict[str, Any]] = []
+        self.describe_docs: dict[str, str] = {}
+        self.describe_requests: list[dict[str, Any]] = []
+        self.arglists: dict[str, list[Any]] = {}
+        self.arglist_requests: list[dict[str, Any]] = []
         self.official_functions: list[str] = []
         self.exec_deadlines: list[str] = []
         self.op_deadlines: list[str] = []
@@ -208,6 +212,28 @@ class FakeCiw:
             body = {
                 "status": "ok",
                 "value": to_wire(self.help_docs.get(key, "")),
+            }
+            self._send(f"RES_DATA {request_id} {json.dumps(body)}")
+            return
+        if op == "function_describe":
+            self.describe_requests.append(payload)
+            name = str(payload.get("name", ""))
+            namespace = str(payload.get("namespace") or "")
+            key = f"{namespace}::{name}" if namespace and namespace != "IL" else name
+            body = {
+                "status": "ok",
+                "value": to_wire(self.describe_docs.get(key, "")),
+            }
+            self._send(f"RES_DATA {request_id} {json.dumps(body)}")
+            return
+        if op == "function_arglist":
+            self.arglist_requests.append(payload)
+            name = str(payload.get("name", ""))
+            namespace = str(payload.get("namespace") or "")
+            key = f"{namespace}::{name}" if namespace and namespace != "IL" else name
+            body = {
+                "status": "ok",
+                "value": to_wire(self.arglists.get(key, [])),
             }
             self._send(f"RES_DATA {request_id} {json.dumps(body)}")
             return

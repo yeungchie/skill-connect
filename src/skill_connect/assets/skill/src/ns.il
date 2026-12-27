@@ -147,6 +147,8 @@ addToNamespace("ycSkillConnect"
         _ArgsAppend
         _Apply
         _Field
+        _WarmHelp
+        _FunctionSymbol
         _ycSkillConnectObj
         _ycSkillConnectArgs
         _ycSkillConnectArgsTail

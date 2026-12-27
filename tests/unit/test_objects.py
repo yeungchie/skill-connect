@@ -1,4 +1,5 @@
 import inspect
+import re
 
 import pytest
 
@@ -16,6 +17,7 @@ from skill_connect.errors import (
 from skill_connect.values import (
     BoundSymbol,
     DPLAccessor,
+    FunctionCall,
     FunctionNamespace,
     NamespaceCollection,
     PlistNamespace,
@@ -53,6 +55,8 @@ class FakeInstance:
         self.fail_printself = False
         self.printself_value = "fake printself"
         self.help_docs: dict[str, str] = {}
+        self.describe_docs: dict[str, str] = {}
+        self.arglists: dict[str, object] = {}
         self.help_errors: list[Exception | None] = []
 
     def _op(self, op: str, **kwargs):
@@ -84,6 +88,20 @@ class FakeInstance:
                 else kwargs["name"]
             )
             return self.help_docs.get(key, "")
+        if op == "function_describe":
+            key = (
+                f"{namespace}::{kwargs['name']}"
+                if namespace and namespace != "IL"
+                else kwargs["name"]
+            )
+            return self.describe_docs.get(key, "")
+        if op == "function_arglist":
+            key = (
+                f"{namespace}::{kwargs['name']}"
+                if namespace and namespace != "IL"
+                else kwargs["name"]
+            )
+            return self.arglists.get(key, [])
         if op == "call_func":
             if kwargs["name"] == "printself":
                 if self.fail_printself:
@@ -456,6 +474,7 @@ def test_function_doc_fetches_and_caches_remote_help() -> None:
     functions = FunctionNamespace(instance)
 
     call = functions.dbCreateRect
+    assert call.help() == "Draws a rectangle."
     assert call.__doc__ == "Draws a rectangle."
     assert call.__doc__ == "Draws a rectangle."
     assert inspect.getdoc(call) == "Draws a rectangle."
@@ -473,6 +492,7 @@ def test_function_doc_caches_confirmed_missing_docs() -> None:
     functions = FunctionNamespace(instance)
 
     assert functions.blank.__doc__ is None
+    assert functions.blank.help() is None
     assert functions.blank.__doc__ is None
     assert functions.missing.__doc__ is None
     assert functions.missing.__doc__ is None
@@ -490,6 +510,79 @@ def test_function_doc_retries_after_busy_or_timeout() -> None:
     assert call.__doc__ == "Available later"
     assert call.__doc__ == "Available later"
     assert sum(1 for op, _ in instance.calls if op == "function_help") == 3
+
+
+def test_function_describe_and_arglist() -> None:
+    instance = FakeInstance()
+    instance.describe_docs["dbCreateRect"] = (
+        "  Symbol dbCreateRect has a function definition.\n"
+        'Its argument list is (g_general g_general "gg")\n'
+    )
+    instance.arglists["dbCreateRect"] = [
+        Symbol("t_string"),
+        Symbol("S_stringSymbol"),
+        "tS",
+    ]
+    functions = FunctionNamespace(instance)
+
+    call = functions.dbCreateRect
+    assert call.describe() == (
+        "Symbol dbCreateRect has a function definition.\n"
+        'Its argument list is (g_general g_general "gg")'
+    )
+    arglist_result = call.arglist()
+    assert arglist_result == (Symbol("t_string"), Symbol("S_stringSymbol"), "tS")
+    assert isinstance(arglist_result, tuple)
+    assert functions.blank.describe() is None
+    assert functions.blank.arglist() == ()
+
+    describe_calls = [
+        (op, kwargs)
+        for op, kwargs in instance.calls
+        if op == "function_describe" and kwargs["name"] == "dbCreateRect"
+    ]
+    assert len(describe_calls) == 1
+    assert describe_calls[0][1] == {
+        "name": "dbCreateRect",
+        "namespace": "IL",
+        "queue": False,
+        "timeout": 10.0,
+    }
+    arglist_calls = [
+        (op, kwargs)
+        for op, kwargs in instance.calls
+        if op == "function_arglist" and kwargs["name"] == "dbCreateRect"
+    ]
+    assert len(arglist_calls) == 1
+    assert arglist_calls[0][1] == {
+        "name": "dbCreateRect",
+        "namespace": "IL",
+        "queue": False,
+        "timeout": 10.0,
+    }
+
+
+def test_function_describe_and_arglist_use_explicit_namespace() -> None:
+    instance = FakeInstance()
+    instance.describe_docs["ycGeom::Point"] = "Symbol ycGeom::Point has a function definition.\n"
+    instance.arglists["ycGeom::Point"] = [Symbol("x"), Symbol("y"), "gg"]
+    call = FunctionNamespace(instance, "ycGeom").Point
+
+    assert call.describe() == "Symbol ycGeom::Point has a function definition."
+    assert call.arglist() == (Symbol("x"), Symbol("y"), "gg")
+    for op in ("function_describe", "function_arglist"):
+        assert any(
+            called_op == op and kwargs["namespace"] == "ycGeom"
+            for called_op, kwargs in instance.calls
+        )
+
+
+def test_function_arglist_rejects_invalid_server_result() -> None:
+    instance = FakeInstance()
+    instance.arglists["broken"] = Symbol("unknown")
+
+    with pytest.raises(ProtocolError, match="argument list"):
+        FunctionNamespace(instance).broken.arglist()
 
 
 @pytest.mark.parametrize(
@@ -551,11 +644,21 @@ def test_skill_namespace_search_functions_uses_local_cache() -> None:
     )
     namespace = SkillNamespace(instance, "IL")
 
-    assert namespace.search_functions("db") == ("dbCreateEllipse", "dbCreateRect")
+    found = namespace.search_functions("db")
+    assert isinstance(found, tuple)
+    assert all(isinstance(call, FunctionCall) for call in found)
+    assert found == (namespace.func.dbCreateEllipse, namespace.func.dbCreateRect)
+    assert namespace.search_functions("Rect") == (namespace.func.dbCreateRect,)
+    assert namespace.search_functions("^db") == (
+        namespace.func.dbCreateEllipse,
+        namespace.func.dbCreateRect,
+    )
+    assert namespace.search_functions("Rect$") == (namespace.func.dbCreateRect,)
+    assert namespace.search_functions("^ge.*Open$") == (namespace.func.geOpen,)
     assert namespace.search_functions() == (
-        "dbCreateEllipse",
-        "dbCreateRect",
-        "geOpen",
+        namespace.func.dbCreateEllipse,
+        namespace.func.dbCreateRect,
+        namespace.func.geOpen,
     )
     assert namespace.search_functions("missing") == ()
     assert instance.calls == []
@@ -564,6 +667,9 @@ def test_skill_namespace_search_functions_uses_local_cache() -> None:
         SkillNamespace(instance, "ycGeom").search_functions("db")
     with pytest.raises(TypeError):
         namespace.search_functions(123)
+    with pytest.raises(re.error):
+        namespace.search_functions("[")
+    assert instance.calls == []
 
 
 def test_namespace_proxy_function_variable_and_plist() -> None:

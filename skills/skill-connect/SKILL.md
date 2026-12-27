@@ -9,6 +9,7 @@ description: 通过 skill-connect 的 Python API 操作运行中的 Cadence Virt
 
 ## 核心模型
 
+- 所有公开的客户端、值类型、结果类型与异常都从 `skill_connect` 顶层导入（如 `from skill_connect import Client, UncertainError`）；不需要记住内部子模块路径。
 - `Client` 是连接入口，`Instance` 对应一个运行中的 Virtuoso CIW。同一 CIW 串行执行 SKILL 请求；执行默认不设超时，需要时限时在创建 `Instance` 时传 `timeout`（包含排队时间的端到端秒数），`inst.exec(..., timeout=...)` 可单次覆盖。`busy()` / `query()` / `exit()` 等控制操作保留各自的有限超时。
 - 调用链为 Python → 本地 socket 或 SSH/Bridge → Agent → CIW。`SkillList`、`SkillTable`、`SkillObject` 等是留在 CIW 的活引用，客户端只保存代理。
 - **首选原则**：常规操作一律通过 `ns.func` / `ns.var` / 活引用 / 专用方法等结构化 API 完成；`inst.exec()` 只是在没有对应结构化 API 时的最后兜底，绝不能为了调用已有函数或读写变量去拼接 SKILL 字符串。循环、条件和局部逻辑写在 Python 侧。
@@ -52,7 +53,7 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 | 查连接与实例 | `client.check_connection()`、`client.sessions`、`session.instance()`、`client.instance(code, label=...)`、`client.active_instances` | 扫描 runtime 目录或日志、发空请求探测 |
 | 选命名空间 | `inst.namespace()` 是默认 `IL`；`inst.namespace("ycPathLib")`、`inst.namespace.ycPathLib`、`inst.namespace["ycPathLib"]` 等价；`ns.func` / `ns.var` 是 `.function` / `.variable` 的短别名 | 在已绑定命名空间里写 `ns.func["ycPathLib::Path"]`，或嵌套命名空间 |
 | 调用 SKILL 函数 | `ns.func.name(...)` 或 `ns.func["name"](...)`；同一命名空间的函数对象会复用；SKILL `alias` 定义的名字也可直接调用 | 拼 `inst.exec("name(...)")` 字符串 |
-| 发现函数 / 查文档 | `ns.search_functions("prefix")` 在本地 IL 官方缓存中按前缀查找（无远端请求）；`fn.__doc__` 按需查询并缓存；`dir(ns.func)` 列出同一缓存；缓存外再用 `ns.func.listFunctions("prefix")` + `SkillListIter(..., page_size=N)` 搜索 | 把 `dir()` / `search_functions()` 当作全部函数范围；一次性无界物化 `list(listFunctions(...))`；编造未确认的函数名或签名；用 `exec` 拼 `listFunctions`/`help` |
+| 发现函数 / 查文档 | `ns.search_functions(pattern="")` 在本地 IL 官方缓存中按正则 `re.search` 查找并返回 `tuple[FunctionCall, ...]`（无远端请求；空 pattern 匹配全部，全匹配自行写 `^...$`）；`fn.help()` / `fn.__doc__` 按需查询并缓存；`fn.describe()` 捕获 SKILL `describe` 输出；`fn.arglist()` 返回参数元组；`dir(ns.func)` 列出同一缓存；缓存外再用 `ns.func.listFunctions("prefix")` + `SkillListIter(..., page_size=N)` 搜索 | 把 `dir()` / `search_functions()` 当作全部函数范围；一次性无界物化 `list(listFunctions(...))`；编造未确认的函数名或签名；用 `exec` 拼 `listFunctions`/`help`/`describe`/`arglist` |
 | 读写变量 | `ns.var.x`、`ns.var["_x"]`、`ns.var.x = ...`、`del ns.var.x`；`_is_bound(name)` / `_get(name, default)` | 用 `exec("x = ...")` 代替变量访问器 |
 | 操作 list | `SkillList` 的索引/切片/方法；大列表迭代用 `SkillListIter(items, page_size=N)`，需要完整原生快照用 `to_list()`（嵌套也转原生用 `to_list(deep=True)`） | 用 `exec("nth ...")` 逐个拼索引；一次性物化超大列表 |
 | 操作 table | `tb[key]`、`tb.symbol_key`、`tb[key] = ...`、`del tb[key]`、`key in tb`；辅助接口 `_get` / `_keys` / `_values` / `_items` / `_to_entries` / `_to_dict` / `_refresh` / `_release_now` | 用 `exec("assoc ...")`；混用 `tb.a` 与 `tb["a"]` |
@@ -70,7 +71,7 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 
 ## Result、忙闲与错误处理
 
-- `ns.func.xxx(...)`、`ns.var.x` 等结构化调用直接返回 SKILL 返回值；失败或超时直接抛异常（如 `UncertainError`），统一从 `skill_connect.errors` 捕获。
+- `ns.func.xxx(...)`、`ns.var.x` 等结构化调用直接返回 SKILL 返回值；失败或超时直接抛异常（如 `UncertainError`），统一从 `skill_connect` 导入并捕获。
 - `inst.exec(code)` 返回 `Result` 包装，不会自动抛业务异常。先看 `result.ok` 或 `status`：`ok` / `error` / `busy` / `timeout` / `uncertain` / `rejected`；需要异常时调用 `result.raise_for_status()`。
   - 关键字段：`value`、`error`（`code`、`message`、`details`、`retryable`）、`request_id`、`executed`、`retryable`、耗时字段、`chunked`。
 - 执行超时按 `Instance` 配置：`session.instance(timeout=...)`、`client.instance(..., timeout=...)`、`client.headless(..., timeout=...)`；默认不限制。`inst.exec(..., timeout=...)` 可单次覆盖。`timeout` 包含排队时间；`queue=True`（默认）等待队列，`queue=False` 在队列非空或 CIW 不空闲时快速返回 `busy`。Agent 队列有容量上限。

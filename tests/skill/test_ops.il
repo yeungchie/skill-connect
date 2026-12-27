@@ -608,6 +608,151 @@ let((g_send g_target_ref)
             )
         )
 
+        ; function_describe：返回捕获的描述文本；首次调用不得混入 cdsFinder 提示；
+        ; 缺失符号返回空串，命名空间内缺失不能回退到同名全局 API。
+        let((g_response g_value)
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_describe\",\"name\":\"append\",\"namespace\":\"IL\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            when(funcall(g_reply_code g_response)
+                error("ops: function_describe builtin failed")
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(
+                stringp(g_value)
+                && pcreMatchp("Symbol append has a function definition\\." g_value)
+                && pcreMatchp(
+                    "Its argument list is \\(g_general g_general \"gg\"\\)"
+                    g_value
+                )
+                error("ops: function_describe builtin must return captured description")
+            )
+            when(
+                pcreMatchp("Loading skillDev\\.cxt" g_value)
+                error("ops: function_describe must not include the cdsFinder warmup banner")
+            )
+
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_describe\",\"name\":\"_OpsHelpProbe\",\"namespace\":\"IL\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            when(funcall(g_reply_code g_response)
+                error("ops: function_describe user failed")
+            )
+            unless(
+                pcreMatchp(
+                    "Symbol _OpsHelpProbe has a function definition\\."
+                    funcall(g_reply_value g_response)
+                )
+                error("ops: function_describe user must return captured description")
+            )
+
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_describe\",\"name\":\"_OpsNoSuchProbe\",\"namespace\":\"IL\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            when(funcall(g_reply_code g_response)
+                error("ops: function_describe missing failed")
+            )
+            unless(funcall(g_reply_value g_response) == ""
+                error("ops: function_describe missing must return empty text")
+            )
+
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_describe\",\"name\":\"Start\",\"namespace\":\"ycSkillConnect\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            when(funcall(g_reply_code g_response)
+                error("ops: function_describe namespace failed")
+            )
+            unless(
+                pcreMatchp(
+                    "Symbol ycSkillConnect::Start has a function definition\\."
+                    funcall(g_reply_value g_response)
+                )
+                error("ops: function_describe namespace function must be described")
+            )
+
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_describe\",\"name\":\"append\",\"namespace\":\"ycSkillConnect\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            when(funcall(g_reply_code g_response)
+                error("ops: function_describe namespace missing failed")
+            )
+            unless(funcall(g_reply_value g_response) == ""
+                error("ops: function_describe must not fall back to global API")
+            )
+
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_describe\",\"name\":\"append\",\"namespace\":\"ycNoSuchMetaNs\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(funcall(g_reply_code g_response) == "NAMESPACE_NOT_FOUND"
+                error(
+                    "ops: function_describe missing namespace must report NAMESPACE_NOT_FOUND"
+                )
+            )
+        )
+
+        ; function_arglist：返回值列表走强制值传输；缺失函数报 FUNCTION_NOT_FOUND；
+        ; 命名空间内缺失的符号不能回退到全局同名 API。
+        let((g_orig g_response)
+            g_orig = getd('ycSkillConnect::_SendLine)
+            unwindProtect(
+                progn(
+                    putd(
+                        'ycSkillConnect::_SendLine
+                        lambda((t_line "t")
+                            when(pcreMatchp("^XFER_BEGIN r_arg " t_line) _OpsLast = t_line)
+                            t
+                        )
+                    )
+                    _OpsLast = nil
+                    ycSkillConnect::_Op(
+                        "r_arg"
+                        "2147483647"
+                        "{\"session\":\"s_ops\",\"op\":\"function_arglist\",\"name\":\"rexMatchp\",\"namespace\":\"IL\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    )
+                    unless(
+                        _OpsLast
+                        && pcreMatchp("^XFER_BEGIN r_arg [^ ]+ list 3$" _OpsLast)
+                        error(
+                            "ops: function_arglist builtin must transfer a three-item value list"
+                        )
+                    )
+                )
+                putd('ycSkillConnect::_SendLine g_orig)
+            )
+
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_arglist\",\"name\":\"append\",\"namespace\":\"ycSkillConnect\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(funcall(g_reply_code g_response) == "FUNCTION_NOT_FOUND"
+                error("ops: function_arglist must not fall back to global API")
+            )
+
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_arglist\",\"name\":\"_OpsNoSuchArgProbe\",\"namespace\":\"IL\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(funcall(g_reply_code g_response) == "FUNCTION_NOT_FOUND"
+                error("ops: function_arglist missing IL function must report FUNCTION_NOT_FOUND")
+            )
+
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"function_arglist\",\"name\":\"append\",\"namespace\":\"ycNoSuchMetaNs\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(funcall(g_reply_code g_response) == "NAMESPACE_NOT_FOUND"
+                error(
+                    "ops: function_arglist missing namespace must report NAMESPACE_NOT_FOUND"
+                )
+            )
+        )
+
         ; official_functions 不携带 ref，不得被引用校验拒绝。
         let((g_orig g_send)
             g_orig = getd('ycSkillConnect::_EnsureOfficialFunctionCache)
