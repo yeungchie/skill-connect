@@ -222,6 +222,4 @@ class SkillTable:
             return "SkillTable(<unavailable>)"
         if not isinstance(text, str):
             return "SkillTable(<unavailable>)"
-        if text == "nil":
-            return "SkillTable()"
         return f"SkillTable({text})"

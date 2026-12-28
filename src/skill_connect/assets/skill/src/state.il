@@ -555,7 +555,7 @@ procedure(_PreviewTableText(g_table n_depth n_items n_strlen "gnnn")  ; -> str
         foreach(t_part car(l_parts)
             t_text = if(t_text == "" t_part strcat(t_text ", " t_part))
         )
-        if(l_parts strcat("{" t_text "}") "nil")
+        strcat("{" t_text "}")
     )
 )
 
