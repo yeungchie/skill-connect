@@ -474,6 +474,51 @@ let((g_send g_target_ref)
             )
         )
 
+        ; repr 预览：函数名开头的列表必须保持列表字面量，嵌套层也不能被 `%A` 美化成调用形式。
+        let((l_list g_ref g_response g_value)
+            l_list = list(list('getVersion) list('getVersion 'foo) list('plus 1 2))
+            g_ref = ycSkillConnect::_Field(
+                ycSkillConnect::_JsonDecode(
+                    ycSkillConnect::_NewListRef(l_list "s_ops")
+                )
+                "$ref"
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"preview\",\"ref\":\"%s\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_ref
+                )
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(g_value == "((getVersion) (getVersion foo) (plus 1 2))"
+                error("ops: preview must keep nested list literal")
+            )
+        )
+
+        ; repr 预览：table 的符号键/值对同样按列表字面量输出。
+        let((l_table g_ref g_response g_value)
+            l_table = makeTable("ops-preview-sym" nil)
+            l_table['getVersion] = 1
+            g_ref = ycSkillConnect::_Field(
+                ycSkillConnect::_JsonDecode(
+                    ycSkillConnect::_NewRef(l_table "s_ops")
+                )
+                "$ref"
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"preview\",\"ref\":\"%s\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_ref
+                )
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(g_value == "((getVersion 1))"
+                error("ops: preview must keep table key list literal")
+            )
+        )
+
         ; 缺失 key 按 table 默认值参与列表位置解析；默认 nil 即空列表，
         ; 读取长度应为 0，写入时应创建该 key。
         let((l_table g_table_ref g_missing g_response)

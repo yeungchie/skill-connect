@@ -488,53 +488,39 @@ procedure(_NewListRef(g_value t_session "gt")  ; -> str
 )
 
 
-procedure(_PreviewValue(g_value n_depth n_items n_strlen "gnnn")  ; -> any
-    ; 构造有界副本，供 `%A` 生成 repr 文本。
+procedure(_PreviewListText(g_list n_depth n_items n_strlen "lnnn")  ; -> str
+    ; 逐元素构造列表字面量文本；整表交给 `%A` 会把函数名开头的列表美化成调用形式。
     ;
     ; **参数**
-    ;   g_value  (any) - 原始值
-    ;   n_depth  (int) - 剩余可展开层数
-    ;   n_items  (int) - 每层最多保留的元素数
-    ;   n_strlen (int) - 字符串最多保留的码点数
+    ;   g_list   (list) - 目标列表
+    ;   n_depth  (int)  - 剩余可展开层数
+    ;   n_items  (int)  - 每层最多保留的元素数
+    ;   n_strlen (int)  - 字符串最多保留的码点数
     ;
     ; **返回**
-    ;   (any) - 截断后的副本
-    cond(
-        (listp(g_value)
-            if(n_depth <= 0
-                '...
-                let((l_out n_count)
-                    n_count = 0
-                    while(g_value && n_count < n_items
-                        l_out = tconc(
-                            l_out
-                            _PreviewValue(car(g_value) n_depth - 1 n_items n_strlen)
-                        )
-                        g_value = cdr(g_value)
-                        n_count++
-                    )
-                    when(g_value l_out = tconc(l_out '...))
-                    car(l_out)
-                )
+    ;   (str) - 形如 `(1 2 (3 4) ...)` 的字面量文本
+    let((l_parts n_count t_text)
+        n_count = 0
+        while(g_list && n_count < n_items
+            l_parts = tconc(
+                l_parts
+                _PreviewTextValue(car(g_list) n_depth - 1 n_items n_strlen)
             )
+            g_list = cdr(g_list)
+            n_count++
         )
-        (stringp(g_value)
-            if(
-                n_strlen > 0 && length(g_value) > n_strlen
-                let((t_head)
-                    t_head = ycUtf8::Slice(g_value 1 n_strlen)
-                    if(t_head strcat(t_head "...") g_value)
-                )
-                g_value
-            )
+        when(g_list l_parts = tconc(l_parts "..."))
+        t_text = ""
+        foreach(t_part car(l_parts)
+            t_text = if(t_text == "" t_part strcat(t_text " " t_part))
         )
-        (t g_value)
+        strcat("(" t_text ")")
     )
 )
 
 
 procedure(_PreviewTableText(g_table n_depth n_items n_strlen "gnnn")  ; -> str
-    ; 生成 table 前 n_items 个键值对的 `%A` 文本，超出部分用 `...` 占位。
+    ; 生成 table 前 n_items 个键值对的字面量文本，超出部分用 `...` 占位。
     ;
     ; table 的 printself 只有 `table:name`，因此必须自己遍历键值。
     ; **参数**
@@ -545,26 +531,65 @@ procedure(_PreviewTableText(g_table n_depth n_items n_strlen "gnnn")  ; -> str
     ;
     ; **返回**
     ;   (str) - 形如 `((a 1) (b 2) ...)` 的字面量文本
-    let((l_pairs n_count g_value)
+    let((l_parts n_count g_value t_text)
         n_count = 0
         prog(nil
             foreach(g_key g_table
                 when(n_count >= n_items
-                    l_pairs = tconc(l_pairs '...)
+                    l_parts = tconc(l_parts "...")
                     return(t)
                 )
                 g_value = g_table[g_key]
-                l_pairs = tconc(
-                    l_pairs
-                    list(
-                        _PreviewValue(g_key n_depth - 1 n_items n_strlen)
-                        _PreviewValue(g_value n_depth - 1 n_items n_strlen)
+                l_parts = tconc(
+                    l_parts
+                    lsprintf(
+                        "(%s %s)"
+                        _PreviewTextValue(g_key n_depth - 1 n_items n_strlen)
+                        _PreviewTextValue(g_value n_depth - 1 n_items n_strlen)
                     )
                 )
                 n_count++
             )
         )
-        lsprintf("%A" car(l_pairs))
+        t_text = ""
+        foreach(t_part car(l_parts)
+            t_text = if(t_text == "" t_part strcat(t_text " " t_part))
+        )
+        if(l_parts strcat("(" t_text ")") "nil")
+    )
+)
+
+
+procedure(_PreviewTextValue(g_value n_depth n_items n_strlen "gnnn")  ; -> str
+    ; 递归生成单个值的 SKILL 字面量文本。
+    ;
+    ; **参数**
+    ;   g_value  (any) - 原始值
+    ;   n_depth  (int) - 剩余可展开层数
+    ;   n_items  (int) - 每层最多保留的元素数
+    ;   n_strlen (int) - 字符串最多保留的码点数
+    ;
+    ; **返回**
+    ;   (str) - 截断后的字面量文本
+    cond(
+        (null(g_value) "nil")
+        (listp(g_value)
+            if(n_depth <= 0
+                "..."
+                _PreviewListText(g_value n_depth n_items n_strlen)
+            )
+        )
+        (stringp(g_value)
+            if(
+                n_strlen > 0 && length(g_value) > n_strlen
+                let((t_head)
+                    t_head = ycUtf8::Slice(g_value 1 n_strlen)
+                    lsprintf("%A" if(t_head strcat(t_head "...") g_value))
+                )
+                lsprintf("%A" g_value)
+            )
+        )
+        (t lsprintf("%A" g_value))
     )
 )
 
@@ -579,14 +604,11 @@ procedure(_PreviewText(g_value "g")  ; -> str | nil
     ;   (str|nil) - 字面量文本
     let((l_text t_text)
         cond(
-            (listp(g_value)
-                l_text = errset(lsprintf("%A" _PreviewValue(g_value 2 5 120)) nil)
-            )
             (tablep(g_value)
                 l_text = errset(_PreviewTableText(g_value 2 5 120) nil)
             )
             (t
-                l_text = errset(lsprintf("%A" g_value) nil)
+                l_text = errset(_PreviewTextValue(g_value 2 5 120) nil)
             )
         )
         when(l_text && stringp(car(l_text)) t_text = car(l_text))
