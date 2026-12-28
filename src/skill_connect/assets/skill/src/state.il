@@ -579,6 +579,12 @@ procedure(_PreviewTextValue(g_value n_depth n_items n_strlen "gnnn")  ; -> str
                 _PreviewListText(g_value n_depth n_items n_strlen)
             )
         )
+        (tablep(g_value)
+            if(n_depth <= 0
+                "..."
+                _PreviewTableText(g_value n_depth n_items n_strlen)
+            )
+        )
         (stringp(g_value)
             if(
                 n_strlen > 0 && length(g_value) > n_strlen

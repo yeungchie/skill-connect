@@ -471,6 +471,29 @@ let((g_send g_target_ref)
             )
         )
 
+        ; repr 预览：嵌套空 table 同样按映射文本递归输出。
+        let((l_table g_ref g_response g_value)
+            l_table = makeTable("ops-preview-nested-empty" nil)
+            l_table['a] = makeTable("ops-preview-inner" nil)
+            g_ref = ycSkillConnect::_Field(
+                ycSkillConnect::_JsonDecode(
+                    ycSkillConnect::_NewRef(l_table "s_ops")
+                )
+                "$ref"
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"preview\",\"ref\":\"%s\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_ref
+                )
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(g_value == "{a: {}}"
+                error("ops: preview must recursively render nested empty tables")
+            )
+        )
+
         ; repr 预览：超长字符串按码点截断，避免把整段数据传回客户端。
         let((l_list g_ref g_response g_value t_expect t_long)
             t_long = ""
