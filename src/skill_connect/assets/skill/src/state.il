@@ -530,7 +530,7 @@ procedure(_PreviewTableText(g_table n_depth n_items n_strlen "gnnn")  ; -> str
     ;   n_strlen (int)   - 字符串最多保留的码点数
     ;
     ; **返回**
-    ;   (str) - 形如 `((a 1) (b 2) ...)` 的字面量文本
+    ;   (str) - 形如 `{a: 1, b: 2, ...}` 的映射文本
     let((l_parts n_count g_value t_text)
         n_count = 0
         prog(nil
@@ -543,7 +543,7 @@ procedure(_PreviewTableText(g_table n_depth n_items n_strlen "gnnn")  ; -> str
                 l_parts = tconc(
                     l_parts
                     lsprintf(
-                        "(%s %s)"
+                        "%s: %s"
                         _PreviewTextValue(g_key n_depth - 1 n_items n_strlen)
                         _PreviewTextValue(g_value n_depth - 1 n_items n_strlen)
                     )
@@ -553,9 +553,9 @@ procedure(_PreviewTableText(g_table n_depth n_items n_strlen "gnnn")  ; -> str
         )
         t_text = ""
         foreach(t_part car(l_parts)
-            t_text = if(t_text == "" t_part strcat(t_text " " t_part))
+            t_text = if(t_text == "" t_part strcat(t_text ", " t_part))
         )
-        if(l_parts strcat("(" t_text ")") "nil")
+        if(l_parts strcat("{" t_text "}") "nil")
     )
 )
 

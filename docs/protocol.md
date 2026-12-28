@@ -360,9 +360,9 @@ namespace 是否存在；`IL` 是内置默认命名空间。namespace 不能嵌�
 `NAMESPACE_NOT_FOUND`；对应 SKILL 函数不可用或调用异常分别返回 `HELP_UNAVAILABLE` /
 `DESCRIBE_UNAVAILABLE` / `ARGLIST_UNAVAILABLE`。客户端默认以 `queue=false` 查询。
 
-`preview` 返回活 list/table 的有界 SKILL 字面量文本，供客户端 `repr` 直接显示：
+`preview` 返回活 list/table 的有界文本，供客户端 `repr` 直接显示：
 最多枚举 5 个元素或键值对、最多两层嵌套，超长字符串按 120 码点截断，超出部分用
-`...` 占位；table 会遍历键值对，输出形如 `((a 1) (b 2))`。
+`...` 占位；list 输出形如 `(1 2)`，table 输出形如 `{a: 1, b: 2}`。
 
 `table_*` 操作都以 `ref` 指向 `_TableRefs` 中的活表，`args` 依次是 key / value：
 `table_get` 返回 `[t, value]` 或 `[false, default]`，`table_set` / `table_del` / `table_has` / `table_len` /

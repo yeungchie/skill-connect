@@ -79,7 +79,7 @@ table._release_now()  # 提前释放 $ref；也可用 with table:
   `table["keys"]` 读取；
 - `table.release` 和 `obj.release` 同样是 SKILL 属性名；显式提前释放用 `with table:`
   / `with obj:`，或 `obj.__skill__.release()`；
-- `repr` 显示为 `SkillTable((a 1) (b 2) ...)`：服务端最多枚举 5 个键值对（顺序为
+- `repr` 显示为 `SkillTable({a: 1, b: 2, ...})`：服务端最多枚举 5 个键值对（顺序为
   table 自身遍历顺序），超出显示 `...`；空表显示 `SkillTable()`；本地字面量显示
   `SkillTable(N entries)`；
 - `_to_dict()` 只在所有 key 都可哈希且不冲突时可用，否则抛 `TableKeyNotConvertible`。

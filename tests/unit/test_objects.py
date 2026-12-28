@@ -1265,8 +1265,8 @@ def test_skill_table_live_mapping() -> None:
     table = SkillTable(instance=instance, ref_id="t_1")
 
     assert table._live is True
-    instance.previews["t_1"] = "((a 1) (b 2))"
-    assert repr(table) == "SkillTable((a 1) (b 2))"
+    instance.previews["t_1"] = "{a: 1, b: 2}"
+    assert repr(table) == "SkillTable({a: 1, b: 2})"
     assert table._reference == "t_1"
     assert table[Symbol("a")] == 1
     assert table.a == 1

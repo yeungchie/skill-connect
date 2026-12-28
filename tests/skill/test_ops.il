@@ -444,7 +444,7 @@ let((g_send g_target_ref)
                 )
             )
             g_value = funcall(g_reply_value g_response)
-            unless(g_value == "((a (1 2)))"
+            unless(g_value == "{a: (1 2)}"
                 error("ops: preview must walk table entries")
             )
         )
@@ -496,7 +496,7 @@ let((g_send g_target_ref)
             )
         )
 
-        ; repr 预览：table 的符号键/值对同样按列表字面量输出。
+        ; repr 预览：table 的符号键/值对按映射文本输出。
         let((l_table g_ref g_response g_value)
             l_table = makeTable("ops-preview-sym" nil)
             l_table['getVersion] = 1
@@ -514,8 +514,8 @@ let((g_send g_target_ref)
                 )
             )
             g_value = funcall(g_reply_value g_response)
-            unless(g_value == "((getVersion 1))"
-                error("ops: preview must keep table key list literal")
+            unless(g_value == "{getVersion: 1}"
+                error("ops: preview must render table as mapping text")
             )
         )
 
