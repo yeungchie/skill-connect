@@ -116,7 +116,13 @@ addToNamespace("ycSkillConnect"
         _ToSkill
         _ToSkillList
         _ToSkillTable
-        _FormTable
+        FormTable
+        FormGetAttr
+        FormGetItem
+        FormUnaryPlus
+        FormModulo
+        FormFloorDiv
+        FormGetSlice
         _ArgGet
         _ArgCleanup
         _ArgBegin

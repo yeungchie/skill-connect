@@ -776,7 +776,7 @@ let((g_send g_target_ref)
             )
             g_response = funcall(
                 g_send_op
-                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"let((tbl) tbl = ycSkillConnect::_FormTable(list(list('a 1) list('b 2))) tbl['a])\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"let((tbl) tbl = ycSkillConnect::FormTable(list(list('a 1) list('b 2))) tbl['a])\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
             )
             unless(
                 !funcall(g_reply_code g_response)
@@ -785,7 +785,7 @@ let((g_send g_target_ref)
             )
             g_response = funcall(
                 g_send_op
-                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"let((tbl) tbl = ycSkillConnect::_FormTable(list()) if(tablep(tbl) 1 0))\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"let((tbl) tbl = ycSkillConnect::FormTable(list()) if(tablep(tbl) 1 0))\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
             )
             unless(
                 !funcall(g_reply_code g_response)
@@ -794,12 +794,68 @@ let((g_send g_target_ref)
             )
             g_response = funcall(
                 g_send_op
-                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"let((tbl) tbl = ycSkillConnect::_FormTable(list(list('a list(1 2)) list('b ycSkillConnect::_FormTable(list(list('c 3)))))) if(listp(tbl['a]) && car(tbl['a]) == 1 && cadr(tbl['a]) == 2 && tablep(tbl['b]) && tbl['b]['c] == 3 1 0))\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"let((tbl) tbl = ycSkillConnect::FormTable(list(list('a list(1 2)) list('b ycSkillConnect::FormTable(list(list('c 3)))))) if(listp(tbl['a]) && car(tbl['a]) == 1 && cadr(tbl['a]) == 2 && tablep(tbl['b]) && tbl['b]['c] == 3 1 0))\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
             )
             unless(
                 !funcall(g_reply_code g_response)
                     && funcall(g_reply_value g_response) == 1
                 error("ops: call_form must construct nested tables and lists")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"let((tbl) tbl = ycSkillConnect::FormTable(list(list('a 1) list('b 2))) if(ycSkillConnect::FormGetAttr(tbl 'b) == 2 && ycSkillConnect::FormGetItem(tbl 'b) == 2 1 0))\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(
+                !funcall(g_reply_code g_response)
+                    && funcall(g_reply_value g_response) == 1
+                error("ops: FormGetAttr/FormGetItem must read table members")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"if(ycSkillConnect::FormGetItem(list(10 20 30) 1) == 20 && ycSkillConnect::FormGetItem(list(10 20 30) -1) == 30 1 0)\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(
+                !funcall(g_reply_code g_response)
+                    && funcall(g_reply_value g_response) == 1
+                error("ops: FormGetItem must read list indexes")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"let((dpl) dpl = list(nil 'a 3) if(ycSkillConnect::FormGetAttr(dpl 'a) == 3 && ycSkillConnect::FormGetItem(dpl 'a) == 3 1 0))\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(
+                !funcall(g_reply_code g_response)
+                    && funcall(g_reply_value g_response) == 1
+                error("ops: FormGetAttr/FormGetItem must read DPL members")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"let((sym) sym = 'probeFormGetSym putprop(sym 4 'a) if(ycSkillConnect::FormGetAttr(sym 'a) == 4 1 0))\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(
+                !funcall(g_reply_code g_response)
+                    && funcall(g_reply_value g_response) == 1
+                error("ops: FormGetAttr must read symbol plist members")
+            )
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"if(ycSkillConnect::FormUnaryPlus(-5) == -5 && ycSkillConnect::FormModulo(-13 4) == 3 && ycSkillConnect::FormModulo(13 -4) == -3 && floatp(ycSkillConnect::FormModulo(-7.5 2)) && ycSkillConnect::FormModulo(-7.5 2) == 0.5 && ycSkillConnect::FormFloorDiv(-13 4) == -4 && ycSkillConnect::FormFloorDiv(13 -4) == -4 && ycSkillConnect::FormFloorDiv(-13 -4) == 3 && floatp(ycSkillConnect::FormFloorDiv(7.5 2)) && ycSkillConnect::FormFloorDiv(7.5 2) == 3.0 1 0)\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(
+                !funcall(g_reply_code g_response)
+                    && funcall(g_reply_value g_response) == 1
+                error("ops: FormUnaryPlus/FormModulo/FormFloorDiv must follow Python semantics")
+            )
+            _FormProbeList = list(0 1 2 3 4 5)
+            _FormProbeString = "a b中"
+            g_response = funcall(
+                g_send_op
+                "{\"session\":\"s_ops\",\"op\":\"call_form\",\"form\":\"if(equal(ycSkillConnect::FormGetSlice(IL:::_FormProbeList 1 4 nil) list(1 2 3)) && equal(ycSkillConnect::FormGetSlice(IL:::_FormProbeList nil nil -1) list(5 4 3 2 1 0)) && equal(ycSkillConnect::FormGetSlice(IL:::_FormProbeList 10 20 nil) nil) && ycSkillConnect::FormGetSlice(IL:::_FormProbeString 1 4 nil) == \\\" b中\\\" && ycSkillConnect::FormGetSlice(IL:::_FormProbeString nil nil -1) == \\\"中b a\\\" && ycSkillConnect::FormGetSlice(IL:::_FormProbeString 10 20 nil) == \\\"\\\" 1 0)\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+            )
+            unless(
+                !funcall(g_reply_code g_response)
+                    && funcall(g_reply_value g_response) == 1
+                error("ops: FormGetSlice must slice lists and UTF-8 strings")
             )
             g_response = funcall(
                 g_send_op
@@ -854,6 +910,7 @@ let((g_send g_target_ref)
             when(boundp('_UnsetProbe) eval(list('unbindVar '_UnsetProbe)))
             when(boundp('_IlNsProbe) eval(list('unbindVar '_IlNsProbe)))
             when(boundp('_FormProbeList) eval(list('unbindVar '_FormProbeList)))
+            when(boundp('_FormProbeString) eval(list('unbindVar '_FormProbeString)))
             when(boundp('_OpsLast) eval(list('unbindVar '_OpsLast)))
         )
     )

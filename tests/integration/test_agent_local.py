@@ -1,4 +1,5 @@
 import contextlib
+import math
 import threading
 import time
 
@@ -334,21 +335,21 @@ def test_macro_form_roundtrip_over_local_transport(stack) -> None:
 
         result = ns.func.foreach(
             Symbol("mapcar"),
-            Symbol("x"),
+            x := SkillForm("x"),
             ns.var.items,
-            ns.func.plus.form(Symbol("x"), 1),
+            x + 1,
         )
-        assert result == "foreach(mapcar x IL:::items plus(x 1))"
+        assert result == "foreach(mapcar x IL:::items x + 1)"
         assert ciw.form_requests[-1]["op"] == "call_form"
         assert ciw.form_requests[-1]["form"] == result
 
         literal = ns.func.foreach(
             Symbol("mapcar"),
-            Symbol("x"),
+            x,
             [1, 2, 3],
-            ns.func.plus.form(Symbol("x"), 1),
+            x + 1,
         )
-        assert literal == "foreach(mapcar x list(1 2 3) plus(x 1))"
+        assert literal == "foreach(mapcar x list(1 2 3) x + 1)"
         assert ciw.form_requests[-1]["form"] == literal
 
         condition = SkillForm("1") + 1 >= 2
@@ -357,6 +358,47 @@ def test_macro_form_roundtrip_over_local_transport(stack) -> None:
 
         grouped = ns.func.when(SkillForm("t"), SkillForm("1 + 1", "3 + 3"))
         assert grouped == "when(t {1 + 1 3 + 3})"
+
+        table_row = SkillForm("row")
+        mapped_table = ns.func.foreach(
+            Symbol("mapcar"),
+            table_row,
+            ns.var.items,
+            table_row.name,
+        )
+        assert mapped_table == (
+            "foreach(mapcar row IL:::items ycSkillConnect::FormGetAttr(row 'name))"
+        )
+        assert ciw.form_requests[-1]["form"] == mapped_table
+
+        object_item = SkillForm("item")
+        assert ns.func.when(SkillForm("t"), object_item.name) == (
+            "when(t ycSkillConnect::FormGetAttr(item 'name))"
+        )
+        assert ns.func.when(SkillForm("t"), object_item.method(1)) == (
+            "when(t funcall(ycSkillConnect::FormGetAttr(item 'method) 1))"
+        )
+        assert ns.func.when(SkillForm("t"), object_item["name"]) == (
+            'when(t ycSkillConnect::FormGetItem(item "name"))'
+        )
+        assert ns.func.when(SkillForm("t"), SkillForm("13") % 4) == (
+            "when(t ycSkillConnect::FormModulo(13 4))"
+        )
+        assert ns.func.when(SkillForm("t"), SkillForm("13") // 4) == (
+            "when(t ycSkillConnect::FormFloorDiv(13 4))"
+        )
+        assert ns.func.when(SkillForm("t"), +SkillForm("5")) == (
+            "when(t ycSkillConnect::FormUnaryPlus(5))"
+        )
+        assert ns.func.when(SkillForm("t"), SkillForm("x")[1:3]) == (
+            "when(t ycSkillConnect::FormGetSlice(x 1 3 nil))"
+        )
+        assert ns.func.when(SkillForm("t"), SkillForm("1") == 1) == "when(t 1 == 1)"
+        assert ns.func.when(SkillForm("t"), SkillForm("1") != 2) == "when(t 1 != 2)"
+        assert ns.func.when(SkillForm("t"), abs(SkillForm("x"))) == "when(t abs(x))"
+        assert ns.func.when(SkillForm("t"), math.floor(SkillForm("x"))) == ("when(t floor(x))")
+        assert ns.func.when(SkillForm("t"), math.ceil(SkillForm("x"))) == ("when(t ceiling(x))")
+        assert ns.func.when(SkillForm("t"), SkillForm("1 + 1\n3 + 3")) == ("when(t {1 + 1\n3 + 3})")
     finally:
         client.close()
 

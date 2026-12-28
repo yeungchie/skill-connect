@@ -185,7 +185,7 @@ class FunctionCall:
             isinstance(value, SkillForm) for value in kwargs.values()
         ):
             form = self.form(*args, **kwargs)
-            return self._instance._op("call_form", form=form.source)
+            return self._instance._op("call_form", form=form.__skill_expr__())
         return self._instance._op(
             "call_func",
             name=self._name,

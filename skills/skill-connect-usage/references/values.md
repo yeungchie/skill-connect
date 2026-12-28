@@ -213,21 +213,22 @@ skill_expr(dpl)  # IL:::some_dpl
 ```python
 from skill_connect import Symbol, SkillForm
 
-x = Symbol("x")
 mapped = ns.func.foreach(
     Symbol("mapcar"),
-    x,
+    x := SkillForm("x"),
     ns.var.items,
-    ns.func.plus.form(x, 1),
+    x + 1,
 )
 ```
 
 - 选择规则：构造某个 SKILL 函数/语法形式的一次调用时优先用 `fn.form(...)`；只有无法用单次调用表达的原始语法（赋值、属性访问 `obj->attr`、`'symbol`、运算符起点、多语句 `{}` 等）才直接写 `SkillForm(...)`。`.form(...)` 返回的就是 `SkillForm`，两者可互相嵌套，且都不执行。
-- 形式中的 `Symbol("x")` 表示未加引号的符号 `x`；普通调用中的 `Symbol` 仍表示符号值；需要符号字面量 `'x` 时用 `SkillForm("'x")`。
+- 形式中的变量用 `SkillForm("x")` 表示（它参与新表达式构造）；需要符号字面量 `'x` 时用 `SkillForm("'x")`；`mapcar` 这类纯符号选择符用 `Symbol("mapcar")`。普通调用中的 `Symbol` 仍表示符号值。
 - 形式参数接受 `skill_expr` 支持的所有类型：活引用与 `FunctionCall` 等生成对应 SKILL 表达式，Python 标量生成字面量，Python `list` / `tuple` 生成 `list(...)`，`dict` 与本地 `SkillTable` 生成 table 构造表达式，嵌套 `SkillForm` 原样嵌入。
 - 需要原始语法时用 `SkillForm("...")`；普通调用中参数不含 `SkillForm` 时不会切换为形式模式。
-- `SkillForm` 支持 `+ - * / **`、`< <= > >=` 与一元 `-` 运算符组合并保留优先级，例如 `SkillForm("x") > 2` 得到 `x > 2`；多个源码参数会生成 `{...}` 顺序分组（返回最后一个值），例如 `SkillForm("x = 1", "x + 2")` 得到 `{x = 1 x + 2}`；`==` / `!=` 保留 Python 对象比较语义，`//`、`%` 与逻辑运算需直接使用 `SkillForm("...")`。
-- 高性能场景优先把多步语句、循环或条件写进单个 `SkillForm`（多参数以 `{...}` 顺序执行），通过一次 `call_form` 在服务端完成，避免 Python 侧逐元素多次远端请求。
+- `SkillForm` 支持 `+ - * / // % **`、`& | ^ << >>`、`< <= > >= == !=` 与一元 `-` / `+` / `~` 运算符组合并保留优先级，也支持 `x[key]` 与 `x[start:stop:step]` 切片、`abs(x)` / `math.floor(x)` / `math.ceil(x)`，例如 `SkillForm("x") > 2` 得到 `x > 2`；多个源码参数或单字符串多语句会生成 `{...}` 顺序分组（返回最后一个值），例如 `SkillForm("x = 1", "x + 2")` 与 `SkillForm("x = 1 x + 2")` 都得到 `{x = 1 x + 2}`，单一原子/调用/已括号分组保持原样；`==` / `!=` 同样生成 SKILL 表达式，逻辑运算需直接使用 `SkillForm("...")`。
+- `SkillForm` 成员访问与切片自动在服务端运行时解析：`x.name` 生成 `ycSkillConnect::FormGetAttr(x 'name)`，`x["name"]` 生成 `ycSkillConnect::FormGetItem(x "name")`，`x[Symbol("name")]` 生成 `ycSkillConnect::FormGetItem(x 'name)`，`x[start:stop:step]` 生成 `ycSkillConnect::FormGetSlice(x start stop step)`；`FormGetAttr` 对 table 按符号键索引，对 object、DPL、symbol plist 读取成员（对应 `x->name`、`getq`、`getqq` 语义；symbol plist 的基对象需为符号值，如 `SkillForm("'sym")` 或保存符号值的变量）；`FormGetItem` 对 table 按键索引（保留符号键/字符串键和默认值），对 list 按整数下标读取（支持负索引），其他类型按属性读取；`FormGetSlice` 对 list 按 Python 切片语义读取，对 string 按 UTF-8 码点切片，省略边界传 `nil`。任意 `SkillForm` 可调用：`x.method(...)` 生成 `funcall(ycSkillConnect::FormGetAttr(x 'method) ...)`；访问结果可链式嵌套；无需指定类型。
+- `SkillForm` 仅用于表达式构建，不可迭代/解包；需要取结果元素时继续用表达式索引组合。
+- 高性能场景优先把多步语句、循环或条件写进单个 `SkillForm`（多参数或单字符串多语句以 `{...}` 顺序执行），通过一次 `call_form` 在服务端完成，避免 Python 侧逐元素多次远端请求。
 
 ## plist、DPL 与 `Symbol`
 

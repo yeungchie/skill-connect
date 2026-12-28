@@ -45,7 +45,7 @@ procedure(_ToSkillTable(g_pairs t_session "gt")  ; -> table
 )
 
 
-procedure(_FormTable(l_entries "l")  ; -> table
+procedure(FormTable(l_entries "l")  ; -> table
     ; 按 `(key value)` 对列表构造 table，供形式调用注入 Python dict / 本地 SkillTable。
     ;
     ; **参数**
@@ -63,6 +63,144 @@ procedure(_FormTable(l_entries "l")  ; -> table
         g_table
     )
 )
+
+
+procedure(FormGetAttr(g_object g_name "gg")  ; -> any
+    ; 按运行时类型读取形式属性：table 按 symbol key 索引，其他对象按属性读取。
+    ;
+    ; **参数**
+    ;   g_object   (any) - 目标对象
+    ;   g_name     (symbol|str) - 属性名
+    ;
+    ; **返回**
+    ;   (any) - 属性值或方法对象
+    if(tablep(g_object)
+        g_object[g_name]
+        get(g_object g_name)
+    )
+)
+
+
+procedure(FormGetItem(g_object g_key "gg")  ; -> any
+    ; 按运行时类型读取下标/键：table 按键索引，list 按整数下标，其余走属性读取。
+    ;
+    ; **参数**
+    ;   g_object   (any) - 目标对象
+    ;   g_key      (any) - 索引或键
+    ;
+    ; **返回**
+    ;   (any) - 元素值或成员值
+    if(tablep(g_object)
+        g_object[g_key]
+        if(listp(g_object) && fixp(g_key)
+            nth(if(g_key < 0 length(g_object) + g_key g_key) g_object)
+            get(g_object g_key)
+        )
+    )
+)
+
+
+procedure(FormUnaryPlus(g_value "g")  ; -> any
+    ; 校验并返回数值的一元正结果。
+    ;
+    ; **参数**
+    ;   g_value    (number) - 数值
+    ;
+    ; **返回**
+    ;   (number) - 原数值
+    unless(fixp(g_value) || floatp(g_value)
+        error("ycSkillConnect::FormUnaryPlus: value is not a number")
+    )
+    g_value
+)
+
+
+procedure(FormModulo(g_left g_right "gg")  ; -> any
+    ; 按 Python 语义计算取模：整数用 modulo，浮点按 divisor 符号归一。
+    ;
+    ; **参数**
+    ;   g_left     (number) - 被除数
+    ;   g_right    (number) - 除数
+    ;
+    ; **返回**
+    ;   (number) - 余数
+    unless(
+        (fixp(g_left) || floatp(g_left))
+            && (fixp(g_right) || floatp(g_right))
+        error("ycSkillConnect::FormModulo: operands must be numbers")
+    )
+    if(fixp(g_left) && fixp(g_right)
+        modulo(g_left g_right)
+        g_left - floor(g_left / g_right) * g_right
+    )
+)
+
+
+procedure(FormFloorDiv(g_left g_right "gg")  ; -> any
+    ; 按 Python 语义计算向下取整整除。
+    ;
+    ; **参数**
+    ;   g_left     (number) - 被除数
+    ;   g_right    (number) - 除数
+    ;
+    ; **返回**
+    ;   (number) - 商
+    let((n_quotient n_remainder)
+        unless(
+            (fixp(g_left) || floatp(g_left))
+                && (fixp(g_right) || floatp(g_right))
+            error("ycSkillConnect::FormFloorDiv: operands must be numbers")
+        )
+        if(fixp(g_left) && fixp(g_right)
+            then
+                n_quotient = quotient(g_left g_right)
+                n_remainder = remainder(g_left g_right)
+                when(
+                    n_remainder != 0
+                    when(
+                        (g_left < 0) != (g_right < 0)
+                        n_quotient = n_quotient - 1
+                    )
+                )
+                n_quotient
+            else
+                float(floor(g_left / g_right))
+        )
+    )
+)
+
+
+procedure(FormGetSlice(g_object g_start g_stop g_step "gggg")  ; -> any
+    ; 按 Python 切片语义读取 list 的切片或 string 的子串。
+    ;
+    ; **参数**
+    ;   g_object   (list|str) - 目标对象
+    ;   g_start    (fixnum|nil) - 起始下标；nil 表示省略
+    ;   g_stop     (fixnum|nil) - 结束下标；nil 表示省略
+    ;   g_step     (fixnum|nil) - 步长；nil 表示 1
+    ;
+    ; **返回**
+    ;   (list|str) - 切片结果
+    if(stringp(g_object)
+    then
+        ycUtf8::Encode(
+            _ListSlice(
+                ycUtf8::Decode(g_object)
+                g_start
+                g_stop
+                g_step
+            )
+        )
+    else
+        unless(listp(g_object)
+            error("ycSkillConnect::FormGetSlice: target must be a list or string")
+        )
+        when(g_object == nil return(nil))
+        _ListSlice(g_object g_start g_stop g_step)
+    )
+)
+
+
 procedure(_ArgGet(t_id t_session "tt")  ; -> any
     ; 取一个已完成上传的大参数。
     ;

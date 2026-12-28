@@ -339,36 +339,55 @@ variables._is_bound("x")
 ```python
 from skill_connect import Symbol, SkillForm
 
-x = Symbol("x")
 mapped = ns.func.foreach(
     Symbol("mapcar"),
-    x,
+    x := SkillForm("x"),
     ns.var.items,
-    ns.func.plus.form(x, 1),
+    x + 1,
 )
 ```
 
-- 形式构造中 `Symbol("x")` 表示未加引号的符号 `x`，而不是符号值 `'x`；普通调用中
-  `Symbol` 的语义不变；需要带引号的符号字面量时用 `SkillForm("'name")`。
+- 形式中的变量用 `SkillForm("x")` 表示（它参与新表达式构造），需要符号字面量时用
+  `SkillForm("'name")`；`mapcar` 这类纯符号选择符用 `Symbol("mapcar")`。普通调用中的
+  `Symbol` 仍表示符号值。
 - 形式参数接受 `skill_expr` 支持的所有类型：活引用与 `FunctionCall` 等编码为对应
   SKILL 表达式（变量路径或 `LocValue`/`RefValue`），不会提前物化；Python 标量按
   字面量注入；Python `list` / `tuple` 生成 `list(...)` 值表达式，`dict` 与本地
   `SkillTable` 生成 table 构造表达式（元素中的 `Symbol` 仍为符号值）；嵌套
   `SkillForm` 直接嵌入。
-- 需要原始语法时使用 `SkillForm("...")`；它应包含单个 SKILL 表达式，复杂中缀表达式
-  可自行加括号。`ns.func` 只在参数含 `SkillForm` 时切换为 `call_form`，避免把普通
-  调用中的 `Symbol` 误判为宏形式。
+- 需要原始语法时使用 `SkillForm("...")`；可写单个表达式或多段语句（多段语句会自动
+  用 `{...}` 分组），复杂中缀表达式可自行加括号。`ns.func` 只在参数含 `SkillForm`
+  时切换为 `call_form`，避免把普通调用中的 `Symbol` 误判为宏形式。
 - 选择规则：构造某个 SKILL 函数/语法形式的一次调用时优先用 `fn.form(...)`（自动处理
   命名空间、参数转换与关键字参数）；只有无法用单次调用表达的原始语法（赋值、属性访问
   `obj->attr`、`'symbol`、运算符起点、多语句 `{}` 等）才直接写 `SkillForm(...)`。
   `.form(...)` 返回的就是 `SkillForm`，两者可互相嵌套，且都不执行。
-- `SkillForm` 支持 `+ - * / **`、`< <= > >=` 与一元 `-` 运算符组合，并按表达式
+- `SkillForm` 支持 `+ - * / // % **`、`& | ^ << >>`、`< <= > >= == !=` 与一元 `-` / `+` / `~`
+  运算符组合，也支持 `x[key]` 与 `x[start:stop:step]` 切片、`abs(x)` / `math.floor(x)` /
+  `math.ceil(x)`，并按表达式
   优先级补必要括号，例如 `SkillForm("x") > 2` 得到 `x > 2`，`(SkillForm("x") + 1) * 2`
-  得到 `(x + 1) * 2`；`==` / `!=` 保留 Python 对象比较语义，`//`、`%` 与逻辑运算
-  需直接使用 `SkillForm("...")`。多个源码参数会生成 `{...}` 顺序分组（返回最后一个
-  值），例如 `SkillForm("x = 1", "x + 2")` 得到 `{x = 1 x + 2}`；单参数保持原样。
-- 常用语法形式的映射写法与 SKILL 官方语法一致：`foreach(mapcar x list ...)` 中 `mapcar`
-  是 `Symbol("mapcar")`，不是嵌套调用 `ns.func.mapcar(...)`。
+  得到 `(x + 1) * 2`；`==` / `!=` 同样生成 SKILL 表达式，逻辑运算需直接使用
+  `SkillForm("...")`。多个源码参数，或单个字符串中的多段语句，会生成 `{...}` 顺序分组
+  （返回最后一个值），例如 `SkillForm("x = 1", "x + 2")` 与
+  `SkillForm("x = 1 x + 2")` 都得到 `{x = 1 x + 2}`；单一原子、单个调用或已括号分组
+  保持原样。
+- `SkillForm` 仅构造表达式：不可迭代/解包，`==` / `!=` 同样只生成表达式而不做 Python
+  对象比较；需要判断身份用 `is`，比较表达式源码用 `skill_expr(...)`。
+- 常用语法形式的映射写法与 SKILL 官方语法一致：`foreach(mapcar x list ...)` 中
+  `mapcar` 是纯符号选择符，写成 `Symbol("mapcar")`；绑定变量 `x` 参与新表达式构造，
+  写成 `SkillForm("x")`；不是嵌套调用 `ns.func.mapcar(...)`。
+- `SkillForm` 的成员访问在服务端运行时解析：`x.name` 生成
+  `ycSkillConnect::FormGetAttr(x 'name)`，`x["name"]` 生成
+  `ycSkillConnect::FormGetItem(x "name")`，`x[Symbol("name")]` 生成
+  `ycSkillConnect::FormGetItem(x 'name)`。`FormGetAttr` 对 table 按符号键索引，对
+  object、DPL 与 symbol plist 读取对应成员（分别对应 `x->name`、`getq`、`getqq`
+  语义；symbol plist 的基对象需为符号值，例如 `SkillForm("'sym")` 或保存符号值的
+  变量）。`FormGetItem` 对 table 按键索引（保留符号键/字符串键和默认值），对 list
+  按整数下标读取（支持负索引），其他类型按属性读取；切片生成
+  `ycSkillConnect::FormGetSlice(value start stop step)`，对 list 按 Python 切片语义读取，
+  对 string 按 UTF-8 码点切片，省略边界传 `nil`。任意 `SkillForm` 可调用：
+  `x.method(...)` 生成 `funcall(ycSkillConnect::FormGetAttr(x 'method) ...)`；
+  访问结果可继续链式嵌套，例如 `x.child.value`。
 
 ## inst.namespace.<ns>：命名空间作用域
 

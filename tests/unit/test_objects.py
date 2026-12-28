@@ -1,4 +1,5 @@
 import inspect
+import math
 import re
 
 import pytest
@@ -470,46 +471,45 @@ def test_function_call_skill_expr() -> None:
     assert instance.calls == []
 
 
-def test_function_call_form_builds_unevaluated_source() -> None:
+def test_function_call_form_builds_unevaluated_form() -> None:
     instance = FakeInstance()
     functions = FunctionNamespace(instance)
 
-    form = functions.printf.form("%s\n", Symbol("x"))
+    form = functions.printf.form("%s\n", SkillForm("x"))
     assert isinstance(form, SkillForm)
-    assert form.source == 'printf("%s\\n" x)'
     assert skill_expr(form) == 'printf("%s\\n" x)'
     assert instance.calls == []
 
     nested = functions.plus.form(form, 1)
-    assert nested.source == 'plus(printf("%s\\n" x) 1)'
+    assert skill_expr(nested) == 'plus(printf("%s\\n" x) 1)'
 
     keyword = functions.dbCreateRect.form(
-        Symbol("cv"),
-        Symbol("layer"),
-        Symbol("purpose"),
-        Symbol("box"),
+        SkillForm("cv"),
+        SkillForm("layer"),
+        SkillForm("purpose"),
+        SkillForm("box"),
         flag=True,
     )
-    assert keyword.source == "dbCreateRect(cv layer purpose box ?flag t)"
+    assert skill_expr(keyword) == "dbCreateRect(cv layer purpose box ?flag t)"
 
     namespaced = FunctionNamespace(instance, "ycGeom").Point.form(1, 2)
-    assert namespaced.source == "ycGeom:::Point(1 2)"
+    assert skill_expr(namespaced) == "ycGeom:::Point(1 2)"
 
     literal = functions.printf.form(
         "%A",
         [1, [2, 3], Symbol("y")],
         (4, 5),
     )
-    assert literal.source == 'printf("%A" list(1 list(2 3) \'y) list(4 5))'
+    assert skill_expr(literal) == 'printf("%A" list(1 list(2 3) \'y) list(4 5))'
 
     table = functions.printf.form(
         "%A",
         {"k": 1},
         SkillTable([(Symbol("s"), True)]),
     )
-    assert table.source == (
-        'printf("%A" ycSkillConnect::_FormTable(list(list("k" 1))) '
-        "ycSkillConnect::_FormTable(list(list('s t))))"
+    assert skill_expr(table) == (
+        'printf("%A" ycSkillConnect::FormTable(list(list("k" 1))) '
+        "ycSkillConnect::FormTable(list(list('s t))))"
     )
 
 
@@ -538,29 +538,29 @@ def test_function_call_form_accepts_all_skill_convertible_values() -> None:
     )
 
     form = functions.printf.form("%A", *values)
-    assert form.source == (
+    assert skill_expr(form) == (
         'printf("%A" nil t nil 42 3.5 "text" sym '
         "IL:::items "
         'ycSkillConnect::RefValue("t_live") '
-        "ycSkillConnect::_FormTable(list(list('local 1))) "
+        "ycSkillConnect::FormTable(list(list('local 1))) "
         'ycSkillConnect::RefValue("r_obj") '
         "IL:::cfg "
         "plist('props) "
         "'plus "
         "(raw form) "
-        'list(1 list(2 3) ycSkillConnect::_FormTable(list(list("nested" nil)))) '
+        'list(1 list(2 3) ycSkillConnect::FormTable(list(list("nested" nil)))) '
         "list(4 5) "
-        'ycSkillConnect::_FormTable(list(list("key" list(6 7)))))'
+        'ycSkillConnect::FormTable(list(list("key" list(6 7)))))'
     )
 
 
 def test_skill_expr_handles_empty_and_nested_containers() -> None:
     assert skill_expr([]) == "list()"
     assert skill_expr(()) == "list()"
-    assert skill_expr({}) == "ycSkillConnect::_FormTable(list())"
+    assert skill_expr({}) == "ycSkillConnect::FormTable(list())"
     assert skill_expr({"a": [{"b": None}], "c": ()}) == (
-        'ycSkillConnect::_FormTable(list(list("a" list('
-        'ycSkillConnect::_FormTable(list(list("b" nil))))) '
+        'ycSkillConnect::FormTable(list(list("a" list('
+        'ycSkillConnect::FormTable(list(list("b" nil))))) '
         'list("c" list())))'
     )
 
@@ -573,13 +573,13 @@ def test_function_call_with_form_switches_to_call_form() -> None:
         location=ListLocation.variable("IL", "items"),
     )
 
-    body = functions.plus.form(Symbol("x"), 1)
-    result = functions.foreach(Symbol("mapcar"), Symbol("x"), items, body)
-    assert result == ("form", "foreach(mapcar x IL:::items plus(x 1))")
+    x = SkillForm("x")
+    result = functions.foreach(Symbol("mapcar"), x, items, x + 1)
+    assert result == ("form", "foreach(mapcar x IL:::items x + 1)")
     assert instance.calls[-1][0] == "call_form"
 
-    result = functions.foreach(Symbol("mapcar"), Symbol("x"), [1, 2, 3], body)
-    assert result == ("form", "foreach(mapcar x list(1 2 3) plus(x 1))")
+    result = functions.foreach(Symbol("mapcar"), x, [1, 2, 3], x + 1)
+    assert result == ("form", "foreach(mapcar x list(1 2 3) x + 1)")
 
 
 def test_function_call_form_rejects_invalid_symbol_token() -> None:
@@ -610,60 +610,177 @@ def test_skill_form_validation() -> None:
     assert skill_expr(SkillForm("  (plus x 1)  ")) == "(plus x 1)"
 
 
+def test_skill_form_member_mapping_uses_runtime_getter() -> None:
+    x = SkillForm("x")
+    assert skill_expr(x.name) == "ycSkillConnect::FormGetAttr(x 'name)"
+    assert skill_expr(x["name"]) == 'ycSkillConnect::FormGetItem(x "name")'
+    assert skill_expr(x[Symbol("name")]) == "ycSkillConnect::FormGetItem(x 'name)"
+    assert skill_expr(x[1]) == "ycSkillConnect::FormGetItem(x 1)"
+    assert skill_expr(x[SkillForm("key")]) == "ycSkillConnect::FormGetItem(x key)"
+    assert skill_expr(x.name + 1) == "ycSkillConnect::FormGetAttr(x 'name) + 1"
+    assert skill_expr(x.child.value) == (
+        "ycSkillConnect::FormGetAttr(ycSkillConnect::FormGetAttr(x 'child) 'value)"
+    )
+    assert skill_expr(x[1:3]) == "ycSkillConnect::FormGetSlice(x 1 3 nil)"
+    assert skill_expr(x[1:]) == "ycSkillConnect::FormGetSlice(x 1 nil nil)"
+    assert skill_expr(x[:3]) == "ycSkillConnect::FormGetSlice(x nil 3 nil)"
+    assert skill_expr(x[::2]) == "ycSkillConnect::FormGetSlice(x nil nil 2)"
+    assert skill_expr(x[::-1]) == "ycSkillConnect::FormGetSlice(x nil nil -1)"
+    assert skill_expr(x[1:5:2]) == "ycSkillConnect::FormGetSlice(x 1 5 2)"
+    assert skill_expr(x.items) == "ycSkillConnect::FormGetAttr(x 'items)"
+    assert skill_expr(x.source) == "ycSkillConnect::FormGetAttr(x 'source)"
+    assert skill_expr(x["_internal"]) == ('ycSkillConnect::FormGetItem(x "_internal")')
+    with pytest.raises(AttributeError):
+        _ = x._internal
+    with pytest.raises(AttributeError):
+        getattr(x, "a b")
+
+
+def test_skill_form_call_uses_funcall() -> None:
+    assert skill_expr(SkillForm("f")(1, Symbol("a"))) == "funcall(f 1 'a)"
+    x = SkillForm("x")
+    assert skill_expr(x.method(1, 2)) == ("funcall(ycSkillConnect::FormGetAttr(x 'method) 1 2)")
+    assert skill_expr(x.method(flag=True, label="a")) == (
+        'funcall(ycSkillConnect::FormGetAttr(x \'method) ?flag t ?label "a")'
+    )
+    assert skill_expr(x.method(Symbol("value"))) == (
+        "funcall(ycSkillConnect::FormGetAttr(x 'method) 'value)"
+    )
+    assert skill_expr(x.format()) == ("funcall(ycSkillConnect::FormGetAttr(x 'format))")
+    assert skill_expr(x["method"](1)) == ('funcall(ycSkillConnect::FormGetItem(x "method") 1)')
+
+
 def test_skill_form_multiple_sources_group_in_braces() -> None:
-    assert SkillForm("x").source == "x"
+    assert skill_expr(SkillForm("x")) == "x"
     grouped = SkillForm("x = 1", " x + 2 ")
-    assert grouped.source == "{x = 1 x + 2}"
     assert skill_expr(grouped) == "{x = 1 x + 2}"
-    assert (grouped > 2).source == "{x = 1 x + 2} > 2"
-    assert SkillForm("a", "b", "c").source == "{a b c}"
+    assert skill_expr(grouped > 2) == "{x = 1 x + 2} > 2"
+    assert skill_expr(SkillForm("a", "b", "c")) == "{a b c}"
+    assert skill_expr(SkillForm("x = 1\nx + 2")) == "{x = 1\nx + 2}"
+    assert skill_expr(SkillForm("x = 1 x + 2")) == "{x = 1 x + 2}"
+    assert skill_expr(SkillForm("x + 1")) == "{x + 1}"
+    assert skill_expr(SkillForm("x + 1") * 2) == "{x + 1} * 2"
+    assert skill_expr(-SkillForm("x + 3")) == "-{x + 3}"
+    assert skill_expr(SkillForm("{x = 1 x + 2}")) == "{x = 1 x + 2}"
+    assert skill_expr(SkillForm("(x + 1)")) == "(x + 1)"
+    assert skill_expr(SkillForm("list(1 2)")) == "list(1 2)"
+    assert skill_expr(SkillForm("f(1) g(2)")) == "{f(1) g(2)}"
+    assert skill_expr(SkillForm("x = 1 ; note")) == "{x = 1 ; note\n}"
+    assert skill_expr(SkillForm("x = 1 ; note", "x + 2")) == "{x = 1 ; note\nx + 2}"
+    assert skill_expr(SkillForm('"a;b"')) == '"a;b"'
+    assert skill_expr(SkillForm("1 + 2 /* ; */")) == "{1 + 2 /* ; */}"
+    assert skill_expr(SkillForm('1 + 2 /* " */ ; note')) == ('{1 + 2 /* " */ ; note\n}')
+    assert skill_expr(SkillForm("f(1 /* ) */)")) == "f(1 /* ) */)"
+    assert skill_expr(SkillForm("(1 /* ) */ + 2)")) == "(1 /* ) */ + 2)"
 
     functions = FunctionNamespace(FakeInstance())
-    assert functions.when.form(grouped, 1).source == "when({x = 1 x + 2} 1)"
+    assert skill_expr(functions.when.form(grouped, 1)) == "when({x = 1 x + 2} 1)"
 
 
 def test_skill_form_operator_composition() -> None:
     x = SkillForm("x")
     y = SkillForm("y")
 
-    assert (x > 2).source == "x > 2"
-    assert (x >= 2).source == "x >= 2"
-    assert (x < 2).source == "x < 2"
-    assert (x <= 2).source == "x <= 2"
-    assert (x + 1).source == "x + 1"
-    assert (x - 1).source == "x - 1"
-    assert (x * 2).source == "x * 2"
-    assert (x / 2).source == "x / 2"
-    assert (x**2).source == "x ** 2"
-    assert (-x).source == "-x"
+    assert skill_expr(x > 2) == "x > 2"
+    assert skill_expr(x >= 2) == "x >= 2"
+    assert skill_expr(x < 2) == "x < 2"
+    assert skill_expr(x <= 2) == "x <= 2"
+    assert skill_expr(x == 2) == "x == 2"
+    assert skill_expr(x != 2) == "x != 2"
+    assert skill_expr(x + 1) == "x + 1"
+    assert skill_expr(x - 1) == "x - 1"
+    assert skill_expr(x * 2) == "x * 2"
+    assert skill_expr(x / 2) == "x / 2"
+    assert skill_expr(x**2) == "x ** 2"
+    assert skill_expr(-x) == "-x"
+    assert skill_expr(x % 3) == "ycSkillConnect::FormModulo(x 3)"
+    assert skill_expr(x // 3) == "ycSkillConnect::FormFloorDiv(x 3)"
+    assert skill_expr(+x) == "ycSkillConnect::FormUnaryPlus(x)"
+    assert skill_expr(x & 3) == "x & 3"
+    assert skill_expr(x | 3) == "x | 3"
+    assert skill_expr(x ^ 3) == "x ^ 3"
+    assert skill_expr(x << 1) == "x << 1"
+    assert skill_expr(x >> 1) == "x >> 1"
+    assert skill_expr(~x) == "~x"
 
-    assert (2 + x).source == "2 + x"
-    assert (2 - x).source == "2 - x"
-    assert (2 * x).source == "2 * x"
-    assert (2 / x).source == "2 / x"
-    assert (2**x).source == "2 ** x"
+    assert skill_expr(2 + x) == "2 + x"
+    assert skill_expr(2 - x) == "2 - x"
+    assert skill_expr(2 * x) == "2 * x"
+    assert skill_expr(2 / x) == "2 / x"
+    assert skill_expr(2**x) == "2 ** x"
+    assert skill_expr(2 % x) == "ycSkillConnect::FormModulo(2 x)"
+    assert skill_expr(2 // x) == "ycSkillConnect::FormFloorDiv(2 x)"
+    assert skill_expr(2 & x) == "2 & x"
+    assert skill_expr(2 | x) == "2 | x"
+    assert skill_expr(2 ^ x) == "2 ^ x"
+    assert skill_expr(2 << x) == "2 << x"
+    assert skill_expr(2 >> x) == "2 >> x"
     two = 2
-    assert (two < x).source == "x > 2"
+    assert skill_expr(two < x) == "x > 2"
+    assert skill_expr(two == x) == "x == 2"
+    assert skill_expr(two != x) == "x != 2"
 
-    assert (x + y * 2).source == "x + y * 2"
-    assert ((x + y) * 2).source == "(x + y) * 2"
-    assert (x + (y + 1)).source == "x + (y + 1)"
-    assert ((x + 1) + 2).source == "x + 1 + 2"
-    assert (x - (y - 1)).source == "x - (y - 1)"
-    assert (x / (y * 2)).source == "x / (y * 2)"
-    assert (x**y**2).source == "x ** (y ** 2)"
-    assert ((x**y) ** 2).source == "(x ** y) ** 2"
-    assert (-(x**2)).source == "-(x ** 2)"
-    assert ((-x) ** 2).source == "(-x) ** 2"
-    assert (x + 1 > 2).source == "x + 1 > 2"
-    assert ((x > 2) > y).source == "(x > 2) > y"
-    assert (SkillForm("a + b") * 2).source == "(a + b) * 2"
+    assert skill_expr(x + y * 2) == "x + y * 2"
+    assert skill_expr((x + y) * 2) == "(x + y) * 2"
+    assert skill_expr(x + (y + 1)) == "x + (y + 1)"
+    assert skill_expr((x + 1) + 2) == "x + 1 + 2"
+    assert skill_expr(x - (y - 1)) == "x - (y - 1)"
+    assert skill_expr(x / (y * 2)) == "x / (y * 2)"
+    assert skill_expr(x**y**2) == "x ** (y ** 2)"
+    assert skill_expr((x**y) ** 2) == "(x ** y) ** 2"
+    assert skill_expr(-(x**2)) == "-(x ** 2)"
+    assert skill_expr((-x) ** 2) == "(-x) ** 2"
+    assert skill_expr(x + 1 > 2) == "x + 1 > 2"
+    assert skill_expr((x > 2) > y) == "(x > 2) > y"
+    assert skill_expr(SkillForm("a + b") * 2) == "{a + b} * 2"
+    assert skill_expr(x | y & 2) == "x | y & 2"
+    assert skill_expr((x | y) & 2) == "(x | y) & 2"
+    assert skill_expr(x ^ y & 2) == "x ^ y & 2"
+    assert skill_expr((x ^ y) & 2) == "(x ^ y) & 2"
+    assert skill_expr(x & y < 2) == "(x & y) < 2"
+    assert skill_expr(x & (y < 2)) == "x & y < 2"
+    assert skill_expr(x << y + 2) == "x << y + 2"
+    assert skill_expr((x << y) + 2) == "(x << y) + 2"
+    assert skill_expr(x << y << 2) == "x << y << 2"
+    assert skill_expr(x << (y << 2)) == "x << (y << 2)"
+    assert skill_expr(~(x**2)) == "~(x ** 2)"
+    assert skill_expr((~x) ** 2) == "(~x) ** 2"
+    assert skill_expr((x + 1) % 2) == "ycSkillConnect::FormModulo((x + 1) 2)"
+    assert skill_expr((x + 1) // 2) == "ycSkillConnect::FormFloorDiv((x + 1) 2)"
+    assert skill_expr(x % (y + 1)) == "ycSkillConnect::FormModulo(x (y + 1))"
+    assert skill_expr(x // (y + 1)) == "ycSkillConnect::FormFloorDiv(x (y + 1))"
+    assert skill_expr(x % y % 2) == (
+        "ycSkillConnect::FormModulo(ycSkillConnect::FormModulo(x y) 2)"
+    )
+    assert skill_expr((x % 2) + 1) == "ycSkillConnect::FormModulo(x 2) + 1"
+    assert skill_expr(x + (y % 2)) == "x + ycSkillConnect::FormModulo(y 2)"
+    assert skill_expr(+(x + 1)) == "ycSkillConnect::FormUnaryPlus((x + 1))"
+    assert skill_expr(+x * 2) == "ycSkillConnect::FormUnaryPlus(x) * 2"
+    assert skill_expr(x[1:3][0]) == (
+        "ycSkillConnect::FormGetItem(ycSkillConnect::FormGetSlice(x 1 3 nil) 0)"
+    )
+    assert skill_expr(x[1:3] + 1) == "ycSkillConnect::FormGetSlice(x 1 3 nil) + 1"
+    assert skill_expr(x[SkillForm("lo") : SkillForm("hi") : SkillForm("step")]) == (
+        "ycSkillConnect::FormGetSlice(x lo hi step)"
+    )
+    assert skill_expr(x == y) == "x == y"
+    assert skill_expr(x != y) == "x != y"
+    assert skill_expr(x + 1 == y * 2) == "x + 1 == y * 2"
+    assert skill_expr(x & 2 == 0) == "(x & 2) == 0"
+    assert skill_expr(x == (y & 2)) == "x == (y & 2)"
+    assert skill_expr(x == (y == 2)) == "x == (y == 2)"
+    assert skill_expr(x % 2 == 0) == "ycSkillConnect::FormModulo(x 2) == 0"
+    assert skill_expr(SkillForm("list(1 2)") == [1, 2]) == "list(1 2) == list(1 2)"
+    assert skill_expr(SkillForm("plus(1 2)") + 3) == "plus(1 2) + 3"
+    assert skill_expr(SkillForm('printf("a b")') == 1) == 'printf("a b") == 1'
+    assert skill_expr(SkillForm("x->method(1)") == 2) == "x->method(1) == 2"
+    assert skill_expr(SkillForm("list(1 2) + 1") * 2) == "{list(1 2) + 1} * 2"
 
     functions = FunctionNamespace(FakeInstance())
-    call = functions.plus.form(Symbol("x"), 1)
-    assert (call * 2).source == "plus(x 1) * 2"
-    assert (x > Symbol("limit")).source == "x > limit"
-    assert (x + "a").source == 'x + "a"'
+    call = functions.plus.form(SkillForm("x"), 1)
+    assert skill_expr(call * 2) == "plus(x 1) * 2"
+    assert skill_expr(x > SkillForm("limit")) == "x > limit"
+    assert skill_expr(x + "a") == 'x + "a"'
 
 
 def test_skill_form_operator_boundaries() -> None:
@@ -673,14 +790,65 @@ def test_skill_form_operator_boundaries() -> None:
     assert not hasattr(SkillForm, "and_")
     assert not hasattr(SkillForm, "or_")
     assert not hasattr(SkillForm, "not_")
-    assert (form == 2) is False
-    assert (form != 2) is True
-    with pytest.raises(TypeError):
-        _ = form % 2
-    with pytest.raises(TypeError):
-        _ = form // 2
-    with pytest.raises(TypeError):
-        _ = +form
+    assert skill_expr(form == 2) == "x == 2"
+    assert skill_expr(form != 2) == "x != 2"
+    with pytest.raises(TypeError, match="no Python truth value"):
+        bool(form == 2)
+    with pytest.raises(TypeError, match="not iterable"):
+        iter(form)
+    with pytest.raises(TypeError, match="not iterable"):
+        list(form)
+    assert skill_expr(+form) == "ycSkillConnect::FormUnaryPlus(x)"
+
+
+def test_skill_form_unary_function_methods() -> None:
+    form = SkillForm("x")
+    assert skill_expr(abs(form)) == "abs(x)"
+    assert skill_expr(abs(form + 1)) == "abs((x + 1))"
+    assert skill_expr(math.floor(form)) == "floor(x)"
+    assert skill_expr(math.ceil(form)) == "ceiling(x)"
+
+
+def test_skill_form_augmented_assignment() -> None:
+    x = SkillForm("x")
+    y = SkillForm("y")
+
+    value = x
+    value += y
+    assert skill_expr(value) == "x + y"
+    value = x
+    value -= y
+    assert skill_expr(value) == "x - y"
+    value = x
+    value *= y
+    assert skill_expr(value) == "x * y"
+    value = x
+    value /= y
+    assert skill_expr(value) == "x / y"
+    value = x
+    value //= y
+    assert skill_expr(value) == "ycSkillConnect::FormFloorDiv(x y)"
+    value = x
+    value %= y
+    assert skill_expr(value) == "ycSkillConnect::FormModulo(x y)"
+    value = x
+    value **= y
+    assert skill_expr(value) == "x ** y"
+    value = x
+    value &= y
+    assert skill_expr(value) == "x & y"
+    value = x
+    value |= y
+    assert skill_expr(value) == "x | y"
+    value = x
+    value ^= y
+    assert skill_expr(value) == "x ^ y"
+    value = x
+    value >>= y
+    assert skill_expr(value) == "x >> y"
+    value = x
+    value <<= y
+    assert skill_expr(value) == "x << y"
 
 
 def test_function_namespace_reuses_calls_per_namespace() -> None:
@@ -1155,7 +1323,7 @@ def test_skill_table_skill_expr() -> None:
     assert instance.calls == []
 
     local = SkillTable([(Symbol("a"), 1)])
-    assert skill_expr(local) == "ycSkillConnect::_FormTable(list(list('a 1)))"
+    assert skill_expr(local) == "ycSkillConnect::FormTable(list(list('a 1)))"
 
     from skill_connect import skill_expr as exported_skill_expr
 
@@ -1188,7 +1356,7 @@ def test_skill_expr_scalars() -> None:
     assert skill_expr([1, [2, 3], Symbol("y")]) == "list(1 list(2 3) 'y)"
     assert skill_expr((4, 5)) == "list(4 5)"
     assert skill_expr({Symbol("a"): 1, "b": [2]}) == (
-        'ycSkillConnect::_FormTable(list(list(\'a 1) list("b" list(2))))'
+        'ycSkillConnect::FormTable(list(list(\'a 1) list("b" list(2))))'
     )
 
     with pytest.raises(ValueError, match="non-finite"):

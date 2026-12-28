@@ -12,7 +12,7 @@ description: 通过 skill-connect 的 Python API 或 MCP 工具接口访问运�
 - 所有公开的客户端、值类型、结果类型与异常都从 `skill_connect` 顶层导入（如 `from skill_connect import Client, UncertainError`）；不需要记住内部子模块路径。
 - `Client` 是连接入口，`Instance` 对应一个运行中的 Virtuoso CIW。同一 CIW 串行执行 SKILL 请求；执行默认不设超时，需要时限时在创建 `Instance` 时传 `timeout`（包含排队时间的端到端秒数），`inst.exec(..., timeout=...)` 可单次覆盖。`busy(timeout=1.0)` / `exit(timeout=30.0)` 等控制操作使用各自的超时，不受 `Instance` 默认执行超时影响；`query(request_id)` 只查询已有回执（不等待原请求完成）。
 - 调用链为 Python → 本地 socket 或 SSH/Bridge → Agent → CIW。`SkillList`、`SkillTable`、`SkillObject` 等是留在 CIW 的活引用，客户端只保存代理。
-- Python 侧的调用形态：`ns.func` / `ns.var` 与活引用方法直接传 Python 值并返回 SKILL 结果或抛出异常；语法形式与用户宏用 `ns.func.name.form(...)` 构造 `SkillForm` 作为参数，例如 `ns.func.foreach(Symbol("mapcar"), Symbol("x"), ns.var.items, ns.func.plus.form(Symbol("x"), 1))`；`inst.exec(code)` 执行 SKILL 代码并返回 `Result`（不自动抛业务异常）；`client.run(args, ...)` 在服务端执行普通进程并返回 `CompletedProcess`；`client.submit(fn, ...)` 在当前进程的后台线程执行 Python 可调用对象并返回 `Job`；`skill_expr(obj)` 生成活引用、形式、Python 容器/标量或本地 `SkillTable` 的 SKILL 表达式，供需要把表达式拼入 SKILL 代码时使用。
+- Python 侧的调用形态：`ns.func` / `ns.var` 与活引用方法直接传 Python 值并返回 SKILL 结果或抛出异常；语法形式与用户宏用 `ns.func.name.form(...)` 构造 `SkillForm` 作为参数，例如 `ns.func.foreach(x := SkillForm("x"), ns.var.items, x + 1)`；`inst.exec(code)` 执行 SKILL 代码并返回 `Result`（不自动抛业务异常）；`client.run(args, ...)` 在服务端执行普通进程并返回 `CompletedProcess`；`client.submit(fn, ...)` 在当前进程的后台线程执行 Python 可调用对象并返回 `Job`；`skill_expr(obj)` 生成活引用、形式、Python 容器/标量或本地 `SkillTable` 的 SKILL 表达式，供需要把表达式拼入 SKILL 代码时使用。
 - 需要查询可用函数时：`ns.search_functions(pattern="")` 在本地 IL 官方函数补全缓存中按正则 `re.search` 查找，`dir(ns.func)` 列出同一缓存；`ns.func.listFunctions("prefix")` 返回 SKILL 侧活列表（大结果可配合 `SkillListIter`）；`fn.help()` / `fn.__doc__`、`fn.describe()`、`fn.arglist()` 返回单个函数的文档与参数信息。本地缓存只用于补全发现，不代表完整函数范围；实际调用结果为准。
 - 远程 `Client` 有一条 SSH，同时最多绑定一个活跃 `Instance`；需要互不影响的多个远端实例时创建多个 `Client`。本地 `Client` 可以同时绑定多个实例。
 - X11 侧路通过 `client.x11(code, label=...)` 或 `session.x11()` 获取，不创建 `Instance`、不进入 CIW 队列，也不占用远程 Client 的活跃 Instance 名额。`wait_modal()` / `diagnose()` / `keys()` / `screenshot()` 为只读接口；`close_window()` / `key()` / `click()` 为受控动作，需要 `expect_fingerprint`。`WindowInfo` 含 `title`、`wm_class`、`states`、`protocols` 等字段，`diagnose()` 的 `windows` 只包含归属当前 CIW 的顶层窗口；`screenshot()` 返回 PNG 图像与矩形元数据，不提供文字或按钮标签。动作异步生效，可用 `diagnose()` / `screenshot()` 观察后续状态。`close_window()` 只是窗口关闭请求，不等价于 OK/Yes 等语义按钮。CIW 阻塞时 `busy()` 可能是 `unknown`，进程仍可能存活；只有配置执行超时时长请求才可能 `timeout` 或 `uncertain`。
@@ -76,21 +76,21 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 
 - 选择规则：构造某个 SKILL 函数/语法形式的一次调用时优先用 `fn.form(*args, **kwargs)`（自动处理命名空间、参数转换与关键字参数）；只有无法用单次调用表达的原始语法（赋值、属性访问 `obj->attr`、`'symbol`、运算符起点、多语句 `{}` 等）才直接写 `SkillForm(...)`。`.form(...)` 的返回值本身就是 `SkillForm`，两者可互相嵌套，且都只是形式、不执行。
 - `fn.form(*args, **kwargs)` 只构造 `SkillForm`、不发请求；`ns.func` 调用发现任一顶层参数为 `SkillForm` 时自动改发 `call_form`，服务端对整条形式执行 `evalstring`，返回普通结果或抛结构化异常。
-- 形式参数接受 `skill_expr` 支持的全部类型：顶层 `Symbol("x")` 是裸符号；活引用与 `FunctionCall` 不物化；Python `list` / `tuple` 生成 `list(...)`，`dict` / 本地 `SkillTable` 生成 table 构造表达式；嵌套 `SkillForm` 原样嵌入。需要符号值 `'x` 时写 `SkillForm("'x")`。
-- `SkillForm` 支持 `+ - * / **`、`< <= > >=` 与一元 `-` 运算符组合并自动保留优先级；多参数 `SkillForm("stmt1", "stmt2")` 用 `{...}` 顺序分组并返回最后一个值；`==` / `!=`、`//`、`%` 与逻辑运算直接写原始 `SkillForm("...")`。
+- 形式参数接受 `skill_expr` 支持的全部类型：形式中的变量用 `SkillForm("x")`（参与新表达式构造），符号字面量用 `SkillForm("'x")`，`mapcar` 这类纯符号选择符用 `Symbol("mapcar")`；活引用与 `FunctionCall` 不物化；Python `list` / `tuple` 生成 `list(...)`，`dict` / 本地 `SkillTable` 生成 table 构造表达式；嵌套 `SkillForm` 原样嵌入。
+- `SkillForm` 支持 `+ - * / // % **`、`& | ^ << >>`、`< <= > >= == !=` 与一元 `-` / `+` / `~` 运算符组合并自动保留优先级，也支持 `x[key]` 与 `x[start:stop:step]` 切片、`abs(x)` / `math.floor(x)` / `math.ceil(x)`；多参数 `SkillForm("stmt1", "stmt2")` 或单字符串多语句 `SkillForm("stmt1 stmt2")` 用 `{...}` 顺序分组并返回最后一个值，单一原子/调用/已括号分组保持原样；`==` / `!=` 同样生成 SKILL 表达式，逻辑运算直接写原始 `SkillForm("...")`。
+- `SkillForm` 成员访问与切片自动在服务端运行时解析：`x.name` → `ycSkillConnect::FormGetAttr(x 'name)`，`x["name"]` → `ycSkillConnect::FormGetItem(x "name")`，`x[Symbol("name")]` → `ycSkillConnect::FormGetItem(x 'name)`，`x[start:stop:step]` → `ycSkillConnect::FormGetSlice(x start stop step)`；`FormGetAttr` 对 table 按符号键索引，对 object、DPL、symbol plist 读取成员（对应 `x->name`、`getq`、`getqq` 语义；symbol plist 的基对象需为符号值，如 `SkillForm("'sym")` 或保存符号值的变量）；`FormGetItem` 对 table 按键索引（保留符号键/字符串键和默认值），对 list 按整数下标读取（支持负索引），其他类型按属性读取；`FormGetSlice` 对 list 按 Python 切片语义读取，对 string 按 UTF-8 码点切片，省略边界传 `nil`。任意 `SkillForm` 可调用：`x.method(...)` → `funcall(ycSkillConnect::FormGetAttr(x 'method) ...)`；访问结果可链式嵌套；无需指定类型。
 - 高性能场景把循环、过滤、条件与多步计算组合进一个 `SkillForm` 或一次形式调用，让服务端一次执行，避免 Python 侧逐元素读取和多次往返；普通单次调用仍用结构化 API。
 
 ```python
 from skill_connect import Symbol, SkillForm
 
-x = Symbol("x")
 mapped = ns.func.foreach(
     Symbol("mapcar"),
-    x,
+    x := SkillForm("x"),
     ns.var.some_list,
-    ns.func.plus.form(x, 1),
+    x + 1,
 )
-condition = SkillForm("x") > 2   # 原始符号起点 + 运算符
+condition = x > 2
 ```
 
 ## Result、忙闲与错误处理

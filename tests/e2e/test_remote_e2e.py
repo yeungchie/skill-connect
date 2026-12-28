@@ -1,5 +1,6 @@
 import contextlib
 import json
+import math
 import posixpath
 import re
 import secrets
@@ -726,12 +727,11 @@ def test_remote_live_list_and_identity(
         names.append(form_name)
         setattr(ns.var, form_name, [1, 2, 3])
         form_list = getattr(ns.var, form_name)
-        x = Symbol("x")
         mapped = ns.func.foreach(
             Symbol("mapcar"),
-            x,
+            x := SkillForm("x"),
             form_list,
-            ns.func.plus.form(x, 1),
+            x + 1,
         )
         assert isinstance(mapped, SkillList)
         assert mapped.to_list() == [2, 3, 4]
@@ -739,7 +739,7 @@ def test_remote_live_list_and_identity(
             Symbol("mapcar"),
             x,
             [1, 2, 3],
-            ns.func.plus.form(x, 1),
+            x + 1,
         )
         assert isinstance(mapped_literal, SkillList)
         assert mapped_literal.to_list() == [2, 3, 4]
@@ -750,7 +750,7 @@ def test_remote_live_list_and_identity(
             Symbol("mapcar"),
             x,
             [1, 2],
-            (SkillForm("x") + 1) * 2,
+            (x + 1) * 2,
         )
         assert isinstance(mapped_operator, SkillList)
         assert mapped_operator.to_list() == [4, 6]
@@ -1013,6 +1013,140 @@ def test_remote_plist_dpl_and_object(
     finally:
         with contextlib.suppress(KeyError, UnboundVariable):
             del ns.variable[dpl_name]
+
+
+def test_remote_form_runtime_member_mapping(
+    e2e_config: E2EConfig,
+    primary_agent,
+    remote_client: Client,
+):
+    del e2e_config
+    instance = remote_client.instance(primary_agent.code)
+    ns = instance.namespace()
+    suffix = secrets.token_hex(3)
+    rows_name = "e2eFormRows" + suffix
+    list_name = "e2eFormList" + suffix
+    dpl_name = "e2eFormDpl" + suffix
+    plist_name = "e2eFormPlist" + suffix
+    obj_name = "e2eFormObj" + suffix
+    try:
+        setattr(
+            ns.var,
+            rows_name,
+            [
+                SkillTable(
+                    [
+                        (Symbol("name"), "first"),
+                        ("label", "first-label"),
+                        (
+                            Symbol("child"),
+                            SkillTable([(Symbol("value"), 1)]),
+                        ),
+                    ]
+                ),
+                SkillTable(
+                    [
+                        (Symbol("name"), "second"),
+                        ("label", "second-label"),
+                        (
+                            Symbol("child"),
+                            SkillTable([(Symbol("value"), 2)]),
+                        ),
+                    ]
+                ),
+            ],
+        )
+        rows = getattr(ns.var, rows_name)
+        row = SkillForm("row")
+        names_out = ns.func.foreach(Symbol("mapcar"), row, rows, row.name)
+        assert isinstance(names_out, SkillList)
+        assert names_out.to_list() == ["first", "second"]
+        labels_out = ns.func.foreach(Symbol("mapcar"), row, rows, row["label"])
+        assert isinstance(labels_out, SkillList)
+        assert labels_out.to_list() == ["first-label", "second-label"]
+        values_out = ns.func.foreach(
+            Symbol("mapcar"),
+            row,
+            rows,
+            row.child.value,
+        )
+        assert isinstance(values_out, SkillList)
+        assert values_out.to_list() == [1, 2]
+
+        setattr(ns.var, list_name, [10, 20, 30])
+        items = SkillForm(list_name)
+        assert ns.func.when(SkillForm("t"), items[1]) == 20
+        assert ns.func.when(SkillForm("t"), items[-1]) == 30
+
+        instance.exec(f"{dpl_name} = list(nil 'x 10 'y 20)").raise_for_status()
+        dpl = SkillForm(dpl_name)
+        assert ns.func.when(SkillForm("t"), dpl.x) == 10
+        assert ns.func.when(SkillForm("t"), dpl["y"]) == 20
+
+        instance.exec(
+            f"putprop('{plist_name} 30 'x) putprop('{plist_name} 40 'y)"
+        ).raise_for_status()
+        plist = SkillForm("'" + plist_name)
+        assert ns.func.when(SkillForm("t"), plist.x) == 30
+        assert ns.func.when(SkillForm("t"), plist["y"]) == 40
+
+        instance.exec(f'{obj_name} = ycPathLib::Path("a/b.txt")').raise_for_status()
+        obj = SkillForm(obj_name)
+        assert ns.func.when(SkillForm("t"), obj.name()) == "b.txt"
+        assert ns.func.when(SkillForm("t"), obj["name"]()) == "b.txt"
+        assert ns.func.when(SkillForm("t"), obj.str()) == "a/b.txt"
+
+        assert ns.func.when(SkillForm("t"), SkillForm("7") & 2) == 2
+        assert ns.func.when(SkillForm("t"), SkillForm("1") << 3) == 8
+        assert ns.func.when(SkillForm("t"), ~SkillForm("1")) == -2
+        assert ns.func.when(SkillForm("t"), SkillForm("-13") % 4) == 3
+        assert ns.func.when(SkillForm("t"), SkillForm("13") % -4) == -3
+        assert ns.func.when(SkillForm("t"), SkillForm("-13") % -4) == -1
+        assert ns.func.when(SkillForm("t"), SkillForm("7.5") % 2) == 1.5
+        assert ns.func.when(SkillForm("t"), SkillForm("-7.5") % 2) == 0.5
+        assert ns.func.when(SkillForm("t"), SkillForm("-13") // 4) == -4
+        assert ns.func.when(SkillForm("t"), SkillForm("13") // -4) == -4
+        assert ns.func.when(SkillForm("t"), SkillForm("-13") // -4) == 3
+        assert ns.func.when(SkillForm("t"), SkillForm("7.5") // 2) == 3.0
+        assert ns.func.when(SkillForm("t"), SkillForm("-7.5") // 2) == -4.0
+        assert ns.func.when(SkillForm("t"), +SkillForm("5")) == 5
+        assert ns.func.when(SkillForm("t"), +SkillForm("-2.5")) == -2.5
+        sliced = ns.func.when(SkillForm("t"), items[1:4])
+        assert isinstance(sliced, SkillList)
+        assert sliced.to_list() == [20, 30]
+        reversed_items = ns.func.when(SkillForm("t"), items[::-1])
+        assert isinstance(reversed_items, SkillList)
+        assert reversed_items.to_list() == [30, 20, 10]
+        empty_slice = ns.func.when(SkillForm("t"), items[10:20])
+        assert isinstance(empty_slice, SkillList)
+        assert empty_slice.to_list() == []
+        assert ns.func.when(SkillForm("t"), SkillForm('"abcdef"')[1:5:2]) == "bd"
+        assert ns.func.when(SkillForm("t"), SkillForm('"a b中"')[1:4]) == " b中"
+        assert ns.func.when(SkillForm("t"), SkillForm('"a b中"')[::-1]) == "中b a"
+        assert ns.func.when(SkillForm("t"), SkillForm('"abcdef"')[10:20]) == ""
+        assert ns.func.when(SkillForm("t"), SkillForm("1") == 1) is True
+        assert ns.func.when(SkillForm("t"), SkillForm("1") == 1.0) is True
+        assert ns.func.when(SkillForm("t"), SkillForm("1") != 2) is True
+        assert ns.func.when(SkillForm("t"), SkillForm('"a"') == "a") is True
+        assert ns.func.when(SkillForm("t"), SkillForm("list(1 2)") == [1, 2]) is True
+        assert ns.func.when(SkillForm("t"), abs(SkillForm("-3.5"))) == 3.5
+        assert ns.func.when(SkillForm("t"), abs(SkillForm("1") + 2)) == 3
+        assert ns.func.when(SkillForm("t"), math.floor(SkillForm("3.5"))) == 3
+        assert ns.func.when(SkillForm("t"), math.ceil(SkillForm("3.5"))) == 4
+        augmented = SkillForm("1")
+        augmented += 2
+        assert ns.func.when(SkillForm("t"), augmented) == 3
+        augmented = SkillForm("7")
+        augmented //= 2
+        assert ns.func.when(SkillForm("t"), augmented) == 3
+        assert ns.func.when(SkillForm("t"), SkillForm("1 + 2")) == 3
+        assert ns.func.when(SkillForm("t"), SkillForm("1 + 1\n3 + 3")) == 6
+        assert ns.func.when(SkillForm("t"), SkillForm("1 + 2 ; note")) == 3
+        assert ns.func.when(SkillForm("t"), SkillForm("1 + 2 /* ; */")) == 3
+    finally:
+        for name in (rows_name, list_name, dpl_name, obj_name):
+            with contextlib.suppress(KeyError, UnboundVariable):
+                del ns.variable[name]
 
 
 def test_remote_large_transfer_chunking(

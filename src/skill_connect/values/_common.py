@@ -166,7 +166,7 @@ def _skill_table_expr(entries: Any) -> str:
     pairs = " ".join(
         f"list({_skill_value_expr(key)} {_skill_value_expr(value)})" for key, value in entries
     )
-    return f"ycSkillConnect::_FormTable(list({pairs}))"
+    return f"ycSkillConnect::FormTable(list({pairs}))"
 
 
 def _ref_skill_expr(ref_id: str) -> str:
