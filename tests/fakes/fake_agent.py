@@ -14,7 +14,13 @@ from skill_connect import protocol
 class FakeAgentServer:
     """Accept one AgentLink handshake, read one frame, then close the socket."""
 
-    def __init__(self, *, agent_pid: int | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        agent_pid: int | None = None,
+        agent_version: str | None = None,
+        legacy_version: bool = False,
+    ) -> None:
         self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.server.bind(("127.0.0.1", 0))
@@ -22,6 +28,9 @@ class FakeAgentServer:
         self.server.settimeout(5.0)
         self.port = self.server.getsockname()[1]
         self.agent_pid = os.getpid() if agent_pid is None else agent_pid
+        self.agent_version = agent_version
+        self.legacy_version = legacy_version
+        self.hello: dict[str, Any] | None = None
         self.received: list[dict[str, Any]] = []
         self.done = threading.Event()
         self.thread = threading.Thread(target=self._run, name="fake-agent", daemon=True)
@@ -43,13 +52,16 @@ class FakeAgentServer:
             hello = reader.read()
             if hello is None:
                 return
-            writer.write(
-                {
-                    "type": protocol.HELLO_ACK,
-                    "protocol": protocol.PROTOCOL_VERSION,
-                    "agent_pid": self.agent_pid,
-                }
-            )
+            self.hello = hello
+            ack: dict[str, Any] = {
+                "type": protocol.HELLO_ACK,
+                "protocol": protocol.PROTOCOL_VERSION,
+                "agent_pid": self.agent_pid,
+            }
+            if self.agent_version is not None:
+                field = "version" if self.legacy_version else "agent_version"
+                ack[field] = self.agent_version
+            writer.write(ack)
             message = reader.read()
             while message is not None:
                 if message.get("type") == protocol.OP and message.get("op") == "official_functions":

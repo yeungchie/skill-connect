@@ -16,7 +16,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from . import client_config
+from . import __version__, client_config
 from ._compat import write_text_lf
 from .client_config import CONFIG_NAME
 from .convert import to_wire
@@ -434,6 +434,8 @@ def _cmd_sessions(args: argparse.Namespace) -> int:
     client, _, _ = _resolve_client(args)
     try:
         sessions = client.sessions
+        client_version = getattr(client, "client_version", __version__)
+        bridge_version = getattr(client, "bridge_version", None)
     finally:
         client.close()
     if args.json:
@@ -449,6 +451,8 @@ def _cmd_sessions(args: argparse.Namespace) -> int:
                         "agent_alive": item.agent_alive,
                         "ciw_alive": item.ciw_alive,
                         "last_seen": item.last_seen,
+                        "client_version": client_version,
+                        "bridge_version": bridge_version,
                         "agent_version": item.agent_version,
                     }
                     for item in sessions

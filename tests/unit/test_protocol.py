@@ -45,6 +45,15 @@ def test_session_registry_prefers_last_seen() -> None:
     assert session.last_seen == 20
 
 
+def test_session_registry_normalizes_agent_version() -> None:
+    session = _session_from_registry({"instance_id": "ABCD2345", "agent_version": " 0.2.0 "})
+    assert session.agent_version == "0.2.0"
+    assert (
+        _session_from_registry({"instance_id": "ABCD2345", "agent_version": None}).agent_version
+        == ""
+    )
+
+
 def test_frame_roundtrip() -> None:
     message = {"type": "EXEC", "request_id": "r_1", "code": "1 + 2", "note": "中文"}
     data = encode_frame(message)

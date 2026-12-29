@@ -67,6 +67,7 @@ class Instance:
         self.code = normalize_code(code)
         self.display = protocol.display_code(self.code)
         self.label = label
+        self.agent_version = ""
         self._timeout = _validate_timeout(timeout)
         # 同一 Instance 的请求、上传与 namespace 缓存共用这把可重入锁。
         self._lock = threading.RLock()

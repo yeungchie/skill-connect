@@ -41,6 +41,7 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 ```
 
 - `client.sessions` 返回当前存活实例的 `SessionInfo` 元组：`code`、`label`、`pid`、`workdir`、`hostname`、`agent_alive`、`ciw_alive`、`last_seen`、`agent_version`。`session.instance(lazy_init=..., timeout=...)` 等价于 `client.instance(session.code, ...)`；快照较旧时可重新读取 `sessions`。
+- 版本：`client.client_version` 是客户端版本，`client.bridge_version` 是远程 Bridge 版本（本地/未连接为 `None`），`session.agent_version` / 绑定后的 `inst.agent_version` 是 Agent 版本。协议兼容但包版本不一致时会发出 `version skew` 告警；按告警定位并统一升级组件。
 - `client.instance()` 用于已知 `code` 或 `label` 但尚未取得会话快照时，必须显式给出其一，不会自动使用 `[current].instance`。`label` 重名会抛 `AmbiguousInstance`，改用 `code`；无匹配抛 `InstanceNotFound`。`lazy_init=True` 跳过绑定阶段初始化（当前为 IL 官方函数补全列表预加载），默认 `False` 保持原行为；CIW 阻塞时不需要执行 SKILL 的控制句柄可用它。
 - `client.current(*, lazy_init=False, timeout=None)` 仅用于 `RunPython` / `RunPythonCode` 子进程中的 `LocalClient`：按环境注入的当前实例 `code` / `label` 调用 `instance()` 并返回 `Instance`；没有活动 Agent 或不在这些入口启动时抛 `SkillConnectError`。
 - `code` 不区分大小写，连字符和空格会被规范化去掉，例如 `"7K4M-2XQ9"` 与 `"7K4M2XQ9"` 等价；传给 `client.instance()` 时可直接使用 `session.code`。

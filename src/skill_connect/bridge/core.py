@@ -18,6 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from .. import __version__ as VERSION
 from .. import _runtime, protocol, server_config, server_log
 from .._compat import BooleanOptionalAction
 from ..i18n import (
@@ -32,7 +33,6 @@ from ..i18n import (
 from .files import FileService
 from .run import RunService
 
-VERSION = "0.1.0"
 _FILE_KINDS = frozenset(
     {
         protocol.FILE_OPEN,
@@ -119,6 +119,7 @@ class AgentLink:
         bridge_id: str = "",
         bridge_log: str = "",
         bridge_log_dir: str = "",
+        client_version: str = "",
     ) -> None:
         address = str(entry.get("socket") or "")
         if not address:
@@ -132,6 +133,7 @@ class AgentLink:
         self.closed = threading.Event()
         self.agent_log = ""
         self.agent_log_dir = ""
+        self.agent_version = ""
         self.agent_pid = _as_int(entry.get("pid"))
         self.agent_start_ticks = _as_int(entry.get("agent_start_ticks"))
         self.ciw_pid = _as_int(entry.get("ciw_pid"))
@@ -151,11 +153,16 @@ class AgentLink:
                 "bridge_pid": os.getpid(),
                 "bridge_log": bridge_log,
                 "bridge_log_dir": bridge_log_dir,
+                "bridge_version": VERSION,
+                "client_version": client_version,
             }
         )
         reply = self.reader.read()
         if not isinstance(reply, dict) or reply.get("type") != protocol.HELLO_ACK:
             raise OSError(f"agent {self.code} refused the handshake")
+        self.agent_version = (
+            _version_field(reply.get("agent_version")) or _version_field(reply.get("version")) or ""
+        )
         self.agent_log = str(reply.get("agent_log") or "")
         self.agent_log_dir = str(reply.get("agent_log_dir") or "")
         reply_pid = _as_int(reply.get("agent_pid"))
@@ -307,6 +314,7 @@ class Bridge:
         self.bridge_id = "b_" + secrets.token_hex(6)
         self.inline = protocol.DEFAULT_INLINE_BUDGET
         self.chunk = protocol.DEFAULT_CHUNK_SIZE
+        self._client_version: str | None = None
         self._write_lock = threading.Lock()
         self.out = protocol.FrameWriter(stdout, lock=self._write_lock)
         self.links: dict[str, AgentLink] = {}
@@ -395,11 +403,30 @@ class Bridge:
                 return False
             self.inline = protocol.clamp_inline_budget(message.get("inline"))
             self.chunk = protocol.clamp_chunk_size(message.get("chunk"))
+            self._client_version = _version_field(message.get("client_version"))
             self.runs.configure(inline=self.inline, chunk=self.chunk)
+            self.log.event(
+                "event_bridge_hello",
+                level="debug",
+                bridge_id=self.bridge_id,
+                session_id=self.session_id,
+                client_version=self._client_version,
+                bridge_version=VERSION,
+            )
+            if self._client_version and self._client_version != VERSION:
+                self.log.event(
+                    "event_version_skew",
+                    level="warning",
+                    bridge_id=self.bridge_id,
+                    session_id=self.session_id,
+                    client_version=self._client_version,
+                    bridge_version=VERSION,
+                )
             self.out.write(
                 {
                     "type": protocol.HELLO_ACK,
                     "protocol": protocol.PROTOCOL_VERSION,
+                    "bridge_version": VERSION,
                     "server_version": VERSION,
                     "session_id": self.session_id,
                     "max_frame": protocol.DEFAULT_MAX_FRAME,
@@ -528,6 +555,7 @@ class Bridge:
                     bridge_id=self.bridge_id,
                     bridge_log=self.log.log_file,
                     bridge_log_dir=self.log.log_dir,
+                    client_version=self._client_version or "",
                 )
             except OSError:
                 self.log.event(
@@ -538,6 +566,19 @@ class Bridge:
                     code=code,
                 )
                 return None
+            if link.agent_version and link.agent_version != VERSION:
+                self.log.event(
+                    "event_version_skew",
+                    level="warning",
+                    bridge_id=self.bridge_id,
+                    session_id=self.session_id,
+                    code=code,
+                    client_version=self._client_version,
+                    bridge_version=VERSION,
+                    agent_version=link.agent_version,
+                    agent_log=link.agent_log,
+                    agent_log_dir=link.agent_log_dir,
+                )
             with self.links_lock:
                 self.links[code] = link
             self.log.event(
@@ -545,6 +586,9 @@ class Bridge:
                 bridge_id=self.bridge_id,
                 session_id=self.session_id,
                 code=code,
+                bridge_version=VERSION,
+                client_version=self._client_version,
+                agent_version=link.agent_version or None,
                 agent_pid=link.agent_pid,
                 ciw_pid=link.ciw_pid,
                 agent_log=link.agent_log,
@@ -644,6 +688,14 @@ def _as_int(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _version_field(value: Any) -> str | None:
+    if isinstance(value, str):
+        text = value.strip()
+        if text:
+            return text
+    return None
 
 
 def build_parser(lang: str | None = None) -> argparse.ArgumentParser:

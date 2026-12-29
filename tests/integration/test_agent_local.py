@@ -1,10 +1,12 @@
 import contextlib
+import json
 import math
 import threading
 import time
 
 import pytest
 
+from skill_connect import __version__
 from skill_connect.client import Client
 from skill_connect.errors import SessionGone, SkillConnectError, SkillEvalError, SkillTimeout
 from skill_connect.values import SkillForm, SkillList, SkillListIter, SkillTable, Symbol
@@ -14,10 +16,13 @@ def test_exec_roundtrip_over_local_transport(stack) -> None:
     agent, ciw = stack
     client = Client.local(runtime=agent.runtime)
     try:
+        assert client.client_version == __version__
+        assert client.bridge_version is None
         sessions = client.sessions
         assert [item.code for item in sessions] == ["ABCD2345"]
-        assert sessions[0].agent_version == "0.1.0"
+        assert sessions[0].agent_version == __version__
         inst = client.instance("ABCD-2345")
+        assert inst.agent_version == __version__
         result = inst.exec("1 + 2", timeout=5.0)
         assert result.ok
         assert result.value == 3
@@ -35,6 +40,39 @@ def test_exec_roundtrip_over_local_transport(stack) -> None:
         assert bad.error.code == "SKILL_EVAL_ERROR"
         with pytest.raises(SkillEvalError):
             bad.raise_for_status()
+    finally:
+        client.close()
+
+
+def test_local_sessions_warn_on_agent_version_skew(stack) -> None:
+    agent, _ = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        assert agent._instance_file is not None
+        data = json.loads(agent._instance_file.read_text(encoding="utf-8"))
+        data["agent_version"] = "0.0.9"
+        agent._instance_file.write_text(json.dumps(data), encoding="utf-8")
+        with pytest.warns(RuntimeWarning, match="version skew") as recorded:
+            sessions = client.sessions
+        assert sessions[0].agent_version == "0.0.9"
+        message = str(recorded[0].message)
+        assert f"client={__version__}" in message
+        assert "bridge=n/a" in message
+        assert "agent=0.0.9" in message
+        assert "instance=ABCD-2345" in message
+        assert "differs from client: agent" in message
+    finally:
+        client.close()
+
+
+def test_local_close_clears_agent_version_cache(stack) -> None:
+    agent, _ = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        instance = client.instance("ABCD2345")
+        assert client._agent_versions["ABCD2345"] == __version__
+        instance.close()
+        assert "ABCD2345" not in client._agent_versions
     finally:
         client.close()
 

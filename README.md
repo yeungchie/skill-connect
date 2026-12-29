@@ -205,6 +205,12 @@ with sessions[0].instance(timeout=600) as inst:
 `inst.close()`，需要同时操作多个远程实例时创建多个 Client。local 模式下每个实例
 一条本地 socket，可以同时绑定多个。
 
+版本信息可从 `client.client_version`、`client.bridge_version`（本地模式或尚未连接时为
+`None`）与 `session.agent_version`（绑定后为 `inst.agent_version`）读取。协议兼容但
+客户端、Bridge、Agent 包版本不一致时，首次发现会发出 `version skew` 的
+`RuntimeWarning`，说明具体组件、版本、目标与实例；Bridge/Agent 日志同步记录
+`event_version_skew`，告警不阻断连接。
+
 只做 X11 旁路诊断/截图时使用独立的 `client.x11(code, label=...)`（已有 `SessionInfo`
 时用 `session.x11()`）；它返回
 `X11Session`，不会创建 `Instance`，不触发官方函数列表初始化，也不占用活跃 Instance
@@ -667,6 +673,8 @@ JSON。`--host` 与 `--local` 互斥，`--local` 不使用 SSH/Bridge 且不能�
 
 `status` 只读取本地配置，显示生效的 profile、host、user 与实例选择，不连接服务器；
 实时实例列表使用 `sessions`，实例忙闲使用 `busy`。
+`sessions --json` 的每一项同时包含 `client_version`、`bridge_version` 与
+`agent_version`。
 
 `run` 对应 `Client.run`，在目标机器上执行普通进程，不要求也不使用实例 code/label，
 不经过 Agent 或 Virtuoso 队列。参数默认按 argv 解释；需要 shell 语法时使用

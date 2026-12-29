@@ -12,7 +12,7 @@ from typing import Any
 
 from fakes.fake_agent import FakeAgentServer
 
-from skill_connect import protocol
+from skill_connect import __version__, protocol
 from skill_connect.client import Client
 from skill_connect.transport._pump import ReaderPump
 
@@ -76,7 +76,11 @@ def test_bridge_lists_and_forwards(stack, tmp_path: Path) -> None:
     try:
         sessions = client.sessions
         assert [item.code for item in sessions] == ["ABCD2345"]
+        assert client.client_version == __version__
+        assert client.bridge_version == __version__
+        assert sessions[0].agent_version == __version__
         instance = client.instance("ABCD2345")
+        assert instance.agent_version == __version__
         result = instance.exec("1 + 2", timeout=5.0)
         assert result.ok, transport.stderr
         assert result.value == 3
@@ -94,6 +98,17 @@ def test_bridge_lists_and_forwards(stack, tmp_path: Path) -> None:
         event.get("event") == "event_bridge_link_stop" and event.get("reason") == "client detached"
         for event in events
     )
+    agent_logs = list(agent.runtime.rglob("agent-*.jsonl"))
+    assert agent_logs
+    agent_events = [
+        json.loads(line)
+        for log in agent_logs
+        for line in log.read_text(encoding="utf-8").splitlines()
+    ]
+    session_event = next(event for event in agent_events if event["event"] == "event_session_start")
+    assert session_event["client_version"] == __version__
+    assert session_event["bridge_version"] == __version__
+    assert session_event["agent_version"] == __version__
 
 
 def test_bridge_fails_inflight_request_when_agent_disappears(tmp_path: Path) -> None:

@@ -11,7 +11,7 @@ MCP 不是 skill-connect 的必需入口：批处理脚本、一次性自动化�
 - `profile` 可选，缺省使用服务端启动时配置的当前 profile。需要其他 profile 时每次调用显式传入。
 - 实例类工具必须且只能传 `code` 或 `label` 之一；`code` 不区分大小写，连字符和空格会被忽略，`label` 重名时改传 `code`。
 - 不要假设存在隐式的“当前实例”。先调用 `list_instances` 获取最新快照（每次调用重新查询），找不到实例时报告 `INSTANCE_NOT_FOUND`，不要换一个实例重试。
-- `status` 只报告连接与实例可见性：连接失败时返回 `ok=false`、`connected=false` 和 `error`，本身不抛工具错误；配置/profile 错误才是工具错误。
+- `status` 只报告连接与实例可见性：连接失败时返回 `ok=false`、`connected=false` 和 `error`，本身不抛工具错误；配置/profile 错误才是工具错误。成功时 `status` / `list_instances` 含 `client_version`、`bridge_version`，每个实例含 `agent_version`。
 
 ## 工具总览
 

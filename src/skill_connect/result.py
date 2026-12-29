@@ -182,6 +182,8 @@ def _result_from_message(message: dict[str, Any], instance: str) -> Result:
 
 def _session_from_registry(entry: dict[str, Any]) -> SessionInfo:
     code = normalize_code(str(entry.get("instance_id") or entry.get("code") or ""))
+    raw_agent_version = entry.get("agent_version")
+    agent_version = raw_agent_version.strip() if isinstance(raw_agent_version, str) else ""
     return SessionInfo(
         code=code,
         label=str(entry.get("label", "")),
@@ -191,7 +193,7 @@ def _session_from_registry(entry: dict[str, Any]) -> SessionInfo:
         agent_alive=bool(entry.get("agent_alive", True)),
         ciw_alive=bool(entry.get("ciw_alive", True)),
         last_seen=entry.get("last_seen", entry.get("start_time")),
-        agent_version=str(entry.get("agent_version", "")),
+        agent_version=agent_version,
     )
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import subprocess
 import sys
@@ -11,7 +12,7 @@ from typing import Any, cast
 import pytest
 from fakes.fake_agent import FakeAgentServer
 
-from skill_connect import protocol
+from skill_connect import __version__, protocol
 from skill_connect.bridge import AgentLink, Bridge, process_alive, process_start_ticks
 
 
@@ -24,6 +25,91 @@ def _entry(server: FakeAgentServer, **fields: Any) -> dict[str, Any]:
     }
     entry.update(fields)
     return entry
+
+
+def _log_events(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_bridge_handshake_exposes_bridge_version_and_logs_client_skew(tmp_path: Path) -> None:
+    out = io.BytesIO()
+    bridge = Bridge(io.BytesIO(), out, runtime=tmp_path, log_dir=str(tmp_path / "logs"))
+    try:
+        assert bridge._handle(
+            {
+                "type": protocol.HELLO,
+                "protocol": protocol.PROTOCOL_VERSION,
+                "client_version": "0.0.9",
+            }
+        )
+        frame = protocol.FrameReader(io.BytesIO(out.getvalue())).read()
+        assert frame is not None
+        assert frame["bridge_version"] == __version__
+        assert frame["server_version"] == __version__
+        events = _log_events(Path(bridge.log.log_file))
+        skew = next(event for event in events if event["event"] == "event_version_skew")
+        assert skew["client_version"] == "0.0.9"
+        assert skew["bridge_version"] == __version__
+        assert skew["session_id"] == bridge.session_id
+    finally:
+        bridge.log.close()
+
+
+@pytest.mark.parametrize("legacy_version", [False, True])
+def test_agent_link_records_agent_version(legacy_version: bool) -> None:
+    server = FakeAgentServer(agent_version="0.0.8", legacy_version=legacy_version)
+    link = AgentLink(
+        _entry(server),
+        "s_test",
+        4096,
+        65536,
+        lambda frame: None,
+        client_version=__version__,
+    )
+    try:
+        assert link.agent_version == "0.0.8"
+        assert server.hello is not None
+        assert server.hello["bridge_version"] == __version__
+        assert server.hello["client_version"] == __version__
+    finally:
+        link.close(notify=False)
+        server.close()
+
+
+def test_bridge_logs_agent_version_skew(tmp_path: Path) -> None:
+    server = FakeAgentServer(agent_version="0.0.8")
+    runtime = tmp_path / "runtime"
+    registry = runtime / "instances" / "ABCD2345.json"
+    registry.parent.mkdir(parents=True)
+    registry.write_text(
+        json.dumps(
+            {
+                "instance_id": "ABCD2345",
+                "socket": server.address,
+                "pid": os.getpid(),
+                "ciw_pid": os.getpid(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    bridge = Bridge(io.BytesIO(), io.BytesIO(), runtime=runtime, log_dir=str(tmp_path / "logs"))
+    link = None
+    try:
+        link = bridge._link("ABCD2345", request_id="r_test")
+        assert link is not None
+        assert link.agent_version == "0.0.8"
+        events = _log_events(Path(bridge.log.log_file))
+        skew = next(event for event in events if event["event"] == "event_version_skew")
+        assert skew["bridge_version"] == __version__
+        assert skew["agent_version"] == "0.0.8"
+        assert skew["code"] == "ABCD2345"
+    finally:
+        if link is not None:
+            link.close(notify=False)
+        bridge.log.close()
+        server.close()
 
 
 def test_process_alive_distinguishes_unknown_and_dead() -> None:

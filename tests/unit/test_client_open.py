@@ -1,12 +1,65 @@
+from __future__ import annotations
+
 import inspect
+import queue
+import warnings
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from skill_connect import Client, Instance, protocol
+from skill_connect import Client, Instance, __version__, protocol
 from skill_connect.errors import ClientClosed, SessionGone, SkillEvalError
 from skill_connect.result import ErrorInfo, Result
+
+
+class _OpenTransport:
+    def __init__(self, *, bridge_version: str) -> None:
+        self.hello = queue.Queue()
+        self.hello.put(
+            {
+                "type": protocol.HELLO_ACK,
+                "protocol": protocol.PROTOCOL_VERSION,
+                "session_id": "s_test",
+                "bridge_version": bridge_version,
+            }
+        )
+        self.routes: dict[str, queue.Queue[Any]] = {}
+        self.sent: list[dict[str, Any]] = []
+
+    def send(self, message: dict[str, Any]) -> None:
+        self.sent.append(message)
+        kind = message.get("type")
+        request_id = str(message.get("request_id") or "")
+        route = self.routes.get(request_id)
+        if route is None:
+            return
+        if kind == protocol.FILE_OPEN:
+            route.put(
+                {
+                    "type": protocol.FILE_OK,
+                    "request_id": request_id,
+                    "handle": "h_test",
+                    "position": 0,
+                    "path": message["path"],
+                }
+            )
+        elif kind == protocol.FILE_CLOSE:
+            route.put({"type": protocol.FILE_OK, "request_id": request_id})
+
+    def recv(self, timeout: float | None = None) -> dict[str, Any] | None:
+        return self.hello.get(timeout=timeout)
+
+    def expect(self, key: str) -> queue.Queue[Any]:
+        route: queue.Queue[Any] = queue.Queue()
+        self.routes[key] = route
+        return route
+
+    def release(self, key: str) -> None:
+        self.routes.pop(key, None)
+
+    def close(self) -> None:
+        pass
 
 
 def test_local_open_binary_roundtrip_and_file_object(tmp_path: Path) -> None:
@@ -24,6 +77,27 @@ def test_local_open_binary_roundtrip_and_file_object(tmp_path: Path) -> None:
         assert handle.closed
         with client.open(path, "rb") as handle:
             assert handle.read() == b"\x00\xffhello"
+    finally:
+        client.close()
+
+
+def test_remote_open_warns_once_on_bridge_version_skew() -> None:
+    transport = _OpenTransport(bridge_version="0.0.9")
+    client = Client._for_transport(transport)
+    try:
+        with pytest.warns(RuntimeWarning, match="version skew") as recorded:
+            handle = client.open("remote.txt", "r")
+        message = str(recorded[0].message)
+        assert f"client={__version__}" in message
+        assert "bridge=0.0.9" in message
+        assert "agent=unknown" in message
+        handle.close()
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            second = client.open("remote.txt", "r")
+            second.close()
+        assert caught == []
     finally:
         client.close()
 

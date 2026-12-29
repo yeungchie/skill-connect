@@ -13,6 +13,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
+from .. import __version__
 from ..errors import (
     SkillConnectError,
 )
@@ -667,6 +668,13 @@ def _session_payload(session: SessionInfo) -> dict[str, Any]:
     }
 
 
+def _client_version_fields(client: Any) -> dict[str, Any]:
+    return {
+        "client_version": getattr(client, "client_version", __version__),
+        "bridge_version": getattr(client, "bridge_version", None),
+    }
+
+
 def _window_payload(window: Any) -> dict[str, Any]:
     return {
         "window_id": window.window_id,
@@ -837,6 +845,7 @@ class Toolbox:
                 "connected": True,
                 "instance_count": len(instances),
                 "instances": instances,
+                **_client_version_fields(client),
             }
         )
 
@@ -850,6 +859,7 @@ class Toolbox:
                 "profile": effective,
                 "instance_count": len(instances),
                 "instances": instances,
+                **_client_version_fields(client),
             }
         )
 

@@ -28,6 +28,7 @@
 | `DPLFormatError` | 变量不是合法 DPL 结构 | 确认目标变量确实是 DPL；必要时检查变量内容 |
 | `ArgTooLarge` / `FrameTooLarge` | 参数或帧超过协议限制 | 拆分操作或数据；不要手工绕协议 |
 | `ProtocolError` / `unsupported OP` | 客户端与服务端资产版本不匹配或协议不支持 | 让用户更新服务端资产并重新 `Start()`；不要继续混用旧服务端 |
+| `RuntimeWarning`：`version skew` | 协议兼容但客户端、Bridge、Agent 包版本不一致 | 按告警列出的组件、目标与实例定位旧版本；统一安装同一发布版本并重启 Virtuoso/实例，不要忽略后继续混用 |
 | `TransportError` / `ConnectionClosed` / `HandshakeError` | SSH、本地 socket 或连接握手失败 | 报告具体传输错误；由用户检查网络/服务；不要静默切换连接或重放副作用操作 |
 | `X11Unavailable` / `X11Disabled` | 服务端无可用 X display/缺依赖，或截屏/动作被配置禁用 | 报告用户检查服务端 `x11` 可选依赖、`DISPLAY`/`XAUTHORITY` 与 `config.toml` 的 `x11_*` 开关 |
 | `X11Busy` / `X11Timeout` | X11 侧路队列满或操作超时 | 稍后重试诊断；不要因此判断 CIW 已死 |
@@ -47,6 +48,7 @@
 
 - 每个文件一行一个 JSON 事件；单文件超过上限后继续写 `agent-2.jsonl`、`agent-3.jsonl`…，不轮转也不自动清理旧文件。
 - Agent 日志包含实例 `code`、CIW PID、执行耗时、状态、错误、以及截断后的 SKILL 代码/表达式（由服务端日志配置控制）；Bridge 日志记录连接与请求转发。
+- 三方版本不一致时，客户端发 `RuntimeWarning`；Bridge/Agent 日志写入 `event_version_skew`，字段包含 `client_version` / `bridge_version` / `agent_version` 及对应实例、日志定位信息。
 - 客户端侧可用 `skill-connect sessions`、`skill-connect busy`、`skill-connect exec --verbose`、`skill-connect exec --json` 辅助定位；`status` 只读取本地配置，不代表服务端状态。
 - 这些 CLI 用于人工排障/诊断；常规操作通过 Python API 完成。
 - 日志可能包含项目名、变量名或部分代码文本；不要把日志中的敏感信息直接粘贴或写入无关位置。

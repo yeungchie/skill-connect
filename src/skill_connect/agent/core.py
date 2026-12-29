@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from .. import __version__ as VERSION
 from .. import _runtime, protocol, server_config, server_log
 from .._compat import BooleanOptionalAction
 from ..i18n import (
@@ -41,7 +42,6 @@ from ..i18n import (
 )
 from .x11 import X11Config, X11Service
 
-VERSION = "0.1.0"
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 CODE_PATTERN = re.compile(r"^[A-Z0-9]{4,16}$")
 CODE_ATTEMPTS = 16
@@ -72,6 +72,14 @@ def _integer_field(value: Any, *, default: int, field: str, minimum: int = 0) ->
     if result < minimum:
         raise ValueError(f"{field} must be >= {minimum}")
     return result
+
+
+def _version_field(value: Any) -> str | None:
+    if isinstance(value, str):
+        text = value.strip()
+        if text:
+            return text
+    return None
 
 
 try:
@@ -562,6 +570,7 @@ class Session:
                         "max_frame": protocol.DEFAULT_MAX_FRAME,
                         "inline": inline,
                         "chunk": chunk,
+                        "agent_version": VERSION,
                         "version": VERSION,
                         **self.agent._hello_log_fields(),
                     }
@@ -813,6 +822,8 @@ class Agent:
     def _log_session_start(self, hello: dict[str, Any], session_id: str) -> None:
         if self.log is None:
             return
+        client_version = _version_field(hello.get("client_version"))
+        bridge_version = _version_field(hello.get("bridge_version"))
         self.log.event(
             "event_session_start",
             session_id=session_id,
@@ -822,7 +833,27 @@ class Agent:
             bridge_pid=hello.get("bridge_pid"),
             bridge_log=hello.get("bridge_log"),
             bridge_log_dir=hello.get("bridge_log_dir"),
+            client_version=client_version,
+            bridge_version=bridge_version,
+            agent_version=VERSION,
         )
+        if (client_version and client_version != VERSION) or (
+            bridge_version and bridge_version != VERSION
+        ):
+            self.log.event(
+                "event_version_skew",
+                level="warning",
+                session_id=session_id,
+                code=self.code,
+                display=self.display,
+                bridge_id=hello.get("bridge_id"),
+                bridge_pid=hello.get("bridge_pid"),
+                bridge_log=hello.get("bridge_log"),
+                bridge_log_dir=hello.get("bridge_log_dir"),
+                client_version=client_version,
+                bridge_version=bridge_version,
+                agent_version=VERSION,
+            )
         self.log.event("event_agent_ready", level="debug", session_id=session_id)
 
     def _open_instance(self) -> None:
@@ -2043,6 +2074,7 @@ class Agent:
                     "session_id": session.session_id,
                     "inline": inline,
                     "chunk": chunk,
+                    "agent_version": VERSION,
                     "version": VERSION,
                     **self._hello_log_fields(),
                 }

@@ -323,3 +323,9 @@ Agent 的 socket 与实例注册表放在：
 `table_read`；旧服务端资产不认识该 OP，会返回 `unsupported OP`。此时应升级服务端
 资产并重新 `Start()` 实例，而不是继续混用新旧版本；`table_read` 不自动回退到
 `table_get`，因为旧 OP 无法返回 table 的默认值，回退会静默改变语义。
+
+客户端可通过 `client.client_version`、`client.bridge_version` 与
+`session.agent_version`（绑定后也可读 `instance.agent_version`）查看三方版本。
+协议兼容但包版本不一致时，客户端会在首次发现时发出 `version skew` 的
+`RuntimeWarning`，Bridge/Agent 日志也会记录 `event_version_skew`；告警不阻断连接，
+但混用不同发布版本可能产生行为差异，应按同一版本重新安装并重启 Virtuoso/实例。

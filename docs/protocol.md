@@ -46,6 +46,20 @@ Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
 | `QUERY` | Client → Agent | 按 `request_id` 查回执 |
 | `BYE` | 双向 | 优雅关闭 |
 
+## 握手与版本
+
+`HELLO` 携带 `protocol` 与 `client_version`；Bridge 转发到 Agent 时附带
+`client_version` 与 `bridge_version`。`HELLO_ACK` 暴露对应组件版本：
+
+| 方向 | 字段 | 含义 |
+| --- | --- | --- |
+| Bridge → Client | `bridge_version` | Bridge 包版本（同时保留旧字段 `server_version`） |
+| Agent → Client/Bridge | `agent_version` | Agent 包版本（同时保留旧字段 `version`） |
+
+协议版本不一致时握手失败并返回 `PROTOCOL_ERROR`。协议兼容但包版本不一致时连接继续：
+客户端首次发现偏斜时发出 `RuntimeWarning`，消息列出已识别的 `client` / `bridge` /
+`agent` 版本（以及目标和实例）；Bridge 与 Agent 在各自日志中写入 `event_version_skew`。
+
 `EXEC` 的 payload：
 
 ```json

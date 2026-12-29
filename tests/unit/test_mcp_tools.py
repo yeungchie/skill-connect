@@ -175,6 +175,9 @@ class ToolX11:
 
 
 class ToolClient:
+    client_version = "0.2.0"
+    bridge_version = "0.3.0"
+
     def __init__(self, profile: str, backend: ToolBackend) -> None:
         self.profile = profile
         self.backend = backend
@@ -376,6 +379,8 @@ def test_status_and_list_instances() -> None:
     assert listed.is_error is False
     assert listed.structured["profile"] == "dev"
     assert listed.structured["instance_count"] == 1
+    assert listed.structured["client_version"] == "0.2.0"
+    assert listed.structured["bridge_version"] == "0.3.0"
     assert listed.structured["instances"][0]["code"] == "AAAA1111"
     assert listed.structured["instances"][0]["label"] == "main#1"
 
@@ -383,6 +388,8 @@ def test_status_and_list_instances() -> None:
     assert status.is_error is False
     assert status.structured["connected"] is True
     assert status.structured["instance_count"] == 1
+    assert status.structured["client_version"] == "0.2.0"
+    assert status.structured["bridge_version"] == "0.3.0"
 
     backend.connection_error = SkillTimeout("connect timeout")
     status_down = toolbox.call("status", {})

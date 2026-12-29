@@ -168,3 +168,5 @@
   先 `ycSkillConnect::Stop()` 再 `ycSkillConnect::Start()` 才会用新版本/新参数启动。
 - 旧 Agent 退出时删除注册文件与 socket；Bridge 过滤 pid 已失效的实例。
 - 协议版本不匹配时握手失败并报 `PROTOCOL_ERROR`。
+- 协议兼容但包版本不一致时连接继续；客户端发出 `version skew` 告警，Bridge/Agent
+  日志记录 `event_version_skew`，用于定位未同步升级的组件。

@@ -118,7 +118,10 @@ class Client:
         self._ssh: Transport | None = None
         self._injected = _transport
         self._injected_ready = False
-        self.server_version: str | None = None
+        self._bridge_version: str | None = None
+        self._agent_versions: dict[str, str] = {}
+        self._version_warnings: set[tuple[str, str]] = set()
+        self._version_lock = threading.Lock()
         self._local: dict[str, LocalTransport] = {}
         self._local_lock = threading.RLock()
         self._instances: weakref.WeakSet[Instance] = weakref.WeakSet()
@@ -143,7 +146,6 @@ class Client:
         self._server_encoding: str | None = None
         self._server_runtime: str | None = None
         self._closed = False
-        self._version_warned = False
         # from_config() 保存的原始配置快照，不随显式参数或磁盘修改变化。
         self._config: dict[str, Any] | None = None
         self.trace: Callable[[dict[str, Any]], None] | None = None
@@ -183,6 +185,18 @@ class Client:
         if self._config is None:
             return None
         return copy.deepcopy(self._config)
+
+    @property
+    def client_version(self) -> str:
+        """当前客户端包的版本。"""
+
+        return _version()
+
+    @property
+    def bridge_version(self) -> str | None:
+        """当前连接的 Bridge 包版本；本地模式或尚未连接时为 None。"""
+
+        return self._bridge_version
 
     @classmethod
     def host(
@@ -329,7 +343,13 @@ class Client:
 
         return self._ensure_connected()
 
-    def _handshake(self, transport: Transport, timeout: float = 10.0) -> dict[str, Any]:
+    def _handshake(
+        self,
+        transport: Transport,
+        timeout: float = 10.0,
+        *,
+        instance_code: str | None = None,
+    ) -> dict[str, Any]:
         client_version = _version()
         hello = {
             "type": protocol.HELLO,
@@ -355,24 +375,74 @@ class Client:
                 f"server {reply.get('protocol')}"
             )
         self._session_id = reply.get("session_id")
-        self.server_version = reply.get("server_version") or reply.get("version")
         encoding = reply.get("encoding")
         self._server_encoding = encoding if isinstance(encoding, str) and encoding else None
         runtime = reply.get("runtime")
         self._server_runtime = runtime if isinstance(runtime, str) and runtime else None
-        if (
-            not self._version_warned
-            and self.server_version
-            and self.server_version != client_version
-        ):
-            self._version_warned = True
-            warnings.warn(
-                f"skill-connect version mismatch: client {client_version}, "
-                f"server {self.server_version}; align both sides if behavior differs",
-                RuntimeWarning,
-                stacklevel=3,
+        if self.is_local:
+            agent_version = _version_field(reply.get("agent_version")) or _version_field(
+                reply.get("version")
+            )
+            code = normalize_code(instance_code or str(getattr(transport, "code", "") or ""))
+            if agent_version and code:
+                self._agent_versions[code] = agent_version
+            self._check_version_skew(agent_version=agent_version, instance=code or None)
+        else:
+            self._bridge_version = (
+                _version_field(reply.get("bridge_version"))
+                or _version_field(reply.get("server_version"))
+                or _version_field(reply.get("version"))
             )
         return reply
+
+    def _check_version_skew(
+        self,
+        *,
+        agent_version: str | None = None,
+        instance: str | None = None,
+    ) -> None:
+        """协议兼容但包版本不一致时发出带组件与版本定位的一次性警告。"""
+
+        client_version = self.client_version
+        bridge_version = self._bridge_version
+        agent_version = _version_field(agent_version)
+        if bridge_version is not None and bridge_version != client_version:
+            key = ("bridge", bridge_version)
+        elif agent_version is not None and agent_version != client_version:
+            key = ("agent", agent_version)
+        else:
+            return
+        with self._version_lock:
+            if key in self._version_warnings:
+                return
+            self._version_warnings.add(key)
+        known = [("client", client_version)]
+        if bridge_version is not None:
+            known.append(("bridge", bridge_version))
+        if agent_version is not None:
+            known.append(("agent", agent_version))
+        differing = [name for name, version in known if version != client_version]
+        bridge_text = bridge_version
+        if bridge_text is None:
+            bridge_text = "n/a" if self.is_local else "unknown"
+        parts = [
+            f"client={client_version}",
+            f"bridge={bridge_text}",
+            f"agent={agent_version or 'unknown'}",
+        ]
+        if not self.is_local and self.destination:
+            parts.append(f"target={self.destination}")
+        if instance:
+            parts.append(f"instance={protocol.display_code(instance)}")
+        warnings.warn(
+            "skill-connect version skew: "
+            + ", ".join(parts)
+            + "; differs from client: "
+            + ", ".join(differing)
+            + "; align all components to the same package release",
+            RuntimeWarning,
+            stacklevel=3,
+        )
 
     def _existing_connection(self) -> Transport | None:
         """只返回已经建立的连接，绝不触发首次建连。"""
@@ -397,13 +467,15 @@ class Client:
         """返回指定实例使用的 transport。"""
 
         if not self.is_local:
-            return self._ensure_connected()
+            transport = self._ensure_connected()
+            self._check_version_skew()
+            return transport
         key = normalize_code(code)
         with self._local_lock:
             transport = self._local.get(key)
             if transport is None:
                 transport = LocalTransport(key, runtime=self._runtime)
-                self._handshake(transport)
+                self._handshake(transport, instance_code=key)
                 self._local[key] = transport
             return transport
 
@@ -411,12 +483,17 @@ class Client:
         transport = self._transport_for(instance.code)
         instance._transport_obj = transport
         instance._session_id = self._session_id
+        agent_version = self._agent_versions.get(normalize_code(instance.code))
+        if agent_version:
+            instance.agent_version = agent_version
         return transport
 
     def _close_instance_transport(self, code: str, transport: Transport) -> None:
+        key = normalize_code(code)
         with self._local_lock:
-            if self._local.get(code) is transport:
-                self._local.pop(code, None)
+            if self._local.get(key) is transport:
+                self._local.pop(key, None)
+                self._agent_versions.pop(key, None)
         transport.close()
 
     def _abandon_instance(self, instance: Instance) -> None:
@@ -473,7 +550,7 @@ class Client:
                 raise TransportError(f"local runtime directory is not accessible: {runtime}")
             return
         deadline = time.monotonic() + value
-        self._request_list(deadline=deadline)
+        self._sessions_until(deadline=deadline)
 
     # ---------- command execution ----------
 
@@ -644,6 +721,7 @@ class Client:
         wire_cwd = _run.wire_cwd(cwd)
         request_id = protocol.new_request_id()
         transport = self._ensure_connected()
+        self._check_version_skew()
         server_encoding = self._server_encoding or _run.default_encoding()
         input_encoding = _run.resolve_encoding(encoding, server_encoding)
         if text_mode:
@@ -802,6 +880,7 @@ class Client:
         base: str | bytes | None,
     ) -> tuple[str, int, str | bytes]:
         transport = self._ensure_connected()
+        self._check_version_skew()
         request_id = protocol.new_request_id()
         message = {
             "type": protocol.FILE_OPEN,
@@ -1170,6 +1249,16 @@ class Client:
             ]
         for session in sessions:
             session._client = self
+            if not session.agent_version:
+                cached = self._agent_versions.get(session.code)
+                if cached:
+                    session.agent_version = cached
+            self._check_version_skew(
+                agent_version=session.agent_version or None,
+                instance=session.code,
+            )
+        if not sessions:
+            self._check_version_skew()
         return tuple(sessions)
 
     def instance(
@@ -1347,6 +1436,7 @@ class Client:
         timeout: float | None = None,
     ) -> Instance:
         instance = Instance(self, session.code, label=session.label, timeout=timeout)
+        instance.agent_version = session.agent_version
         try:
             # 默认在绑定阶段完成初始化；lazy_init=True 时留给首次使用按需完成。
             if not lazy_init:
@@ -1646,6 +1736,14 @@ def _version() -> str:
     from . import __version__
 
     return __version__
+
+
+def _version_field(value: Any) -> str | None:
+    if isinstance(value, str):
+        text = value.strip()
+        if text:
+            return text
+    return None
 
 
 def _validate_timeout(timeout: float) -> float:

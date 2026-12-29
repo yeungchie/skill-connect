@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from skill_connect import protocol
+from skill_connect import __version__, protocol
 from skill_connect.client import Client
 from skill_connect.errors import (
     ClientClosed,
@@ -25,8 +25,16 @@ from skill_connect.values import BoundSymbol, RemoteRef, SkillTable, Symbol
 
 
 class ScriptedTransport:
-    def __init__(self, messages: list[dict[str, Any]]) -> None:
+    def __init__(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        instances: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.messages = list(messages)
+        self.instances = (
+            [{"instance_id": "ABCD2345", "label": "main#1"}] if instances is None else instances
+        )
         self.sent: list[dict[str, Any]] = []
 
     def send(self, message: dict[str, Any]) -> None:
@@ -47,7 +55,7 @@ class ScriptedTransport:
                 {
                     "type": protocol.LIST_RESULT,
                     "request_id": message.get("request_id"),
-                    "instances": [{"instance_id": "ABCD2345", "label": "main#1"}],
+                    "instances": self.instances,
                 },
             )
             return
@@ -338,55 +346,195 @@ def test_exec_returns_instance_gone_result_without_raising() -> None:
         result.raise_for_status()
 
 
-def test_handshake_records_server_version() -> None:
+def test_handshake_records_component_versions() -> None:
     transport = ScriptedTransport(
         [
             {
                 "type": protocol.HELLO_ACK,
                 "protocol": protocol.PROTOCOL_VERSION,
                 "session_id": "s_test",
-                "server_version": "0.1.0",
+                "bridge_version": __version__,
                 "runtime": "/tmp/skill-connect-runtime",
             }
         ]
     )
     client = Client._for_transport(transport, chunk=32768)
+    assert client.client_version == __version__
+    assert client.bridge_version is None
     client._handshake(transport)
-    assert client.server_version == "0.1.0"
+    assert client.bridge_version == __version__
     assert client._server_runtime == "/tmp/skill-connect-runtime"
     assert transport.sent[0]["inline"] == protocol.DEFAULT_INLINE_BUDGET
     assert transport.sent[0]["chunk"] == 32768
 
 
-def test_handshake_warns_once_on_version_mismatch() -> None:
+def test_handshake_accepts_legacy_server_version() -> None:
     transport = ScriptedTransport(
         [
             {
                 "type": protocol.HELLO_ACK,
                 "protocol": protocol.PROTOCOL_VERSION,
                 "session_id": "s_test",
-                "server_version": "0.0.9",
+                "server_version": __version__,
             }
         ]
     )
     client = Client._for_transport(transport)
-    with pytest.warns(RuntimeWarning, match="version mismatch"):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         client._handshake(transport)
+    assert caught == []
+    assert client.bridge_version == __version__
 
-    second = ScriptedTransport(
+
+def test_sessions_warn_once_on_bridge_version_skew() -> None:
+    transport = ScriptedTransport(
         [
             {
                 "type": protocol.HELLO_ACK,
                 "protocol": protocol.PROTOCOL_VERSION,
                 "session_id": "s_test",
-                "server_version": "0.0.9",
+                "bridge_version": "0.0.9",
             }
         ]
     )
+    client = Client._for_transport(transport)
+    with pytest.warns(RuntimeWarning, match="version skew") as recorded:
+        sessions = client.sessions
+    assert sessions[0].code == "ABCD2345"
+    message = str(recorded[0].message)
+    assert f"client={__version__}" in message
+    assert "bridge=0.0.9" in message
+    assert "agent=unknown" in message
+    assert "differs from client: bridge" in message
+
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        client._handshake(second)
+        _ = client.sessions
     assert caught == []
+
+
+def test_sessions_warn_once_when_bridge_and_agent_both_skew() -> None:
+    transport = ScriptedTransport(
+        [
+            {
+                "type": protocol.HELLO_ACK,
+                "protocol": protocol.PROTOCOL_VERSION,
+                "session_id": "s_test",
+                "bridge_version": "0.0.9",
+            }
+        ],
+        instances=[
+            {
+                "instance_id": "ABCD2345",
+                "label": "main#1",
+                "agent_version": "0.0.8",
+            }
+        ],
+    )
+    client = Client._for_transport(transport)
+    with pytest.warns(RuntimeWarning, match="version skew") as recorded:
+        sessions = client.sessions
+    assert len(recorded) == 1
+    assert sessions[0].agent_version == "0.0.8"
+    message = str(recorded[0].message)
+    assert f"client={__version__}" in message
+    assert "bridge=0.0.9" in message
+    assert "agent=0.0.8" in message
+    assert "instance=ABCD-2345" in message
+    assert "differs from client: bridge, agent" in message
+
+
+def test_check_connection_warns_on_bridge_skew_without_instances() -> None:
+    transport = ScriptedTransport(
+        [
+            {
+                "type": protocol.HELLO_ACK,
+                "protocol": protocol.PROTOCOL_VERSION,
+                "session_id": "s_test",
+                "bridge_version": "0.0.9",
+            }
+        ],
+        instances=[],
+    )
+    client = Client._for_transport(transport)
+    with pytest.warns(RuntimeWarning, match="version skew") as recorded:
+        assert client.check_connection() is None
+    message = str(recorded[0].message)
+    assert f"client={__version__}" in message
+    assert "bridge=0.0.9" in message
+    assert "agent=unknown" in message
+
+
+def test_sessions_warn_with_bridge_and_agent_versions() -> None:
+    transport = ScriptedTransport(
+        [
+            {
+                "type": protocol.HELLO_ACK,
+                "protocol": protocol.PROTOCOL_VERSION,
+                "session_id": "s_test",
+                "bridge_version": __version__,
+            }
+        ],
+        instances=[
+            {
+                "instance_id": "ABCD2345",
+                "label": "main#1",
+                "agent_version": "0.0.8",
+            }
+        ],
+    )
+    client = Client._for_transport(transport)
+    with pytest.warns(RuntimeWarning, match="version skew") as recorded:
+        sessions = client.sessions
+    assert sessions[0].agent_version == "0.0.8"
+    message = str(recorded[0].message)
+    assert f"client={__version__}" in message
+    assert f"bridge={__version__}" in message
+    assert "agent=0.0.8" in message
+    assert "instance=ABCD-2345" in message
+    assert "differs from client: agent" in message
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _ = client.sessions
+    assert caught == []
+
+
+def test_local_handshake_reads_agent_version_and_warns(monkeypatch, tmp_path) -> None:
+    from skill_connect import client as client_module
+
+    class FakeLocalTransport(ScriptedTransport):
+        code = "ABCD2345"
+
+    transport = FakeLocalTransport(
+        [
+            {
+                "type": protocol.HELLO_ACK,
+                "protocol": protocol.PROTOCOL_VERSION,
+                "session_id": "s_test",
+                "version": "0.0.9",
+            }
+        ]
+    )
+    monkeypatch.setattr(
+        client_module,
+        "LocalTransport",
+        lambda code, *, runtime=None: transport,
+    )
+    client = Client.local(runtime=tmp_path)
+    try:
+        with pytest.warns(RuntimeWarning, match="version skew") as recorded:
+            assert client._transport_for("ABCD2345") is transport
+        assert client.bridge_version is None
+        assert client._agent_versions["ABCD2345"] == "0.0.9"
+        message = str(recorded[0].message)
+        assert f"client={__version__}" in message
+        assert "bridge=n/a" in message
+        assert "agent=0.0.9" in message
+        assert "instance=ABCD-2345" in message
+    finally:
+        client.close()
 
 
 def _client(*messages: dict[str, Any]) -> tuple[Client, ScriptedTransport]:

@@ -6,12 +6,13 @@ import subprocess
 import sys
 import threading
 import time
+import warnings
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from skill_connect import Client, protocol
+from skill_connect import Client, __version__, protocol
 from skill_connect.errors import ClientClosed, ProtocolError, SessionGone, TransportError
 
 
@@ -26,6 +27,7 @@ class _RunTransport:
         reject_run: bool = False,
         encoding: str = "utf-16-le",
         reject_details: dict[str, Any] | None = None,
+        bridge_version: str | None = None,
     ) -> None:
         self.sent: list[dict[str, Any]] = []
         self.routes: dict[str, queue.Queue[Any]] = {}
@@ -33,14 +35,15 @@ class _RunTransport:
         self.reject_details = reject_details
         self.encoding = encoding
         self.hello = queue.Queue()
-        self.hello.put(
-            {
-                "type": protocol.HELLO_ACK,
-                "protocol": protocol.PROTOCOL_VERSION,
-                "session_id": "s_test",
-                "encoding": encoding,
-            }
-        )
+        hello: dict[str, Any] = {
+            "type": protocol.HELLO_ACK,
+            "protocol": protocol.PROTOCOL_VERSION,
+            "session_id": "s_test",
+            "encoding": encoding,
+        }
+        if bridge_version is not None:
+            hello["bridge_version"] = bridge_version
+        self.hello.put(hello)
 
     def send(self, message: dict[str, Any] | protocol.BinaryFrame) -> None:
         self.sent.append(message)
@@ -143,6 +146,25 @@ def test_remote_run_encodes_text_input_with_handshake_server_encoding() -> None:
     )
     assert isinstance(run_frame, dict)
     assert run_frame["input_size"] == len(encoded)
+
+
+def test_remote_run_warns_once_on_bridge_version_skew() -> None:
+    transport = _RunTransport(bridge_version="0.0.9")
+    client = Client._for_transport(transport)
+    try:
+        with pytest.warns(RuntimeWarning, match="version skew") as recorded:
+            assert client.run(["echo"], text=True).stdout == "ok"
+        message = str(recorded[0].message)
+        assert f"client={__version__}" in message
+        assert "bridge=0.0.9" in message
+        assert "agent=unknown" in message
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            assert client.run(["echo"], text=True).stdout == "ok"
+        assert caught == []
+    finally:
+        client.close()
 
 
 def test_remote_run_empty_text_input_skips_bom() -> None:
