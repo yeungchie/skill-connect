@@ -296,6 +296,83 @@ let((g_send g_session)
             )
         )
 
+        ; Fixed-page cursor returns [page, more] and inlines nested lists only in deep mode.
+        funcall(g_set_var "_ListProtoFixed" "[1,2,3]")
+        let((t_iter t_xfer t_page g_nested)
+            t_iter = funcall(g_begin "_ListProtoFixed")
+            _ListProtoLast = nil
+            ycSkillConnect::_Op(
+                "r_fixed_1"
+                "2147483647"
+                lsprintf(
+                    "{\"session\":\"%s\",\"op\":\"list_iter_next\",\"ref\":\"%s\",\"args\":[2],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_session
+                    t_iter
+                )
+            )
+            unless(pcreMatchp("^XFER_BEGIN " _ListProtoLast)
+                error("test_list_protocol: fixed list_iter_next did not start a transfer")
+            )
+            t_xfer = funcall(g_xfer_id nil)
+            ycSkillConnect::_XferNext(t_xfer g_session)
+            t_page = ycSkillConnect::_Field(funcall(g_xfer_bytes nil) "items")
+            unless(equal(t_page list(list(1 2) 1))
+                error("test_list_protocol: fixed first page must be [[1,2],1]")
+            )
+            ycSkillConnect::_XferNext(t_xfer g_session)
+            unless(pcreMatchp("^XFER_END " _ListProtoLast)
+                error("test_list_protocol: fixed first transfer did not end")
+            )
+            _ListProtoLast = nil
+            ycSkillConnect::_Op(
+                "r_fixed_2"
+                "2147483647"
+                lsprintf(
+                    "{\"session\":\"%s\",\"op\":\"list_iter_next\",\"ref\":\"%s\",\"args\":[2],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_session
+                    t_iter
+                )
+            )
+            unless(pcreMatchp("^XFER_BEGIN " _ListProtoLast)
+                error("test_list_protocol: fixed list_iter_next second page failed")
+            )
+            t_xfer = funcall(g_xfer_id nil)
+            ycSkillConnect::_XferNext(t_xfer g_session)
+            t_page = ycSkillConnect::_Field(funcall(g_xfer_bytes nil) "items")
+            unless(equal(t_page list(list(3) 0))
+                error("test_list_protocol: fixed last page must be [[3],0]")
+            )
+            ycSkillConnect::_XferNext(t_xfer g_session)
+            unless(pcreMatchp("^XFER_END " _ListProtoLast)
+                error("test_list_protocol: fixed last transfer did not end")
+            )
+
+            t_iter = funcall(g_begin "_ListProtoNested")
+            _ListProtoLast = nil
+            ycSkillConnect::_Op(
+                "r_fixed_deep"
+                "2147483647"
+                lsprintf(
+                    "{\"session\":\"%s\",\"op\":\"list_iter_next_deep\",\"ref\":\"%s\",\"args\":[2],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_session
+                    t_iter
+                )
+            )
+            unless(pcreMatchp("^XFER_BEGIN " _ListProtoLast)
+                error("test_list_protocol: fixed list_iter_next_deep did not start a transfer")
+            )
+            t_xfer = funcall(g_xfer_id nil)
+            ycSkillConnect::_XferNext(t_xfer g_session)
+            t_page = ycSkillConnect::_Field(funcall(g_xfer_bytes nil) "items")
+            unless(equal(t_page list(list(1 list(2 3)) 0))
+                error("test_list_protocol: fixed deep page must inline nested lists")
+            )
+            ycSkillConnect::_XferNext(t_xfer g_session)
+            unless(pcreMatchp("^XFER_END " _ListProtoLast)
+                error("test_list_protocol: fixed deep transfer did not end")
+            )
+        )
+
         ; list_iter_next_page: budget stops before the next item without consuming it.
         funcall(g_set_var "_ListProtoPage" "[0,1,2,3,4]")
         _ListProtoLast = nil

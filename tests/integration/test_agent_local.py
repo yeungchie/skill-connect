@@ -497,6 +497,13 @@ def test_live_list_cursor_iteration_over_agent(stack) -> None:
         assert sum('"op":"list_iter_next"' in line for line in ciw.lines) >= 3
 
         ciw.lines.clear()
+        ns.var.exact = list(range(512))
+        exact = ns.var.exact
+        assert list(SkillListIter(exact, 256)) == list(range(512))
+        assert sum('"op":"list_iter_begin"' in line for line in ciw.lines) == 1
+        assert sum('"op":"list_iter_next"' in line for line in ciw.lines) == 2
+
+        ciw.lines.clear()
         ns.var.small = [1, 2, 3]
         small = ns.var.small
         iterator = iter(small)

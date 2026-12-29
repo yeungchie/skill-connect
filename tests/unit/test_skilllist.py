@@ -80,10 +80,12 @@ class FakeInstance:
             items, position = self.iters[ref]
             limit = int(args[0])
             page = items[position : position + limit]
-            self.iters[ref] = (items, position + len(page))
+            position += len(page)
+            self.iters[ref] = (items, position)
+            more = 1 if position < len(items) else 0
             if op == "list_iter_next_deep":
-                return self._deep_value(page)
-            return page
+                page = self._deep_value(page)
+            return [page, more]
         if op == "list_iter_next_page" or op == "list_iter_next_page_deep":
             items, position = self.iters[ref]
             limit = int(args[0])
@@ -686,6 +688,15 @@ def test_skill_list_iter_custom_page_size() -> None:
     assert list(SkillListIter(values, 256)) == list(range(300))
     assert _call_ops(fake) == ["list_iter_begin", "list_iter_next", "list_iter_next"]
     assert [call["args"] for call in fake.calls[1:]] == [[256], [256]]
+
+
+def test_skill_list_iter_fixed_page_exact_multiple_stops_without_empty_probe() -> None:
+    fake = FakeInstance()
+    values = fake.make(tuple(range(256)))
+
+    fake.calls.clear()
+    assert list(SkillListIter(values, 256)) == list(range(256))
+    assert _call_ops(fake) == ["list_iter_begin", "list_iter_next"]
 
 
 def test_iterator_live_visibility_depends_on_page_size() -> None:

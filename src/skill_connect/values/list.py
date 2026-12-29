@@ -484,13 +484,16 @@ def SkillListIter(
                     done = not bool(more)
                 else:
                     op = "list_iter_next_deep" if deep else "list_iter_next"
-                    page = skill_list._instance._op(
+                    result = skill_list._instance._op(
                         op,
                         ref=ref_id,
                         args=(fixed_page_size,),
                     )
+                    if not isinstance(result, list) or len(result) != 2:
+                        raise ProtocolError("server returned an invalid list page")
+                    page, more = result
                     items = list(page or ())
-                    done = len(items) < fixed_page_size
+                    done = not bool(more)
                 if not items and done:
                     return
                 base = position

@@ -316,13 +316,13 @@ class FakeCiw:
             limit = int((payload.get("args") or [256])[0])
             page = value[position : position + limit]
             entry[1] = position + len(page)
-            wire = (
-                self._list_ref(page, deep=True)
-                if op == "list_iter_next_deep"
-                else [self._list_ref(item) for item in page]
-                if self.live_lists
-                else to_wire(page)
-            )
+            more = 1 if entry[1] < len(value) else 0
+            if op == "list_iter_next_deep":
+                wire = [self._list_ref(page, deep=True), more]
+            elif self.live_lists:
+                wire = [[self._list_ref(item) for item in page], more]
+            else:
+                wire = to_wire([page, more])
             body = {"status": "ok", "value": wire}
             self._send(f"RES_DATA {request_id} {json.dumps(body)}")
             return

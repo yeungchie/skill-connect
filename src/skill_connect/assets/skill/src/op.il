@@ -388,9 +388,10 @@ procedure(_OpInlineDepth(t_op "t")  ; -> int
     ; **返回**
     ;   (int) - 嵌套列表内联层数
     case(t_op
+        ("list_iter_next" 1)
         ("list_iter_next_page" 1)
         ("list_deep_copy" _ycSkillConnectDeepInline)
-        ("list_iter_next_deep" _ycSkillConnectDeepInline)
+        ("list_iter_next_deep" _ycSkillConnectDeepInline + 1)
         ("list_iter_next_page_deep" _ycSkillConnectDeepInline + 1)
         (t
             let((tbl)
@@ -1480,7 +1481,10 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                                 car(l_taken)
                                 _Now()
                             )
-                            g_value = cadr(l_taken)
+                            g_value = list(
+                                cadr(l_taken)
+                                if(car(l_taken) 1 0)
+                            )
                         )
                         b_done = t
                     )
@@ -1502,7 +1506,10 @@ procedure(_Op(t_request t_deadline t_json "ttt")  ; -> t
                                 car(l_taken)
                                 _Now()
                             )
-                            g_value = cadr(l_taken)
+                            g_value = list(
+                                cadr(l_taken)
+                                if(car(l_taken) 1 0)
+                            )
                         )
                         b_done = t
                     )

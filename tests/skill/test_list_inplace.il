@@ -203,7 +203,7 @@ let((g_send g_setvar g_listop)
             0
         )
         ycSkillConnect::_XferNext(t_xfer "s_inplace")
-        unless(pcreMatchp("\"items\":[[]1,8[]]" _InplaceLast)
+        unless(pcreMatchp("\"items\":[[][[]1,8[]],0[]]" _InplaceLast)
             error("test_list_inplace: list_iter_next returned the wrong page")
         )
         ycSkillConnect::_XferNext(t_xfer "s_inplace")

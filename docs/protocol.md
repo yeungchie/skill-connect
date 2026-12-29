@@ -399,18 +399,19 @@ namespace 是否存在；`IL` 是内置默认命名空间。namespace 不能嵌�
 | `list_pop` / `list_clear` / `list_reverse` | `[i]` / — / — | 弹出/清空/反转 |
 | `list_remove` | `[value]` | 删除首个相等元素并返回旧下标；未找到返回 -1 |
 | `list_contains` / `list_index` / `list_count` | `[value]` / `[start, stop, value]` / `[value]` | 用 SKILL `equal`；`index` 的边界可为 `null` |
-| `list_iter_begin` / `list_iter_next` | — / `[limit]` | 创建远端迭代游标 / 按固定条数取回一页 |
-| `list_iter_next_deep` | `[limit]` | 固定条数分页，页内嵌套列表递归内联 |
+| `list_iter_begin` / `list_iter_next` | — / `[limit]` | 创建远端迭代游标 / 按固定条数取回 `[page, more]` |
+| `list_iter_next_deep` | `[limit]` | 固定条数分页并返回 `[page, more]`，页内嵌套列表递归内联 |
 | `list_iter_next_page` / `list_iter_next_page_deep` | `[limit, budget]` | 按条数和字节预算分页，返回 `[page, more]` |
 | `list_deep_copy` | — | 返回递归展开嵌套列表的快照（最多 32 层） |
 
 `list_iter_begin` 接收列表的 `ref` 或 `loc`，登记 `_IterRefs` 并返回游标 ID；该 ID 作为
 后续 `list_iter_*` 的 `ref` 使用。游标只保存剩余链表的 cons 指针，不复制顶层元素。
 `list_iter_next*` 沿 `cdr` 取至多 `limit` 个元素，并只在成功装入页后推进剩余指针；
-常规页返回元素数组，`*_page*` 额外返回 `more` 标志并应用字节预算（`budget=0` 时由会话
-自动预算决定）。客户端 `iter()` 默认使用字节预算动态分页，`SkillListIter(items,
-page_size=N)` 指定固定条数分页；`deep=True` 变体把页内嵌套列表递归展开为原生 list
-（同样限制最多 32 层）。迭代结束或提前关闭时释放游标引用。
+固定分页与自动分页均返回 `[page, more]`，`more` 表示游标后是否仍有元素，整数倍页
+无需额外探测空页；`*_page*` 另外应用字节预算（`budget=0` 时由会话自动预算决定）。
+客户端 `iter()` 默认使用字节预算动态分页，`SkillListIter(items, page_size=N)` 指定
+固定条数分页；`deep=True` 变体把页内嵌套列表递归展开为原生 list（同样限制最多 32
+层）。迭代结束或提前关闭时释放游标引用。
 
 `list_del` / `list_delslice` / `list_setslice` / `list_insert` / `list_pop` /
 `list_reverse` 对非空列表原地改写原 cons 链，保留头身份；如果结果会变成空表，
