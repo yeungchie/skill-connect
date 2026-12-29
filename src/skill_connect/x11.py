@@ -37,6 +37,35 @@ def _validate_timeout(timeout: float) -> float:
     return value
 
 
+def _resolve_action_target(
+    target: WindowInfo | int,
+    expect_fingerprint: str | None,
+) -> tuple[int, str]:
+    if isinstance(target, WindowInfo):
+        if expect_fingerprint is not None:
+            raise ValueError("expect_fingerprint must be omitted when target is a WindowInfo")
+        if isinstance(target.window_id, bool) or not isinstance(target.window_id, int):
+            raise TypeError("WindowInfo.window_id must be an integer")
+        if target.window_id <= 0:
+            raise ValueError("WindowInfo.window_id must be positive")
+        if not isinstance(target.fingerprint, str):
+            raise TypeError("WindowInfo.fingerprint must be a string")
+        if not target.fingerprint:
+            raise ValueError("WindowInfo.fingerprint must not be empty")
+        return target.window_id, target.fingerprint
+    if isinstance(target, bool) or not isinstance(target, int):
+        raise TypeError("target must be a WindowInfo or integer window_id")
+    if target <= 0:
+        raise ValueError("window_id must be positive")
+    if expect_fingerprint is None:
+        raise TypeError("expect_fingerprint is required when target is an integer window_id")
+    if not isinstance(expect_fingerprint, str):
+        raise TypeError("expect_fingerprint must be a string")
+    if not expect_fingerprint:
+        raise ValueError("expect_fingerprint must not be empty")
+    return target, expect_fingerprint
+
+
 class X11Session:
     """目标实例的 X11 旁路句柄，不是 SKILL Instance，也不占用活跃实例名额。"""
 
@@ -132,20 +161,21 @@ class X11Session:
 
     def click(
         self,
-        window_id: int,
+        target: WindowInfo | int,
         x: int,
         y: int,
         *,
         button: str = "left",
-        expect_fingerprint: str,
+        expect_fingerprint: str | None = None,
         timeout: float = 5.0,
     ) -> None:
-        """Inject one left/middle/right click at root coordinates."""
+        """Inject one left/middle/right click at root coordinates.
 
-        if isinstance(window_id, bool) or not isinstance(window_id, int):
-            raise TypeError("window_id must be an integer")
-        if window_id <= 0:
-            raise ValueError("window_id must be positive")
+        ``target`` may be a ``WindowInfo`` snapshot (uses its window ID and
+        fingerprint) or an integer window ID requiring ``expect_fingerprint``.
+        """
+
+        window_id, fingerprint = _resolve_action_target(target, expect_fingerprint)
         if (
             isinstance(x, bool)
             or not isinstance(x, int)
@@ -159,10 +189,6 @@ class X11Session:
             raise TypeError("button must be a string")
         if button not in {"left", "middle", "right"}:
             raise ValueError("button must be 'left', 'middle', or 'right'")
-        if not isinstance(expect_fingerprint, str):
-            raise TypeError("expect_fingerprint must be a string")
-        if not expect_fingerprint:
-            raise ValueError("expect_fingerprint must not be empty")
         value = _validate_timeout(timeout)
         self._sideband_request(
             protocol.X11_CLICK,
@@ -172,32 +198,29 @@ class X11Session:
                 "x": x,
                 "y": y,
                 "button": button,
-                "expect_fingerprint": expect_fingerprint,
+                "expect_fingerprint": fingerprint,
             },
         )
 
     def key(
         self,
-        window_id: int,
+        target: WindowInfo | int,
         key: str,
         *,
-        expect_fingerprint: str,
+        expect_fingerprint: str | None = None,
         timeout: float = 5.0,
     ) -> None:
-        """Inject one X11 keysym press/release to the focused target window."""
+        """Inject one X11 keysym press/release to the focused target window.
 
-        if isinstance(window_id, bool) or not isinstance(window_id, int):
-            raise TypeError("window_id must be an integer")
-        if window_id <= 0:
-            raise ValueError("window_id must be positive")
+        ``target`` may be a ``WindowInfo`` snapshot (uses its window ID and
+        fingerprint) or an integer window ID requiring ``expect_fingerprint``.
+        """
+
+        window_id, fingerprint = _resolve_action_target(target, expect_fingerprint)
         if not isinstance(key, str):
             raise TypeError("key must be a string")
         if not key:
             raise ValueError("key must not be empty")
-        if not isinstance(expect_fingerprint, str):
-            raise TypeError("expect_fingerprint must be a string")
-        if not expect_fingerprint:
-            raise ValueError("expect_fingerprint must not be empty")
         value = _validate_timeout(timeout)
         self._sideband_request(
             protocol.X11_KEY,
@@ -205,34 +228,31 @@ class X11Session:
             extra={
                 "window_id": window_id,
                 "key": key,
-                "expect_fingerprint": expect_fingerprint,
+                "expect_fingerprint": fingerprint,
             },
         )
 
     def close_window(
         self,
-        window_id: int,
+        target: WindowInfo | int,
         *,
-        expect_fingerprint: str,
+        expect_fingerprint: str | None = None,
         timeout: float = 5.0,
     ) -> None:
-        """Send WM_DELETE_WINDOW to ask the target window to close gracefully."""
+        """Send WM_DELETE_WINDOW to ask the target window to close gracefully.
 
-        if isinstance(window_id, bool) or not isinstance(window_id, int):
-            raise TypeError("window_id must be an integer")
-        if window_id <= 0:
-            raise ValueError("window_id must be positive")
-        if not isinstance(expect_fingerprint, str):
-            raise TypeError("expect_fingerprint must be a string")
-        if not expect_fingerprint:
-            raise ValueError("expect_fingerprint must not be empty")
+        ``target`` may be a ``WindowInfo`` snapshot (uses its window ID and
+        fingerprint) or an integer window ID requiring ``expect_fingerprint``.
+        """
+
+        window_id, fingerprint = _resolve_action_target(target, expect_fingerprint)
         value = _validate_timeout(timeout)
         self._sideband_request(
             protocol.X11_CLOSE_WINDOW,
             timeout=value,
             extra={
                 "window_id": window_id,
-                "expect_fingerprint": expect_fingerprint,
+                "expect_fingerprint": fingerprint,
             },
         )
 

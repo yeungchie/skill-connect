@@ -966,11 +966,10 @@ def test_client_x11_click_and_key_inject_single_actions(
         assert shot.window_fingerprint == dialog.fingerprint
 
         x11.click(
-            dialog.window_id,
+            dialog,
             25,
             30,
             button="left",
-            expect_fingerprint=dialog.fingerprint,
             timeout=2.0,
         )
         x11.click(
@@ -982,9 +981,8 @@ def test_client_x11_click_and_key_inject_single_actions(
             timeout=2.0,
         )
         x11.key(
-            dialog.window_id,
+            dialog,
             "Escape",
-            expect_fingerprint=dialog.fingerprint,
             timeout=2.0,
         )
         assert backend.clicks == [
@@ -1099,11 +1097,7 @@ def test_client_x11_close_window_sends_protocol_request(
             )
         assert backend.close_requests == []
 
-        x11.close_window(
-            dialog.window_id,
-            expect_fingerprint=dialog.fingerprint,
-            timeout=2.0,
-        )
+        x11.close_window(dialog, timeout=2.0)
         assert backend.close_requests == [dialog.window_id]
     finally:
         client.close()

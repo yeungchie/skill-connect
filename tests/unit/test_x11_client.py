@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from fakes.routed import RoutedReplies
 
-from skill_connect import Client, Diagnosis, Screenshot, X11Session, protocol
+from skill_connect import Client, Diagnosis, Screenshot, WindowInfo, X11Session, protocol
 from skill_connect import x11 as x11_module
 from skill_connect.errors import (
     AmbiguousInstance,
@@ -834,11 +834,80 @@ def test_x11_click_and_key_send_action_frames() -> None:
         client.close()
 
 
+def _dialog_window(**overrides: Any) -> WindowInfo:
+    values: dict[str, Any] = {
+        "window_id": 0x2E001D3,
+        "frame_window_id": None,
+        "title": "q",
+        "wm_class": ("DIALOG", "NORMAL"),
+        "pid": None,
+        "client_rect": None,
+        "frame_rect": None,
+        "window_types": (),
+        "states": (),
+        "transient_for": None,
+        "resource_base": None,
+        "viewable": True,
+        "active": True,
+        "focused": True,
+        "modal": True,
+        "fingerprint": "win-fp",
+        "protocols": ("WM_DELETE_WINDOW",),
+    }
+    values.update(overrides)
+    return WindowInfo(**values)
+
+
+def test_x11_actions_accept_window_info_target() -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        dialog = _dialog_window()
+        x11.click(dialog, 600, 840, button="right", timeout=2.0)
+        x11.key(dialog, "Escape", timeout=2.0)
+        x11.close_window(dialog, timeout=2.0)
+        assert [frame["type"] for frame in transport.action_frames] == [
+            protocol.X11_CLICK,
+            protocol.X11_KEY,
+            protocol.X11_CLOSE_WINDOW,
+        ]
+        for frame in transport.action_frames:
+            assert frame["window_id"] == dialog.window_id
+            assert frame["expect_fingerprint"] == dialog.fingerprint
+            assert frame["timeout"] == 2.0
+    finally:
+        client.close()
+
+
+def test_x11_window_info_target_rejects_duplicate_or_missing_fingerprint() -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        dialog = _dialog_window()
+        before = len(transport.sent)
+        with pytest.raises(ValueError, match="omitted"):
+            x11.click(dialog, 600, 840, expect_fingerprint="win-fp")
+        with pytest.raises(ValueError, match="omitted"):
+            x11.key(dialog, "Escape", expect_fingerprint="win-fp")
+        with pytest.raises(ValueError, match="omitted"):
+            x11.close_window(dialog, expect_fingerprint="win-fp")
+        with pytest.raises(ValueError, match="fingerprint"):
+            x11.close_window(_dialog_window(fingerprint=""))
+        with pytest.raises(TypeError, match="required"):
+            x11.close_window(dialog.window_id)
+        assert len(transport.sent) == before
+    finally:
+        client.close()
+
+
 @pytest.mark.parametrize(
     ("kwargs", "error_type"),
     [
-        ({"window_id": 0}, ValueError),
-        ({"window_id": True}, TypeError),
+        ({"target": 0}, ValueError),
+        ({"target": True}, TypeError),
+        ({"target": "window"}, TypeError),
         ({"x": -1}, ValueError),
         ({"x": 1.5}, TypeError),
         ({"y": -1}, ValueError),
@@ -858,7 +927,7 @@ def test_x11_click_validates_arguments_before_sending(
     try:
         x11 = client.x11("AAAA0001")
         args: dict[str, Any] = {
-            "window_id": 0x2E001D3,
+            "target": 0x2E001D3,
             "x": 600,
             "y": 840,
             "expect_fingerprint": "win-fp",
@@ -875,8 +944,9 @@ def test_x11_click_validates_arguments_before_sending(
 @pytest.mark.parametrize(
     ("kwargs", "error_type"),
     [
-        ({"window_id": 0}, ValueError),
-        ({"window_id": True}, TypeError),
+        ({"target": 0}, ValueError),
+        ({"target": True}, TypeError),
+        ({"target": "window"}, TypeError),
         ({"key": ""}, ValueError),
         ({"key": 1}, TypeError),
         ({"expect_fingerprint": ""}, ValueError),
@@ -893,7 +963,7 @@ def test_x11_key_validates_arguments_before_sending(
     try:
         x11 = client.x11("AAAA0001")
         args: dict[str, Any] = {
-            "window_id": 0x2E001D3,
+            "target": 0x2E001D3,
             "key": "Escape",
             "expect_fingerprint": "win-fp",
         }
@@ -935,8 +1005,9 @@ def test_x11_close_window_sends_protocol_frame() -> None:
 @pytest.mark.parametrize(
     ("kwargs", "error_type"),
     [
-        ({"window_id": 0}, ValueError),
-        ({"window_id": True}, TypeError),
+        ({"target": 0}, ValueError),
+        ({"target": True}, TypeError),
+        ({"target": "window"}, TypeError),
         ({"expect_fingerprint": ""}, ValueError),
         ({"expect_fingerprint": 1}, TypeError),
         ({"timeout": 0}, ValueError),
@@ -951,7 +1022,7 @@ def test_x11_close_window_validates_arguments_before_sending(
     try:
         x11 = client.x11("AAAA0001")
         args: dict[str, Any] = {
-            "window_id": 0x2E001D3,
+            "target": 0x2E001D3,
             "expect_fingerprint": "win-fp",
         }
         args.update(kwargs)

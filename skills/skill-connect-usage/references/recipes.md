@@ -247,19 +247,20 @@ with session.x11() as x11:
     print(diag.x11_state, diag.hint, diag.active_window_id)
     for window in diag.windows:
         print(window.window_id, window.title, window.wm_class, window.protocols)
+    dialog = diag.windows[0]
 
     shot = x11.screenshot(scope="window", window_id=..., include_cursor=True)
     shot.save("window.png")
 
-    x11.key(window_id, "Escape", expect_fingerprint=...)
-    x11.click(window_id, x, y, button="left", expect_fingerprint=...)
-    x11.close_window(window_id, expect_fingerprint=...)
+    x11.key(dialog, "Escape")
+    x11.click(dialog, x, y, button="left")
+    x11.close_window(dialog)
 ```
 
 - `wait_modal(timeout=8.0)` 轮询 `diagnose()` 返回活动 / 聚焦的模态 `WindowInfo` 或 `None`；`keys(timeout=5.0)` 返回当前 keymap 基础键名；`diagnose()` 返回 `Diagnosis`（字段见 `api.md`）。
 - `WindowInfo` 含 `window_id`、`frame_window_id`、`title`、`wm_class`、`pid`、`client_rect`、`frame_rect`、`window_types`、`states`、`transient_for`、`resource_base`、`viewable`、`active`、`focused`、`modal`、`fingerprint`、`protocols`。`Diagnosis.windows` 仅含归属当前 CIW 的顶层窗口；`title` 等属性可能不包含提示正文或按钮文字。
 - `screenshot()` 返回 `Screenshot`（`png`、`capture_rect`、`window_fingerprint` 等；`save(path)` 保存 PNG），仅提供像素图像，不做 OCR 或语义识别；`shot.click(x11, px, py)` 按截图内像素坐标点击。
-- 动作接口：`close_window(window_id, *, expect_fingerprint)` 发送 `WM_DELETE_WINDOW` ClientMessage（窗口需声明该协议）；`key(window_id, key, *, expect_fingerprint)` 注入单个无修饰键；`click(window_id, x, y, *, button="left", expect_fingerprint)` 按屏幕根坐标点击活动 / 聚焦窗口。动作需 `expect_fingerprint`，服务端重新校验归属、指纹、状态与范围，失败抛出对应 `X11*` 异常且不重试；动作异步生效，可再用 `diagnose()` / `screenshot()` 观察。`close_window()` 不等价于 OK/Yes 等语义按钮。
+- 动作接口：`close_window(target, *, expect_fingerprint=None)` 发送 `WM_DELETE_WINDOW` ClientMessage（窗口需声明该协议）；`key(target, key, *, expect_fingerprint=None)` 注入单个无修饰键；`click(target, x, y, *, button="left", expect_fingerprint=None)` 按屏幕根坐标点击活动 / 聚焦窗口。`target` 可传 `WindowInfo`（自动使用 `window_id` 与 `fingerprint`，不得再传 `expect_fingerprint`），或传整数 `window_id` 并显式传 `expect_fingerprint`。服务端重新校验归属、指纹、状态与范围，失败抛出对应 `X11*` 异常且不重试；动作异步生效，可再用 `diagnose()` / `screenshot()` 观察。`close_window()` 不等价于 OK/Yes 等语义按钮。
 - 截图坐标换算：`root_x = capture_rect[0] + px`、`root_y = capture_rect[1] + py`。
 - CIW 可能已阻塞时可用 `session.instance(lazy_init=True)` 跳过绑定阶段初始化；`ns.func` 结构化调用抛异常，`inst.exec` 返回 `Result`。
 
@@ -281,9 +282,9 @@ with session.x11() as x11:
     if dialog is not None:
         # 示例：查看窗口属性后发送关闭请求；实际动作按窗口内容决定
         if "WM_DELETE_WINDOW" in dialog.protocols:
-            x11.close_window(dialog.window_id, expect_fingerprint=dialog.fingerprint)
+            x11.close_window(dialog)
         else:
-            x11.key(dialog.window_id, "Escape", expect_fingerprint=dialog.fingerprint)
+            x11.key(dialog, "Escape")
 
 if job.wait(2.0):
     print(job.result())

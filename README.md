@@ -579,9 +579,9 @@ with Client.from_config() as client:
         if dialog is not None:
             print(dialog.protocols, dialog.states)
             if "WM_DELETE_WINDOW" in dialog.protocols:
-                x11.close_window(dialog.window_id, expect_fingerprint=dialog.fingerprint)
+                x11.close_window(dialog)
             else:
-                x11.key(dialog.window_id, "Escape", expect_fingerprint=dialog.fingerprint)
+                x11.key(dialog, "Escape")
             # 需要视觉定位按钮时才截图，再按截图内像素坐标点击：
             # shot = x11.screenshot(scope="content", window_id=dialog.window_id)
             # shot.click(x11, 54, 60)
@@ -593,8 +593,8 @@ with Client.from_config() as client:
 - `x11.keys(timeout=5.0)` 返回当前 Agent X display 上 `key()` 可直接使用的无修饰键 keysym 名称元组（排序、去重，例如 `Escape`、`Tab`、`Return`、`Left`、`F1`、`a`）；只读侧路，CIW 被弹窗阻塞时仍可查询，keymap 变化后重新查询即可。当前 `key()` 不支持 Shift 和组合键。
 - `x11.screenshot(scope="window", window_id=None, margin=0, include_cursor=True, timeout=10.0)` 返回 `Screenshot`（`png`、尺寸、`capture_rect`、窗口矩形、光标位置、`window_fingerprint` 等，`save(path)` 保存文件）；`scope` 支持 `window`/`content`/`screen`，`margin` 向外扩展，`include_cursor` 尝试叠加鼠标指针。显式 `window_id` 必须属于当前 CIW，否则抛 `X11OwnershipMismatch` 或 `X11TargetGone`。
 - `shot.click(x11, px, py, *, button="left", timeout=5.0)` 直接按截图内像素坐标点击该截图的目标窗口，自动换算根坐标并携带截图指纹；屏幕截图没有目标窗口时抛 `ValueError`，仍可用 `x11.click()`。
-- `x11.click(window_id, x, y, *, button="left", expect_fingerprint=..., timeout=5.0)` 使用根坐标；`x11.key(window_id, key, *, expect_fingerprint=..., timeout=5.0)` 发送单个 keysym（如 `Escape`/`Tab`/`Return`）；`x11.close_window(window_id, *, expect_fingerprint=..., timeout=5.0)` 发送 ICCCM `WM_DELETE_WINDOW` ClientMessage（要求窗口声明该协议，不要求活动/聚焦；不是强杀）。
-- 所有动作必须带 `expect_fingerprint`（来自 `WindowInfo.fingerprint` 或 `shot.window_fingerprint`）；服务端动作前重新校验归属与指纹，`click`/`key` 还校验活动/聚焦与坐标范围。失败不重试；成功仅表示事件已发送，需稍候再查看确认（优先 `diagnose()`，需要画面时才 `screenshot()`）。服务端不判定动作的语义结果，也不返回 `observed_change` 这类观察值，由调用方自行观察判断。
+- `x11.click(target, x, y, *, button="left", expect_fingerprint=None, timeout=5.0)` 使用根坐标；`x11.key(target, key, *, expect_fingerprint=None, timeout=5.0)` 发送单个 keysym（如 `Escape`/`Tab`/`Return`）；`x11.close_window(target, *, expect_fingerprint=None, timeout=5.0)` 发送 ICCCM `WM_DELETE_WINDOW` ClientMessage（要求窗口声明该协议，不要求活动/聚焦；不是强杀）。`target` 可直接传 `WindowInfo`（自动使用其 `window_id` 与 `fingerprint`，此时不得再传 `expect_fingerprint`），也可传整数 `window_id` 并显式传 `expect_fingerprint`（例如指纹来自 `shot.window_fingerprint`）。
+- 服务端动作前重新校验归属与指纹，`click`/`key` 还校验活动/聚焦与坐标范围。失败不重试；成功仅表示事件已发送，需稍候再查看确认（优先 `diagnose()`，需要画面时才 `screenshot()`）。服务端不判定动作的语义结果，也不返回 `observed_change` 这类观察值，由调用方自行观察判断。
 - 侧路关闭/超时抛 `SessionGone`/`X11Timeout`；其余常见错误：`X11Unavailable`、`X11Disabled`、`ScreenshotTooLarge`、`X11Busy`、`X11CaptureFailed`、`X11TargetGone`、`X11OwnershipMismatch`、`X11NotActive`、`X11FingerprintMismatch`、`X11InvalidPoint`、`X11ActionFailed`。
 - 服务端需安装 `skill-connect[x11]`（`python-xlib`；`full` 含全部可选依赖）；`~/.skill-connect/server/config.toml` 的 `[server]` 支持 `x11_screenshot`、`x11_screen_scope`、`x11_actions`、`x11_max_pixels`、`x11_max_bytes`。`x11_actions` 默认 `true`（模板显式写出），不需要输入注入时设为 `false`。不提供自动恢复、图像识别或自动重试。
 

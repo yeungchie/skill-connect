@@ -157,9 +157,9 @@ x11.keys(timeout=5.0) -> tuple[str, ...]
 x11.screenshot(scope="window", window_id=None, margin=0, include_cursor=True,
                timeout=10.0) -> Screenshot
 shot.click(x11, px, py, *, button="left", timeout=5.0) -> None
-x11.click(window_id, x, y, *, button="left", expect_fingerprint, timeout=5.0) -> None
-x11.key(window_id, key, *, expect_fingerprint, timeout=5.0) -> None
-x11.close_window(window_id, *, expect_fingerprint, timeout=5.0) -> None
+x11.click(target, x, y, *, button="left", expect_fingerprint=None, timeout=5.0) -> None
+x11.key(target, key, *, expect_fingerprint=None, timeout=5.0) -> None
+x11.close_window(target, *, expect_fingerprint=None, timeout=5.0) -> None
 x11.close() -> None
 ```
 
@@ -172,7 +172,7 @@ x11.close() -> None
 - `Screenshot` 字段：`png`、`width`、`height`、`captured_at`、`scope`、`include_cursor`、`window_id`、`frame_window_id`、`capture_rect`、`client_rect`、`frame_rect`、`cursor_position`、`window_fingerprint`；`save(path)` 保存 PNG 文件；`shot.click(x11, px, py, button="left", timeout=5.0)` 用截图内像素坐标点击该截图的目标窗口（自动换算根坐标并携带截图指纹；无目标窗口的屏幕截图会报错）。
 - `click` 的 `x/y` 为屏幕根坐标，可由截图坐标换算：`root_x = capture_rect[0] + px`、`root_y = capture_rect[1] + py`；`button` 为 `left` / `middle` / `right`。`key` 为单个 X11 keysym 名称（如 `Escape`、`Tab`、`Return`）。
 - `close_window()` 发送 ICCCM `WM_DELETE_WINDOW` ClientMessage（不是强杀）；目标窗口必须声明 `WM_DELETE_WINDOW`，且不需要处于活动/聚焦状态。它只表示关闭请求，不等价于语义按钮（如 OK/Yes）；协议关窗是异步请求，调用后可用 `diagnose()` 确认。
-- `click()` / `key()` / `close_window()` 是显式单步动作，必须带 `expect_fingerprint`；服务端重新校验目标归属和指纹，`click` / `key` 还校验活动/聚焦状态与点击范围后执行一次，失败不重试。`screenshot()` 的 `window_fingerprint` 可与 `WindowInfo.fingerprint` 对照。
+- `click()` / `key()` / `close_window()` 是显式单步动作；`target` 可传 `WindowInfo`（自动使用其 `window_id` 与 `fingerprint`，不得再传 `expect_fingerprint`），或传整数 `window_id` 并显式传 `expect_fingerprint`（如来自 `Screenshot.window_fingerprint`）。服务端重新校验目标归属和指纹，`click` / `key` 还校验活动/聚焦状态与点击范围后执行一次，失败不重试。`screenshot()` 的 `window_fingerprint` 可与 `WindowInfo.fingerprint` 对照。
 
 ## 结果与状态对象
 
