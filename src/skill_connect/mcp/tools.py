@@ -601,6 +601,7 @@ class _RateLimiter:
 def _status_for_code(code: str) -> str:
     return {
         "BUSY": "busy",
+        "JOB_LIMIT": "busy",
         "TIMEOUT": "timeout",
         "UNCERTAIN": "uncertain",
         "REJECTED": "rejected",

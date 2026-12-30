@@ -52,6 +52,7 @@ MCP 不是 skill-connect 的必需入口：批处理脚本、一次性自动化�
 - `job_status` 查看 `state`（`running` / `finished` / `failed` / `closed`）与耗时/错误摘要。
 - `job_result(job_id, wait_seconds=0)`：在 `wait_seconds`（0–60 秒）内等待；仍在运行返回 `pending=true`、`state="running"`；完成后返回与 `skill_exec` 相同的结果结构；失败返回 `isError=true`。
 - `job_close` 仅在任务结束后释放结果与活引用；运行中会返回 `JOB_RUNNING`，任务不可取消；Job 由当前 MCP 服务进程持有，MCP 进程重启后旧 `job_id` 失效。
+- 当前 MCP 进程最多保留 256 个 Job；新提交会淘汰并关闭最早的已结束 Job。256 个 Job 都仍在运行时，`skill_submit` 返回 `isError=true`、`status="busy"`、`error.code="JOB_LIMIT"`、`retryable=true`，且不会启动新任务；应等待任一 Job 结束后再提交，不要立即循环重试。
 - 长任务运行期间可直接调用 `x11_diagnose` / `x11_screenshot` 等侧路工具；`status`、`list_instances`、`instance_busy`、`query_request` 使用独立探测 Client，不被执行连接上的锁阻塞。
 
 ## 函数发现与文档

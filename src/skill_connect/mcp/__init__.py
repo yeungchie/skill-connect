@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .convert import DEFAULT_LIMITS, PreviewLimits, fit_structured, json_safe, truncate_text
-from .runtime import JobEntry, JobNotFound, McpRuntime
+from .runtime import JobEntry, JobLimitExceeded, JobNotFound, McpRuntime
 from .server import (
     INSTRUCTIONS,
     PROTOCOL_VERSION,
@@ -22,6 +22,7 @@ __all__ = [
     "SERVER_INFO",
     "SUPPORTED_VERSIONS",
     "JobEntry",
+    "JobLimitExceeded",
     "JobNotFound",
     "McpRuntime",
     "McpServer",

@@ -12,7 +12,7 @@ from skill_connect.errors import (
     SkillConnectError,
 )
 from skill_connect.job import Job
-from skill_connect.mcp.runtime import JobNotFound, McpRuntime
+from skill_connect.mcp.runtime import MAX_JOBS, JobLimitExceeded, JobNotFound, McpRuntime
 
 
 class FakeInstance:
@@ -240,26 +240,108 @@ def test_job_limit_evicts_finished_jobs_past_running_oldest() -> None:
     assert all(job.close_calls == 0 for job in jobs[3:])
 
 
-def test_job_limit_keeps_new_job_when_all_previous_running() -> None:
+def test_job_limit_rejects_when_all_jobs_are_running() -> None:
     backend = FakeBackend()
     jobs: list[ControlledJob] = []
 
     def make_job(fn, *args, **kwargs) -> ControlledJob:
         index = len(jobs)
-        job = ControlledJob(
-            f"j_{index:03d}",
-            "finished" if index == 256 else "running",
-        )
+        job = ControlledJob(f"j_{index:03d}", "running")
         jobs.append(job)
         return job
 
     backend.submit_factory = make_job
     runtime = McpRuntime(default_profile="dev", client_factory=backend.factory)
-    entries = [runtime.submit_job(code="AAAA1111", skill_code=str(index)) for index in range(257)]
+    entries = [
+        runtime.submit_job(code="AAAA1111", skill_code=str(index)) for index in range(MAX_JOBS)
+    ]
 
-    assert len(runtime._jobs) == 257
-    assert runtime.get_job("j_256") is entries[-1]
+    with pytest.raises(JobLimitExceeded) as excinfo:
+        runtime.submit_job(code="AAAA1111", skill_code="rejected")
+
+    assert excinfo.value.code == "JOB_LIMIT"
+    assert excinfo.value.retryable is True
+    assert excinfo.value.details == {
+        "limit": MAX_JOBS,
+        "running": MAX_JOBS,
+        "pending": 0,
+    }
+    assert len(jobs) == MAX_JOBS
+    assert len(runtime._jobs) == MAX_JOBS
+    assert runtime.get_job(entries[-1].job_id) is entries[-1]
     assert all(job.close_calls == 0 for job in jobs)
+
+
+def test_job_limit_allows_submission_after_running_job_finishes() -> None:
+    backend = FakeBackend()
+    jobs: list[ControlledJob] = []
+
+    def make_job(fn, *args, **kwargs) -> ControlledJob:
+        index = len(jobs)
+        job = ControlledJob(f"j_{index:03d}", "running")
+        jobs.append(job)
+        return job
+
+    backend.submit_factory = make_job
+    runtime = McpRuntime(default_profile="dev", client_factory=backend.factory)
+    for index in range(MAX_JOBS):
+        runtime.submit_job(code="AAAA1111", skill_code=str(index))
+
+    jobs[0].state = "finished"
+    entry = runtime.submit_job(code="AAAA1111", skill_code="replacement")
+
+    assert len(runtime._jobs) == MAX_JOBS
+    with pytest.raises(JobNotFound):
+        runtime.get_job("j_000")
+    assert runtime.get_job(entry.job_id) is entry
+    assert jobs[0].close_calls == 1
+
+
+def test_job_limit_reserves_slot_for_in_flight_submission() -> None:
+    backend = FakeBackend()
+    jobs: list[ControlledJob] = []
+    entered = threading.Event()
+    release = threading.Event()
+
+    def make_job(fn, *args, **kwargs) -> ControlledJob:
+        index = len(jobs)
+        job = ControlledJob(f"j_{index:03d}", "running")
+        jobs.append(job)
+        if index == MAX_JOBS - 1:
+            entered.set()
+            release.wait(5.0)
+        return job
+
+    backend.submit_factory = make_job
+    runtime = McpRuntime(default_profile="dev", client_factory=backend.factory)
+    for index in range(MAX_JOBS - 1):
+        runtime.submit_job(code="AAAA1111", skill_code=str(index))
+
+    submitted: list[object] = []
+
+    def submit_first() -> None:
+        try:
+            submitted.append(runtime.submit_job(code="AAAA1111", skill_code="first"))
+        except BaseException as exc:  # noqa: BLE001 - include unexpected thread failures
+            submitted.append(exc)
+
+    thread = threading.Thread(target=submit_first)
+    thread.start()
+    try:
+        assert entered.wait(2.0)
+        with pytest.raises(JobLimitExceeded):
+            runtime.submit_job(code="AAAA1111", skill_code="second")
+        assert len(jobs) == MAX_JOBS
+    finally:
+        release.set()
+        thread.join(2.0)
+
+    assert not thread.is_alive()
+    assert len(submitted) == 1
+    entry = submitted[0]
+    assert not isinstance(entry, BaseException)
+    assert len(runtime._jobs) == MAX_JOBS
+    assert runtime.get_job(entry.job_id) is entry
 
 
 def test_close_closes_owned_clients_and_instances() -> None:

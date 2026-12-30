@@ -18,9 +18,16 @@ from ..errors import (
     SkillConnectError,
 )
 
+MAX_JOBS = 256
+
 
 class JobNotFound(SkillConnectError):
     code = "JOB_NOT_FOUND"
+
+
+class JobLimitExceeded(SkillConnectError):
+    code = "JOB_LIMIT"
+    retryable = True
 
 
 @dataclass
@@ -62,6 +69,7 @@ class McpRuntime:
         self._probe_instances: dict[tuple[str, str], Any] = {}
         self._x11_sessions: dict[tuple[str, str], Any] = {}
         self._jobs: OrderedDict[str, JobEntry] = OrderedDict()
+        self._pending_jobs = 0
         self._closed = False
 
     # ---------- configuration and target resolution ----------
@@ -246,6 +254,27 @@ class McpRuntime:
 
     # ---------- background jobs ----------
 
+    def _reserve_job_slot(self) -> None:
+        with self._lock:
+            self._ensure_open()
+            overflow = len(self._jobs) + self._pending_jobs + 1 - MAX_JOBS
+            if overflow > 0:
+                evictable = sum(
+                    1 for entry in self._jobs.values() if entry.job.status().state != "running"
+                )
+                if evictable < overflow:
+                    running = len(self._jobs) - evictable
+                    raise JobLimitExceeded(
+                        f"MCP job limit reached: {running + self._pending_jobs} active jobs "
+                        f"(limit {MAX_JOBS}); wait for a job to finish",
+                        details={
+                            "limit": MAX_JOBS,
+                            "running": running,
+                            "pending": self._pending_jobs,
+                        },
+                    )
+            self._pending_jobs += 1
+
     def submit_job(
         self,
         *,
@@ -258,28 +287,39 @@ class McpRuntime:
         effective, resolved_code, client, instance = self.exec_instance(
             profile, code=code, label=label
         )
-        job = client.submit(instance.exec, skill_code, timeout=timeout)
-        entry = JobEntry(
-            job_id=str(job.job_id),
-            profile=effective,
-            code=resolved_code,
-            job=job,
-            created_at=float(self._clock()),
-        )
-        with self._lock:
-            previous = list(self._jobs.items())
-            self._jobs[entry.job_id] = entry
-            evicted: list[Any] = []
-            for oldest_id, oldest in previous:
-                if len(self._jobs) <= 256:
-                    break
-                if oldest.job.status().state == "running":
-                    continue
-                self._jobs.pop(oldest_id)
-                evicted.append(oldest.job)
-        for job in evicted:
+        self._reserve_job_slot()
+        reserved = True
+        try:
+            created_at = float(self._clock())
+            job = client.submit(instance.exec, skill_code, timeout=timeout)
+            entry = JobEntry(
+                job_id=str(job.job_id),
+                profile=effective,
+                code=resolved_code,
+                job=job,
+                created_at=created_at,
+            )
+            with self._lock:
+                previous = list(self._jobs.items())
+                self._jobs[entry.job_id] = entry
+                self._pending_jobs -= 1
+                reserved = False
+                evicted: list[Any] = []
+                for oldest_id, oldest in previous:
+                    if len(self._jobs) <= MAX_JOBS:
+                        break
+                    if oldest.job.status().state == "running":
+                        continue
+                    self._jobs.pop(oldest_id)
+                    evicted.append(oldest.job)
+        except BaseException:
+            if reserved:
+                with self._lock:
+                    self._pending_jobs -= 1
+            raise
+        for evicted_job in evicted:
             with contextlib.suppress(Exception):
-                job.close()
+                evicted_job.close()
         return entry
 
     def get_job(self, job_id: str) -> JobEntry:

@@ -4,6 +4,7 @@ import base64
 import json
 import threading
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
 from skill_connect import (
@@ -22,7 +23,7 @@ from skill_connect.errors import (
 )
 from skill_connect.job import Job
 from skill_connect.mcp.convert import PreviewLimits
-from skill_connect.mcp.runtime import McpRuntime
+from skill_connect.mcp.runtime import MAX_JOBS, JobEntry, McpRuntime
 from skill_connect.mcp.tools import Toolbox, tool_definitions
 from skill_connect.values.namespace import NamespaceCollection
 
@@ -565,6 +566,40 @@ def test_skill_submit_and_job_tools() -> None:
     missing = toolbox.call("job_status", {"job_id": "j_missing"})
     assert missing.is_error is True
     assert missing.structured["error"]["code"] == "JOB_NOT_FOUND"
+
+
+def test_skill_submit_reports_job_limit() -> None:
+    class RunningJob:
+        def __init__(self, job_id: str) -> None:
+            self.job_id = job_id
+
+        def status(self) -> SimpleNamespace:
+            return SimpleNamespace(state="running", done=False)
+
+    toolbox, _ = make_toolbox()
+    runtime = toolbox.runtime
+    for index in range(MAX_JOBS):
+        job_id = f"j_{index:03d}"
+        runtime._jobs[job_id] = JobEntry(
+            job_id=job_id,
+            profile="dev",
+            code="AAAA1111",
+            job=RunningJob(job_id),
+            created_at=0.0,
+        )
+
+    reply = toolbox.call("skill_submit", {"code": "AAAA1111", "skill_code": "long()"})
+
+    assert reply.is_error is True
+    assert reply.structured["status"] == "busy"
+    assert reply.structured["error"]["code"] == "JOB_LIMIT"
+    assert reply.structured["retryable"] is True
+    assert reply.structured["error"]["details"] == {
+        "limit": MAX_JOBS,
+        "running": MAX_JOBS,
+        "pending": 0,
+    }
+    assert len(runtime._jobs) == MAX_JOBS
 
 
 def test_probe_tools_use_separate_client_from_exec() -> None:

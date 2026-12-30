@@ -623,6 +623,7 @@ python -m skill_connect.mcp --config /path/to/skill-connect.toml
 
 - 副作用标注：`skill_exec` / `skill_submit` 标为 `readOnlyHint=false`、`destructiveHint=true`、`idempotentHint=false`、`openWorldHint=true`；`x11_close_window` 同样为破坏性动作。工具描述与 `instructions` 说明超时不要自动重试。
 - 输出限制：默认文本 64 KiB、结构化 JSON 64 KiB、列表/字典最多 200 项、嵌套深度 8、单字符串 8 KiB；超出时返回截断标记与续取提示，不返回无界数据。可用 `--max-text-bytes` / `--max-structured-bytes` / `--max-items` 调整。活引用只给有界预览与类型，不提供跨调用句柄表。
+- 后台 Job 上限：MCP 进程最多保留 256 个 Job；新提交优先淘汰并 `close()` 最早的已结束 Job。256 个 Job 都仍在运行时，`skill_submit` 不启动新任务，返回 `status="busy"`、`error.code="JOB_LIMIT"`、`retryable=true` 与当前 `limit` / `running` / `pending` 计数；运行中 Job 不会被淘汰。
 - 限流：默认 `skill_exec` 120 次/分钟、`skill_submit` 60、`x11_screenshot` 60、`x11_click`/`x11_key` 240、`x11_close_window` 120；超限返回 `RATE_LIMITED` 与 `retry_after_ms`。可用 `--rate-limit TOOL=N` 逐项覆盖（`N=0` 关闭该项），`--no-rate-limit` 或环境变量 `SKILL_CONNECT_MCP_UNLIMITED=1` 关闭全部。
 - 初版不暴露 `headless`、`exit`、`run`、`open`；`skill_exec` / `skill_submit` 可执行任意 SKILL 副作用，由 MCP 客户端按注解进行审批。
 
