@@ -504,7 +504,8 @@ CODE <request_id> <json>
 
 `CODE` 是 OP 日志附加信息：`{"expr":"...","code":"...","source":"generated",
 "execution":"evalstring|direct","lookup":"...","op":"..."}`；`log_code` 关闭时 SKILL
-不发该行，Agent 也按自身开关丢弃。`STATUS_RESULT` 返回 `queueDepth`、`runningRequest`
+不发该行，Agent 也按自身开关丢弃。SKILL 会把 `CODE` 与紧随其后的响应合并到同一次
+写入发送，Agent 仍按行拆分处理。`STATUS_RESULT` 返回 `queueDepth`、`runningRequest`
 与 `state`。
 
 Agent 的 HELLO 额外带 `runtime`、`transport`、`state`、`started_at`、`log_code`、
