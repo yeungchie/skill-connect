@@ -268,11 +268,17 @@ class McpRuntime:
         )
         with self._lock:
             self._jobs[entry.job_id] = entry
-            while len(self._jobs) > 256:
-                oldest_id, oldest = next(iter(self._jobs.items()))
-                if oldest.job.status().state == "running":
+            evicted: list[Any] = []
+            for oldest_id, oldest in list(self._jobs.items()):
+                if len(self._jobs) <= 256:
                     break
+                if oldest.job.status().state == "running":
+                    continue
                 self._jobs.pop(oldest_id)
+                evicted.append(oldest.job)
+        for job in evicted:
+            with contextlib.suppress(Exception):
+                job.close()
         return entry
 
     def get_job(self, job_id: str) -> JobEntry:

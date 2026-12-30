@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -53,6 +54,20 @@ class FakeX11:
         self.closed = True
 
 
+class ControlledJob:
+    def __init__(self, job_id: str, state: str) -> None:
+        self.job_id = job_id
+        self.state = state
+        self.close_calls = 0
+
+    def status(self) -> SimpleNamespace:
+        return SimpleNamespace(state=self.state, done=self.state != "running")
+
+    def close(self) -> None:
+        self.close_calls += 1
+        self.state = "closed"
+
+
 class FakeClient:
     def __init__(self, profile: str, backend: FakeBackend) -> None:
         self.profile = profile
@@ -80,6 +95,8 @@ class FakeClient:
 
     def submit(self, fn, *args, **kwargs) -> Job:
         self.submit_calls.append((fn, args, kwargs))
+        if self.backend.submit_factory is not None:
+            return self.backend.submit_factory(fn, *args, **kwargs)
         return Job(fn, *args, **kwargs)
 
     def close(self) -> None:
@@ -97,6 +114,7 @@ class FakeBackend:
             SessionInfo(code="CCCC3333", label="dup"),
         ]
         self.exec_block: threading.Event | None = None
+        self.submit_factory = None
         self.result_factory = lambda skill_code: Result(
             status="ok", value=skill_code, request_id="r_1", instance="AAAA1111"
         )
@@ -192,6 +210,34 @@ def test_submit_job_and_lookup() -> None:
         runtime.get_job("j_missing")
     backend.exec_block.set()
     assert entry.job.result(timeout=2.0).value == "1+1"
+
+
+def test_job_limit_evicts_finished_jobs_past_running_oldest() -> None:
+    backend = FakeBackend()
+    jobs: list[ControlledJob] = []
+
+    def make_job(fn, *args, **kwargs) -> ControlledJob:
+        index = len(jobs)
+        job = ControlledJob(
+            f"j_{index:03d}",
+            "running" if index == 0 else "finished",
+        )
+        jobs.append(job)
+        return job
+
+    backend.submit_factory = make_job
+    runtime = McpRuntime(default_profile="dev", client_factory=backend.factory)
+    entries = [runtime.submit_job(code="AAAA1111", skill_code=str(index)) for index in range(258)]
+
+    assert len(runtime._jobs) == 256
+    assert runtime.get_job("j_000") is entries[0]
+    for evicted in entries[1:3]:
+        with pytest.raises(JobNotFound):
+            runtime.get_job(evicted.job_id)
+        assert evicted.job.close_calls == 1
+        assert evicted.job.state == "closed"
+    assert jobs[0].close_calls == 0
+    assert all(job.close_calls == 0 for job in jobs[3:])
 
 
 def test_close_closes_owned_clients_and_instances() -> None:
