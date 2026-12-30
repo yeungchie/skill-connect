@@ -1138,12 +1138,29 @@ class Toolbox:
         except Exception as exc:  # noqa: BLE001 - observation must not block the action
             baseline_error = _x11_error_text(exc)
         action()
-        return self._x11_observation_after(
-            x11,
-            window_id=window_id,
-            baseline=baseline,
-            baseline_error=baseline_error,
-        )
+        try:
+            return self._x11_observation_after(
+                x11,
+                window_id=window_id,
+                baseline=baseline,
+                baseline_error=baseline_error,
+            )
+        except Exception as exc:  # noqa: BLE001 - observation must not turn delivery into failure
+            return {
+                "observed_change": None,
+                "verification": "unverified",
+                "observation": {
+                    "window_seconds": _X11_OBSERVE_WINDOW,
+                    "checks": 0,
+                    "before": None,
+                    "after": None,
+                    "changed_fields": [],
+                    "new_window_ids": [],
+                    "gone_window_ids": [],
+                    "baseline_error": baseline_error,
+                    "error": _x11_error_text(exc),
+                },
+            }
 
     def _x11_observation_after(
         self,

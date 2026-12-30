@@ -845,6 +845,20 @@ def test_x11_action_observation_treats_non_viewable_target_as_gone() -> None:
     assert reply.structured["observation"]["after"]["target_viewable"] is False
 
 
+def test_x11_action_observation_unexpected_error_stays_unverified() -> None:
+    toolbox, backend = make_toolbox()
+    backend.diagnose_sequence = [backend.diagnosis, object()]
+    reply = toolbox.call(
+        "x11_key",
+        {"code": "AAAA1111", "window_id": 11, "key": "Escape", "expect_fingerprint": "fp1"},
+    )
+    assert reply.is_error is False
+    assert reply.structured["delivered"] is True
+    assert reply.structured["observed_change"] is None
+    assert reply.structured["verification"] == "unverified"
+    assert "AttributeError" in reply.structured["observation"]["error"]
+
+
 def test_x11_action_observation_unchanged_does_not_retry_action() -> None:
     toolbox, backend = make_toolbox()
     backend.diagnose_sequence = [backend.diagnosis]

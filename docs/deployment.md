@@ -145,6 +145,8 @@ X11 诊断与截图侧路：分别为截图总开关、是否允许 `scope="scre
 
 `x11_actions` 控制 `close_window()` / `click()` / `key()` 等输入注入动作，默认 `false`
 并在生成的配置模板中显式写出；需要输入注入时改为 `true` 并重启 Agent/Bridge。
+已有安装的 `config.toml` 不会被覆盖，旧模板写入的 `x11_actions = true` 如需关闭请手动
+改为 `false`。
 
 `config.toml` 只在首次 `install` 时创建，之后不会被覆盖；修改后无需重新安装，
 下一次启动 Agent/Bridge 时生效。
