@@ -9,6 +9,7 @@ import math
 import os
 import posixpath
 import queue
+import re
 import secrets
 import subprocess
 import threading
@@ -835,6 +836,18 @@ _TABLE_ENVELOPE_SIZE = len(b'{"$t":"table","v":}')
 _TEXT_ENVELOPE_SIZE = len(b'{"text":""}')
 _TEXT_PREFIX_SIZE = len(b'{"text":"')
 _TEXT_SUFFIX_SIZE = len(b'"}')
+_JSON_SURROGATE_PAIR_RE = re.compile(r"\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}")
+_JSON_ESCAPE_RE = re.compile(r'\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})')
+_JSON_SIMPLE_ESCAPES = {
+    '"': '"',
+    "\\": "\\",
+    "/": "/",
+    "b": "\b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+}
 
 
 def _wire_value_size(value: Any) -> int:
@@ -859,6 +872,24 @@ def _json_list_size(count: int, children_size: int) -> int:
     return children_size + count + 1
 
 
+def _decode_json_string_fragment(raw: bytes) -> str:
+    if raw.isascii():
+        return raw.decode("unicode_escape")
+    text = raw.decode("utf-8")
+    if not _JSON_SURROGATE_PAIR_RE.search(text):
+        return json.loads(b'"' + raw + b'"')
+
+    # json.loads 会把相邻的 \uD800-\uDBFF 与 \uDC00-\uDFFF 合并成一个码点；
+    # 分块片段必须逐个解码转义，保持原始字符串中的两个代理项码元。
+    def replace(match: re.Match[str]) -> str:
+        escape = match.group(0)
+        if escape[1] == "u":
+            return chr(int(escape[2:], 16))
+        return _JSON_SIMPLE_ESCAPES[escape[1]]
+
+    return _JSON_ESCAPE_RE.sub(replace, text)
+
+
 def _string_arg_chunks(text: str, limit: int) -> Iterator[dict[str, Any]]:
     if not text:
         return
@@ -874,8 +905,7 @@ def _string_arg_chunks(text: str, limit: int) -> Iterator[dict[str, Any]]:
         if end <= pos:
             raise ValueError("chunk size is too small for string arguments")
         raw = payload[pos:end]
-        piece = raw.decode("unicode_escape") if raw.isascii() else json.loads(b'"' + raw + b'"')
-        yield {"text": piece}
+        yield {"text": _decode_json_string_fragment(raw)}
         pos = end
 
 

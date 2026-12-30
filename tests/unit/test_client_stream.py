@@ -843,6 +843,20 @@ def test_arg_chunks_count_utf8_bytes_for_unicode_and_surrogates() -> None:
             assert protocol.json_size(chunk) <= limit
 
 
+def test_arg_chunks_preserve_adjacent_surrogates_with_non_ascii() -> None:
+    from skill_connect.client.instance import _arg_chunks
+
+    chunk_size = 8 * 1024
+    limit = chunk_size - 1024
+    for prefix in ("", "中"):
+        text = prefix + ("a\ud800\udcffb\udcff\ud800" * 400)
+        chunks = list(_arg_chunks("string", text, chunk_size))
+        assert len(chunks) > 1
+        assert "".join(piece["text"] for piece in chunks) == text
+        for chunk in chunks:
+            assert protocol.json_size(chunk) <= limit
+
+
 def test_arg_chunks_count_utf8_bytes_for_container_items() -> None:
     from skill_connect.client.instance import _arg_chunks
 
