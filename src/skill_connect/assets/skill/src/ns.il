@@ -16,9 +16,6 @@ addToNamespace("ycSkillConnect"
         _ReleaseBatch
         _NewRef
         _NewListRef
-        _PreviewListText
-        _PreviewTableText
-        _PreviewTextValue
         _PreviewText
         _RefValue
         RefValue

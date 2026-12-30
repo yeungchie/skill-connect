@@ -82,7 +82,7 @@ list(items)                 # 返回原生 list
 - `sort()` 先把整个列表取回 Python 排序，再原地写回各元素；排序期间远处变化会被覆盖。
 - `index()` / `count()` / `in` 按 SKILL `equal` 比较；`index` 的 `start` / `stop` 与 Python 一致。
 - 索引操作在 SKILL 侧按链表定位，是 O(n) 级别；每个元素访问都是一次远端请求，批量操作可放到 SKILL 侧或使用 `to_list()` / 分页。
-- `repr` 由服务端生成 SKILL 风格文本（每层最多 5 个元素、最多两层、超长字符串截断），生成失败显示 `SkillList(<unavailable>)`；它是展示文本，数据通过索引 / `to_list()` 读取。
+- `repr` 由服务端生成有界 SKILL 风格文本（每层最多 5 个元素、最多两层、字符串与总长截断，循环引用以占位符结束），生成失败显示 `SkillList(<unavailable>)`；它是展示文本，数据通过索引 / `to_list()` 读取。
 - 不可哈希，不能作为 dict key 或 set 元素。
 - `items.release()` 或 `with items:` 可提前释放引用；不调用则由 Python GC 批量释放。引用不设 TTL；会话结束后由服务端统一清理。
 

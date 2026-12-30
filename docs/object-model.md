@@ -79,9 +79,10 @@ table._release_now()  # 提前释放 $ref；也可用 with table:
   `table["keys"]` 读取；
 - `table.release` 和 `obj.release` 同样是 SKILL 属性名；显式提前释放用 `with table:`
   / `with obj:`，或 `obj.__skill__.release()`；
-- `repr` 显示为 `SkillTable({a: 1, b: 2, ...})`：服务端最多枚举 5 个键值对（顺序为
-  table 自身遍历顺序），超出显示 `...`；空表显示 `SkillTable({})`；本地字面量显示
-  `SkillTable(N entries)`；
+- `repr` 显示为 `SkillTable({a: 1, b: 2, ...})`：服务端用 `ycPretty` 生成有界预览，
+  最多枚举 5 个键值对（顺序为 table 自身遍历顺序）、最多两层、字符串 120 码点、
+  总文本 2048 码点，超出显示 `...`，循环引用以占位符结束；空表显示
+  `SkillTable({})`；本地字面量显示 `SkillTable(N entries)`；
 - `_to_dict()` 只在所有 key 都可哈希且不冲突时可用，否则抛 `TableKeyNotConvertible`。
 - `table.a` 使用 SKILL symbol key；`table["a"]` 使用 string key，两者不是同一个 key；
   symbol key 的属性名必须是合法 Python 标识符，其他情况用 `table[Symbol("...")]`；
@@ -176,9 +177,10 @@ list(items)  # 返回原生 list
 - 切片和 `to_list()` 使用一次批量请求物化完整外层列表；`to_list(deep=True)`
   在服务端一次生成深快照。大列表批量物化优先用 `to_list()`，逐页处理优先用
   `SkillListIter`（需要原生嵌套列表时加 `deep=True`）；
-- `repr` 由服务端生成 SKILL 风格文本，例如 `SkillList((1 2) (3 4))`：每层最多 5 个
-  元素、最多两层，超长字符串按 120 码点截断，超出部分显示 `...`；空列表显示
-  `SkillList()`，生成失败显示 `SkillList(<unavailable>)`；
+- `repr` 由服务端用 `ycPretty` 生成有界 SKILL 风格文本，例如 `SkillList((1 2) (3 4))`：
+  每层最多 5 个元素、最多两层，超长字符串按 120 码点截断，总文本最多 2048 码点，
+  超出部分显示 `...`，循环引用以占位符结束；空列表显示 `SkillList()`，生成失败显示
+  `SkillList(<unavailable>)`；
 - `SkillList` 不可哈希，因此不能作为 `dict` key 或 `set` 元素；
 - 显式提前释放用 `items.release()`；不调用则由 Python 对象回收自动批量释放。
 

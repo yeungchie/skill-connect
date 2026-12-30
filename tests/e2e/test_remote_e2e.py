@@ -704,6 +704,7 @@ def test_remote_live_list_and_identity(
         assert isinstance(a, SkillList)
         assert not isinstance(a, list)
         assert a.to_list() == [1, 2, 3]
+        assert repr(a) == "SkillList(1 2 3)"
 
         setattr(ns.var, b_name, a)
         b = getattr(ns.var, b_name)

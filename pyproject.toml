@@ -11,7 +11,7 @@ requires-python = ">=3.8"
 license = { text = "MIT" }
 authors = [{ name = "YEUNGCHIE" }]
 dependencies = [
-    "skill-oo>=0.1.0",
+    "skill-oo>=0.2.0",
     "tomli>=2.0; python_version < '3.11'",
 ]
 

@@ -488,143 +488,26 @@ procedure(_NewListRef(g_value t_session "gt")  ; -> str
 )
 
 
-procedure(_PreviewListText(g_list n_depth n_items n_strlen "lnnn")  ; -> str
-    ; 逐元素构造列表字面量文本；整表交给 `%A` 会把函数名开头的列表美化成调用形式。
-    ;
-    ; **参数**
-    ;   g_list   (list) - 目标列表
-    ;   n_depth  (int)  - 剩余可展开层数
-    ;   n_items  (int)  - 每层最多保留的元素数
-    ;   n_strlen (int)  - 字符串最多保留的码点数
-    ;
-    ; **返回**
-    ;   (str) - 形如 `(1 2 (3 4) ...)` 的字面量文本
-    let((l_parts n_count t_text)
-        n_count = 0
-        while(g_list && n_count < n_items
-            l_parts = tconc(
-                l_parts
-                _PreviewTextValue(car(g_list) n_depth - 1 n_items n_strlen)
-            )
-            g_list = cdr(g_list)
-            n_count++
-        )
-        when(g_list l_parts = tconc(l_parts "..."))
-        t_text = ""
-        foreach(t_part car(l_parts)
-            t_text = if(t_text == "" t_part strcat(t_text " " t_part))
-        )
-        strcat("(" t_text ")")
-    )
-)
-
-
-procedure(_PreviewTableText(g_table n_depth n_items n_strlen "gnnn")  ; -> str
-    ; 生成 table 前 n_items 个键值对的字面量文本，超出部分用 `...` 占位。
-    ;
-    ; table 的 printself 只有 `table:name`，因此必须自己遍历键值。
-    ; **参数**
-    ;   g_table  (table) - 目标表
-    ;   n_depth  (int)   - 剩余可展开层数
-    ;   n_items  (int)   - 最多枚举的键值对数
-    ;   n_strlen (int)   - 字符串最多保留的码点数
-    ;
-    ; **返回**
-    ;   (str) - 形如 `{a: 1, b: 2, ...}` 的映射文本
-    let((l_parts n_count g_value t_text)
-        n_count = 0
-        prog(nil
-            foreach(g_key g_table
-                when(n_count >= n_items
-                    l_parts = tconc(l_parts "...")
-                    return(t)
-                )
-                g_value = g_table[g_key]
-                l_parts = tconc(
-                    l_parts
-                    lsprintf(
-                        "%s: %s"
-                        _PreviewTextValue(g_key n_depth - 1 n_items n_strlen)
-                        _PreviewTextValue(g_value n_depth - 1 n_items n_strlen)
-                    )
-                )
-                n_count++
-            )
-        )
-        t_text = ""
-        foreach(t_part car(l_parts)
-            t_text = if(t_text == "" t_part strcat(t_text ", " t_part))
-        )
-        strcat("{" t_text "}")
-    )
-)
-
-
-procedure(_PreviewTextValue(g_value n_depth n_items n_strlen "gnnn")  ; -> str
-    ; 递归生成单个值的 SKILL 字面量文本。
-    ;
-    ; **参数**
-    ;   g_value  (any) - 原始值
-    ;   n_depth  (int) - 剩余可展开层数
-    ;   n_items  (int) - 每层最多保留的元素数
-    ;   n_strlen (int) - 字符串最多保留的码点数
-    ;
-    ; **返回**
-    ;   (str) - 截断后的字面量文本
-    cond(
-        (null(g_value) "nil")
-        (listp(g_value)
-            if(n_depth <= 0
-                "..."
-                _PreviewListText(g_value n_depth n_items n_strlen)
-            )
-        )
-        (tablep(g_value)
-            if(n_depth <= 0
-                "..."
-                _PreviewTableText(g_value n_depth n_items n_strlen)
-            )
-        )
-        (stringp(g_value)
-            if(
-                n_strlen > 0 && length(g_value) > n_strlen
-                let((t_head)
-                    t_head = ycUtf8::Slice(g_value 1 n_strlen)
-                    lsprintf("%A" if(t_head strcat(t_head "...") g_value))
-                )
-                lsprintf("%A" g_value)
-            )
-        )
-        (t lsprintf("%A" g_value))
-    )
-)
-
-
 procedure(_PreviewText(g_value "g")  ; -> str | nil
     ; 生成 repr 用的有界 SKILL 风格文本；失败时返回 nil。
     ;
     ; **参数**
-    ;   g_value  (any) - list 或 table
+    ;   g_value  (any) - 待格式化的值
     ;
     ; **返回**
     ;   (str|nil) - 字面量文本
-    let((l_text t_text)
-        cond(
-            (tablep(g_value)
-                l_text = errset(_PreviewTableText(g_value 2 5 120) nil)
+    let((l_text)
+        l_text = errset(
+            ycPretty::Format(
+                g_value
+                ?maxDepth 2
+                ?maxItems 5
+                ?maxString 120
+                ?maxLength 2048
             )
-            (t
-                l_text = errset(_PreviewTextValue(g_value 2 5 120) nil)
-            )
+            nil
         )
-        when(l_text && stringp(car(l_text)) t_text = car(l_text))
-        when(t_text
-            when(
-                ycUtf8::CharCount(t_text) > 2048
-                t_text = strcat(ycUtf8::Slice(t_text 1 2048) "...")
-            )
-        )
-        t_text
+        when(l_text && stringp(car(l_text)) car(l_text))
     )
 )
 

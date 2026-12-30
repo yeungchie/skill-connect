@@ -564,6 +564,105 @@ let((g_send g_target_ref)
             )
         )
 
+        ; repr 预览：字符串按码点判断长度，不超过上限的非 ASCII 字符串不应被误截断。
+        let((l_list g_ref g_response g_value t_text t_expect)
+            t_text = ""
+            for(i 1 60 t_text = strcat(t_text "中"))
+            l_list = list(t_text)
+            g_ref = ycSkillConnect::_Field(
+                ycSkillConnect::_JsonDecode(
+                    ycSkillConnect::_NewListRef(l_list "s_ops")
+                )
+                "$ref"
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"preview\",\"ref\":\"%s\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_ref
+                )
+            )
+            g_value = funcall(g_reply_value g_response)
+            t_expect = lsprintf("(\"%s\")" t_text)
+            unless(g_value == t_expect
+                error("ops: preview must truncate strings by code point")
+            )
+        )
+
+        ; repr 预览：总文本长度以 2048 码点为上限。
+        let((l_inner l_big g_ref g_response g_value t_text)
+            t_text = ""
+            for(i 1 120 t_text = strcat(t_text "a"))
+            l_inner = list(t_text t_text t_text t_text t_text)
+            l_big = list(l_inner l_inner l_inner l_inner l_inner)
+            g_ref = ycSkillConnect::_Field(
+                ycSkillConnect::_JsonDecode(
+                    ycSkillConnect::_NewListRef(l_big "s_ops")
+                )
+                "$ref"
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"preview\",\"ref\":\"%s\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_ref
+                )
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(
+                stringp(g_value)
+                    && ycUtf8::CharCount(g_value) <= 2048
+                    && index(g_value "...") != nil
+                error("ops: preview must cap total length at 2048 code points")
+            )
+        )
+
+        ; repr 预览：链表 cdr 成环时提前以占位符结束。
+        let((l_list g_ref g_response g_value)
+            l_list = list(1 2 3)
+            rplacd(cdr(cdr(l_list)) l_list)
+            g_ref = ycSkillConnect::_Field(
+                ycSkillConnect::_JsonDecode(
+                    ycSkillConnect::_NewListRef(l_list "s_ops")
+                )
+                "$ref"
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"preview\",\"ref\":\"%s\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_ref
+                )
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(g_value == "(1 2 3 ...)"
+                error("ops: preview must stop on list spine cycle")
+            )
+        )
+
+        ; repr 预览：table 自引用时提前以占位符结束。
+        let((l_table g_ref g_response g_value)
+            l_table = makeTable("ops-preview-cycle" nil)
+            l_table['self] = l_table
+            g_ref = ycSkillConnect::_Field(
+                ycSkillConnect::_JsonDecode(
+                    ycSkillConnect::_NewRef(l_table "s_ops")
+                )
+                "$ref"
+            )
+            g_response = funcall(
+                g_send_op
+                lsprintf(
+                    "{\"session\":\"s_ops\",\"op\":\"preview\",\"ref\":\"%s\",\"args\":[],\"kwargs\":{\"$t\":\"table\",\"v\":[]}}"
+                    g_ref
+                )
+            )
+            g_value = funcall(g_reply_value g_response)
+            unless(g_value == "{self: ...}"
+                error("ops: preview must stop on table cycle")
+            )
+        )
+
         ; 缺失 key 按 table 默认值参与列表位置解析；默认 nil 即空列表，
         ; 读取长度应为 0，写入时应创建该 key。
         let((l_table g_table_ref g_missing g_response)

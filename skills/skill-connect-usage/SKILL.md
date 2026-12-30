@@ -145,7 +145,7 @@ with session.x11() as x11:
   - 切片、`to_list()`、`list(items)`、`+`、`*` 返回原生外层 `list`，嵌套元素仍可能是 `SkillList`；`to_list(deep=True)` 递归转为原生嵌套 list（对象/table 仍是活引用，最多展开 32 层）。
   - 没有 `clear()`；非空链表原地改成空会抛 `ValueError`；给槽位赋 `[]` 会断开该槽位，其他共享同一链表的变量仍指向旧链表。
   - `iter(items)`/`list(items)` 默认按服务端字节预算动态分页；固定页大小用 `SkillListIter(items, page_size=N)`，`page_size=1` 逐元素实时可见；`deep=True` 把页内嵌套列表转为原生 list。`sort()` 会先物化整表再写回，期间远端变化可能被覆盖。
-  - `repr(items)` 是服务端按 SKILL 风格截断的显示文本（每层最多 5 个元素、最多两层）；数据读取使用索引 / `to_list()`。
+  - `repr(items)` 是服务端按 SKILL 风格截断的显示文本（每层最多 5 个元素、最多两层、总长有上限）；数据读取使用索引 / `to_list()`。
 - `SkillTable`：
   - 活映射；`tb.a` 使用 SKILL symbol key，`tb["a"]` 使用 string key，两者不是同一个 key。
   - 缺键返回表的默认值：默认 `nil` 时得到 `SkillList()`；没有默认值时得到 `Symbol("unbound")`。`key in tb` 返回是否存在（当前实现 O(n)）；`_get(key, default)` 是存在性读取，缺失时返回传入的 `default`，不返回表默认值。
