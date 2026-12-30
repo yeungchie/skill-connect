@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import keyword
 import math
 import os
@@ -480,42 +481,60 @@ class Instance:
         )
         if not uploadable:
             return wire
-        if self._wire_size(wire) <= self.client.inline:
+        size = self._wire_size(wire)
+        if size <= self.client.inline:
             return wire
-        prepared = self._prepare_arg(wire)
-        if self._wire_size(prepared) <= self.client.inline:
+        if isinstance(wire, str):
+            return self._upload_arg(wire)
+        prepared, prepared_size, item_sizes = self._prepare_arg(wire)
+        if prepared_size <= self.client.inline:
             return prepared
-        return self._upload_arg(prepared)
+        if item_sizes is None:
+            return self._upload_arg(prepared)
+        return self._upload_arg(prepared, item_sizes=item_sizes)
 
     @staticmethod
     def _wire_size(wire: Any) -> int:
         return protocol.json_size(wire)
 
-    def _prepare_arg(self, wire: Any, *, nested: bool = False) -> Any:
+    def _prepare_arg(self, wire: Any, *, nested: bool = False) -> tuple[Any, int, list[int] | None]:
+        chunk_limit = self.client.chunk - 1024
         if isinstance(wire, str):
-            if nested and self._wire_size(wire) + 32 > self.client.chunk - 1024:
-                return self._upload_arg(wire)
-            return wire
+            size = _wire_value_size(wire)
+            if nested and size + 32 > chunk_limit:
+                ref = self._upload_arg(wire)
+                return ref, self._wire_size(ref), None
+            return wire, size, None
         if isinstance(wire, list):
-            prepared: Any = [self._prepare_arg(item, nested=True) for item in wire]
+            prepared_items: list[Any] = []
+            item_sizes: list[int] = []
+            for item in wire:
+                prepared_item, item_size, _ = self._prepare_arg(item, nested=True)
+                prepared_items.append(prepared_item)
+                item_sizes.append(item_size)
+            size = _json_list_size(len(item_sizes), sum(item_sizes))
+            if size + 32 > chunk_limit:
+                ref = self._upload_arg(prepared_items, item_sizes=item_sizes)
+                return ref, self._wire_size(ref), None
+            return prepared_items, size, item_sizes
         elif isinstance(wire, dict) and wire.get("$t") == "table":
-            prepared = {
-                "$t": "table",
-                "v": [
-                    [
-                        self._prepare_arg(key, nested=True),
-                        self._prepare_arg(item, nested=True),
-                    ]
-                    for key, item in wire.get("v", [])
-                ],
-            }
+            prepared_entries: list[list[Any]] = []
+            entry_sizes: list[int] = []
+            for key, item in wire.get("v", []):
+                prepared_key, key_size, _ = self._prepare_arg(key, nested=True)
+                prepared_item, item_size, _ = self._prepare_arg(item, nested=True)
+                prepared_entries.append([prepared_key, prepared_item])
+                entry_sizes.append(key_size + item_size + 3)
+            size = _json_list_size(len(entry_sizes), sum(entry_sizes)) + _TABLE_ENVELOPE_SIZE
+            if size + 32 > chunk_limit:
+                prepared_table = {"$t": "table", "v": prepared_entries}
+                ref = self._upload_arg(prepared_table, item_sizes=entry_sizes)
+                return ref, self._wire_size(ref), None
+            return {"$t": "table", "v": prepared_entries}, size, entry_sizes
         else:
-            return wire
-        if self._wire_size(prepared) + 32 > self.client.chunk - 1024:
-            return self._upload_arg(prepared)
-        return prepared
+            return wire, _wire_value_size(wire), None
 
-    def _upload_arg(self, wire: Any) -> dict[str, Any]:
+    def _upload_arg(self, wire: Any, *, item_sizes: Sequence[int] | None = None) -> dict[str, Any]:
         if isinstance(wire, list):
             kind, total = "list", len(wire)
         elif isinstance(wire, str):
@@ -538,7 +557,9 @@ class Instance:
             }
             self.client._trace(begin)
             self._send(transport, begin)
-            for seq, chunk in enumerate(_arg_chunks(kind, wire, self.client.chunk)):
+            for seq, chunk in enumerate(
+                _arg_chunks(kind, wire, self.client.chunk, item_sizes=item_sizes)
+            ):
                 frame = {
                     "type": protocol.ARG_CHUNK,
                     "instance": self.display,
@@ -810,25 +831,108 @@ def _bind(value: Any, instance: Instance) -> Any:
     return value
 
 
-def _arg_chunks(kind: str, wire: Any, chunk_size: int) -> Iterator[dict[str, Any]]:
+_TABLE_ENVELOPE_SIZE = len(b'{"$t":"table","v":}')
+_TEXT_ENVELOPE_SIZE = len(b'{"text":""}')
+_TEXT_PREFIX_SIZE = len(b'{"text":"')
+_TEXT_SUFFIX_SIZE = len(b'"}')
+
+
+def _wire_value_size(value: Any) -> int:
+    if value is None:
+        return 4
+    if value is True:
+        return 4
+    if value is False:
+        return 5
+    if type(value) is int:
+        return len(str(value))
+    if type(value) is str:
+        if value.isascii() and value.isprintable() and '"' not in value and "\\" not in value:
+            return len(value) + 2
+        return protocol.json_size(value)
+    return protocol.json_size(value)
+
+
+def _json_list_size(count: int, children_size: int) -> int:
+    if count == 0:
+        return 2
+    return children_size + count + 1
+
+
+def _string_arg_chunks(text: str, limit: int) -> Iterator[dict[str, Any]]:
+    if not text:
+        return
+    budget = limit - _TEXT_ENVELOPE_SIZE
+    if budget <= 0:
+        raise ValueError("chunk size is too small for string arguments")
+    envelope = protocol.dumps({"text": text})
+    payload = envelope[_TEXT_PREFIX_SIZE : len(envelope) - _TEXT_SUFFIX_SIZE]
+    total = len(payload)
+    pos = 0
+    while pos < total:
+        end = _json_string_boundary(payload, pos, min(pos + budget, total))
+        if end <= pos:
+            raise ValueError("chunk size is too small for string arguments")
+        raw = payload[pos:end]
+        piece = raw.decode("unicode_escape") if raw.isascii() else json.loads(b'"' + raw + b'"')
+        yield {"text": piece}
+        pos = end
+
+
+def _json_string_boundary(payload: bytes, start: int, end: int) -> int:
+    if end >= len(payload):
+        return end
+    while end > start and (payload[end] & 0xC0) == 0x80:
+        end -= 1
+    if end <= start:
+        return end
+    if payload[end - 1] == 0x5C:
+        count = 0
+        index = end - 1
+        while index >= start and payload[index] == 0x5C:
+            count += 1
+            index -= 1
+        if count % 2 == 1:
+            return end - 1
+    index = end
+    while index > start and payload[index - 1] in b"0123456789abcdefABCDEF":
+        index -= 1
+    if (
+        index - 2 >= start
+        and payload[index - 2] == 0x5C
+        and index - 1 < end
+        and payload[index - 1] == 0x75
+        and end - index < 4
+    ):
+        count = 0
+        back = index - 2
+        while back >= start and payload[back] == 0x5C:
+            count += 1
+            back -= 1
+        if count % 2 == 1:
+            return index - 2
+    return end
+
+
+def _arg_chunks(
+    kind: str,
+    wire: Any,
+    chunk_size: int,
+    *,
+    item_sizes: Sequence[int] | None = None,
+) -> Iterator[dict[str, Any]]:
     limit = chunk_size - 1024
     if kind == "string":
-        pos = 0
-        while pos < len(wire):
-            take = min(max(1, limit // 2), len(wire) - pos)
-            while take > 1:
-                if protocol.json_size({"text": wire[pos : pos + take]}) <= limit:
-                    break
-                take //= 2
-            yield {"text": wire[pos : pos + take]}
-            pos += take
+        yield from _string_arg_chunks(wire, limit)
         return
     if kind == "list":
         items = list(wire)
+        if item_sizes is not None and len(item_sizes) != len(items):
+            raise ValueError("item_sizes must match list length")
         buffer: list[Any] = []
         size = 16
-        for item in items:
-            piece = protocol.json_size(item)
+        for index, item in enumerate(items):
+            piece = item_sizes[index] if item_sizes is not None else protocol.json_size(item)
             if piece + 32 > limit:
                 raise ArgTooLarge("one list item is too large to upload")
             if buffer and size + piece + 1 > limit:
@@ -841,10 +945,12 @@ def _arg_chunks(kind: str, wire: Any, chunk_size: int) -> Iterator[dict[str, Any
             yield {"items": buffer}
         return
     entries = list(wire.get("v", []))
+    if item_sizes is not None and len(item_sizes) != len(entries):
+        raise ValueError("item_sizes must match table entry count")
     buffer = []
     size = 16
-    for pair in entries:
-        piece = protocol.json_size(pair)
+    for index, pair in enumerate(entries):
+        piece = item_sizes[index] if item_sizes is not None else protocol.json_size(pair)
         if piece + 32 > limit:
             raise ArgTooLarge("one table entry is too large to upload")
         if buffer and size + piece + 1 > limit:

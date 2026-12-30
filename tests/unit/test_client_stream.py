@@ -864,3 +864,221 @@ def test_arg_chunks_count_utf8_bytes_for_container_items() -> None:
 
     with pytest.raises(ArgTooLarge):
         list(_arg_chunks("list", ["中" * 3000], chunk_size))
+
+
+class _UploadClient:
+    inline = 1024
+    chunk = 64 * 1024
+    is_local = True
+    _closed = False
+
+    def _register_instance(self, instance: Instance) -> None:
+        self.instance = instance
+
+    def _trace(self, message: dict[str, Any]) -> None:
+        pass
+
+    def _next_reply(
+        self,
+        replies: queue.Queue[Any],
+        timeout: float,
+        *,
+        instance: Instance | None = None,
+    ) -> Any:
+        return replies.get(timeout=timeout)
+
+
+class _UploadTransport:
+    def __init__(self) -> None:
+        self.frames: list[dict[str, Any]] = []
+        self.queues: dict[str, queue.Queue[Any]] = {}
+
+    def send(self, message: dict[str, Any]) -> None:
+        self.frames.append(message)
+        kind = message.get("type")
+        arg_id = str(message.get("arg_id") or "")
+        if kind == protocol.ARG_CHUNK:
+            self.queues[arg_id].put(
+                {"type": protocol.ARG_ACK, "arg_id": arg_id, "seq": message.get("seq")}
+            )
+        elif kind == protocol.ARG_END:
+            self.queues[arg_id].put({"type": protocol.ARG_ACK, "arg_id": arg_id, "seq": -1})
+
+    def expect(self, key: str) -> queue.Queue[Any]:
+        waiter: queue.Queue[Any] = queue.Queue()
+        self.queues[key] = waiter
+        return waiter
+
+    def release(self, key: str) -> None:
+        self.queues.pop(key, None)
+
+
+def test_wire_value_size_matches_protocol_json_size() -> None:
+    from skill_connect.client.instance import _wire_value_size
+
+    values = [
+        None,
+        True,
+        False,
+        0,
+        -1,
+        12345678901234567890,
+        1.5,
+        -0.0,
+        "abc",
+        "中文",
+        "🙂",
+        "\udcff",
+        'a"b',
+        "a\\b",
+        "a\nb",
+        "\x00",
+        "\x1f",
+        "\x7f",
+    ]
+    for value in values:
+        assert _wire_value_size(value) == protocol.json_size(value)
+
+
+def test_prepare_arg_sizes_nested_containers_without_reserializing() -> None:
+    from skill_connect.client.instance import _wire_value_size
+    from skill_connect.convert import to_wire
+
+    client = _UploadClient()
+    client.chunk = 512 * 1024
+    instance = Instance(client, "ABCD2345")
+
+    nested = [[[index for index in range(5)] for _ in range(4)] for _ in range(10)]
+    prepared, size, item_sizes = instance._prepare_arg(to_wire(nested))
+    assert size == protocol.json_size(prepared)
+    assert item_sizes is not None and len(item_sizes) == len(nested)
+
+    mixed = {
+        "中文": [1, 2.5, True, None, "a", "🙂", "\udcff", 'q"\\\n'],
+        "nested": {"x": [1, [2, 3]], "y": "\x01"},
+    }
+    prepared, size, item_sizes = instance._prepare_arg(to_wire(mixed))
+    assert size == protocol.json_size(prepared)
+    assert item_sizes is not None and len(item_sizes) == len(mixed)
+    assert _wire_value_size("a b") == protocol.json_size("a b")
+
+
+def test_prepare_arg_uploads_oversized_nested_string(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _UploadClient()
+    client.chunk = 8 * 1024
+    instance = Instance(client, "ABCD2345")
+    uploaded: list[tuple[Any, Any]] = []
+
+    def fake_upload(wire: Any, *, item_sizes: Any = None) -> dict[str, Any]:
+        uploaded.append((wire, item_sizes))
+        return {"$arg": "a_test", "kind": "string"}
+
+    monkeypatch.setattr(instance, "_upload_arg", fake_upload)
+    text = "中" * 3000
+    prepared, size, _ = instance._prepare_arg(["ok", text])
+    assert uploaded == [(text, None)]
+    assert prepared[0] == "ok"
+    assert prepared[1] == {"$arg": "a_test", "kind": "string"}
+    assert size == protocol.json_size(prepared)
+
+
+def test_string_chunks_fill_budget_without_trial_json_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from skill_connect.client.instance import _arg_chunks
+
+    original = protocol.json_size
+
+    def fail(value: Any) -> int:
+        raise AssertionError("string chunking must not trial-encode chunks")
+
+    monkeypatch.setattr(protocol, "json_size", fail)
+    chunk_size = 64 * 1024
+    limit = chunk_size - 1024
+    text = "x" * 100000
+    chunks = list(_arg_chunks("string", text, chunk_size))
+    assert len(chunks) == 2
+    assert "".join(chunk["text"] for chunk in chunks) == text
+    assert original(chunks[0]) == limit
+    assert original(chunks[1]) <= limit
+
+
+def test_string_chunks_handle_json_escape_boundaries() -> None:
+    from skill_connect.client.instance import _arg_chunks
+
+    unit = 'abc"\\\n\t\x00\x01\x1f\r\b\f\x7f中🙂\udcff\\u123u123'
+    text = unit * 300
+    for chunk_size in (4096, 4097, 4100, 5000, 8192):
+        chunks = list(_arg_chunks("string", text, chunk_size))
+        assert "".join(chunk["text"] for chunk in chunks) == text
+        limit = chunk_size - 1024
+        for chunk in chunks:
+            assert protocol.json_size(chunk) <= limit
+
+
+def test_container_chunks_reuse_precomputed_item_sizes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from skill_connect.client.instance import _arg_chunks
+
+    items = list(range(1000))
+    item_sizes = [protocol.json_size(item) for item in items]
+    entries = [[index, index] for index in range(1000)]
+    entry_sizes = [protocol.json_size(entry) for entry in entries]
+
+    def fail(value: Any) -> int:
+        raise AssertionError("chunking must reuse prepared item sizes")
+
+    monkeypatch.setattr(protocol, "json_size", fail)
+    chunks = list(_arg_chunks("list", items, 8 * 1024, item_sizes=item_sizes))
+    assert [item for chunk in chunks for item in chunk["items"]] == items
+    table_chunks = list(
+        _arg_chunks(
+            "table",
+            {"$t": "table", "v": entries},
+            8 * 1024,
+            item_sizes=entry_sizes,
+        )
+    )
+    assert [entry for chunk in table_chunks for entry in chunk["entries"]] == entries
+
+
+def test_large_upload_reuses_sizes_without_per_item_json_dumps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _UploadClient()
+    instance = Instance(client, "ABCD2345")
+    transport = _UploadTransport()
+    instance._transport_obj = transport  # type: ignore[assignment]
+    original = protocol.json.dumps
+    calls = 0
+
+    def counted(*args: Any, **kwargs: Any) -> str:
+        nonlocal calls
+        calls += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(protocol.json, "dumps", counted)
+    values = list(range(10000))
+    result = instance._maybe_upload(values)
+    assert "$arg" in result
+    assert calls <= 4
+    chunks = [
+        frame["data"]["items"] for frame in transport.frames if frame["type"] == protocol.ARG_CHUNK
+    ]
+    assert [item for chunk in chunks for item in chunk] == values
+
+
+def test_small_value_fast_path_uses_single_json_dumps(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _UploadClient()
+    client.inline = 4096
+    instance = Instance(client, "ABCD2345")
+    original = protocol.json.dumps
+    calls = 0
+
+    def counted(*args: Any, **kwargs: Any) -> str:
+        nonlocal calls
+        calls += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(protocol.json, "dumps", counted)
+    assert instance._maybe_upload([1, 2, 3]) == [1, 2, 3]
+    assert calls == 1
