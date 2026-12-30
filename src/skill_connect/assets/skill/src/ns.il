@@ -183,6 +183,7 @@ addToNamespace("ycSkillConnect"
         _ycSkillConnectHello
         _ycSkillConnectStatusId
         _ycSkillConnectStatusReply
+        _ycSkillConnectPendingLine
     ))
 )
     )

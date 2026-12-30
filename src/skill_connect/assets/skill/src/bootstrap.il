@@ -18,10 +18,12 @@ unless(boundp('_ycSkillConnectStatusId)
 unless(boundp('_ycSkillConnectStatusReply)
     _ycSkillConnectStatusReply = nil
 )
+_ycSkillConnectPendingLine = nil
 
 
 procedure(_SendLine(t_line "t")  ; -> t
     ; 向 Agent 写一行控制消息。
+    ; 若存在待发 CODE 日志行，先合并到同一次写入，避免额外 IPC 写入延迟。
     ;
     ; **参数**
     ;   t_line  (str) - 不含换行的控制行
@@ -30,6 +32,10 @@ procedure(_SendLine(t_line "t")  ; -> t
     ;   (t) - 写入完成
     unless(_ycSkillConnectJob
         error("skill-connect: agent job is not running")
+    )
+    when(_ycSkillConnectPendingLine
+        t_line = strcat(_ycSkillConnectPendingLine "\n" t_line)
+        _ycSkillConnectPendingLine = nil
     )
     _ycSkillConnectJob->send("%s" t_line)
 )
@@ -120,6 +126,7 @@ procedure(_HandleLine(t_line "t")  ; -> t
     ; **返回**
     ;   (t) - 处理完成
     let((t_body l_parts t_kind t_request t_deadline)
+        _ycSkillConnectPendingLine = nil
         t_body = pcreReplace(#.pcreCompile("[\r\n]+$") t_line "" 0)
         l_parts = parseString(t_body " ")
         t_kind = car(l_parts)

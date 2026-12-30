@@ -83,7 +83,7 @@ procedure(_LogCode(
     t_op
     "tggttgt"
 )  ; -> t
-    ; 向 Agent 发送本次 OP 的可读表达式与真实执行代码。
+    ; 缓存本次 OP 的可读表达式与真实执行代码，随下一条响应合并发送。
     ;
     ; **参数**
     ;   t_request   (str) - 请求 ID
@@ -105,7 +105,11 @@ procedure(_LogCode(
             when(t_execution g_tbl["execution"] = t_execution)
             when(g_lookup g_tbl["lookup"] = g_lookup)
             when(t_op g_tbl["op"] = t_op)
-            _SendLine(lsprintf("CODE %s %s" t_request ycJson::Encode(g_tbl)))
+            _ycSkillConnectPendingLine = lsprintf(
+                "CODE %s %s"
+                t_request
+                ycJson::Encode(g_tbl)
+            )
         )
     )
     t
