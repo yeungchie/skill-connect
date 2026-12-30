@@ -19,25 +19,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from .. import server_config
 from .._internal.runtime import normalize_code
 from ..errors import ClientClosed, SkillConnectError, SkillTimeout, TransportError
+from ..server import config as server_config
+from ..server.config import (
+    ENV_CODE,
+    ENV_LABEL,
+    ENV_LOG_CODE,
+    ENV_LOG_DIR,
+    ENV_LOG_LEVEL,
+    ENV_LOG_MAX_BYTES,
+    ENV_PREFIX,
+    ENV_RUNTIME,
+    HEADLESS_SCRIPT_NAME,
+)
 from .instance import _validate_timeout as _validate_instance_timeout
 
 if TYPE_CHECKING:
     from .core import Client
     from .instance import Instance
     from .result import SessionInfo
-
-HEADLESS_SCRIPT_NAME = "headless.il"
-ENV_PREFIX = "SKILL_CONNECT_HEADLESS_"
-ENV_CODE = f"{ENV_PREFIX}CODE"
-ENV_LABEL = f"{ENV_PREFIX}LABEL"
-ENV_RUNTIME = f"{ENV_PREFIX}RUNTIME"
-ENV_LOG_DIR = f"{ENV_PREFIX}LOG_DIR"
-ENV_LOG_LEVEL = f"{ENV_PREFIX}LOG_LEVEL"
-ENV_LOG_MAX_BYTES = f"{ENV_PREFIX}LOG_MAX_BYTES"
-ENV_LOG_CODE = f"{ENV_PREFIX}LOG_CODE"
 
 _CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 _CODE_PATTERN = re.compile(r"^[A-Za-z0-9]{4,16}$")

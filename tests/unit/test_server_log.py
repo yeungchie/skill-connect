@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from skill_connect.server_log import Logger, clip_text
+from skill_connect.server.log import Logger, clip_text
 
 
 def test_segments_are_sequential(tmp_path: Path) -> None:

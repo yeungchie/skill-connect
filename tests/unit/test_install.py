@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 import skill_connect
-import skill_connect.server as install_module
-from skill_connect.server import (
+from skill_connect.server import cli as install_module
+from skill_connect.server.cli import (
     ASSETS,
     _entrypoint_argv,
     _entrypoint_text,
@@ -111,7 +111,7 @@ def test_snapshot_sys_path_normalizes_and_keeps_package_root(
         str(extra),
         str(tmp_path),
         str(tmp_path / "relative-dir"),
-        str(Path(install_module.__file__).resolve().parent.parent),
+        str(Path(install_module.__file__).resolve().parents[2]),
     ]
 
 
