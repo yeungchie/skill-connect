@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from .errors import JobClosed, JobRunning
+from ..errors import JobClosed, JobRunning
 
 
 @dataclass(frozen=True)

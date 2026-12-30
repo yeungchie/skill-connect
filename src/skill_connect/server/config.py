@@ -13,11 +13,20 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import _toml
-from ._env import test_server_home
+from .._internal import toml as _toml
+from .._internal.env import test_server_home
 
 DEFAULT_HOME = "~/.skill-connect"
 CONFIG_NAME = "config.toml"
+HEADLESS_SCRIPT_NAME = "headless.il"
+ENV_PREFIX = "SKILL_CONNECT_HEADLESS_"
+ENV_CODE = f"{ENV_PREFIX}CODE"
+ENV_LABEL = f"{ENV_PREFIX}LABEL"
+ENV_RUNTIME = f"{ENV_PREFIX}RUNTIME"
+ENV_LOG_DIR = f"{ENV_PREFIX}LOG_DIR"
+ENV_LOG_LEVEL = f"{ENV_PREFIX}LOG_LEVEL"
+ENV_LOG_MAX_BYTES = f"{ENV_PREFIX}LOG_MAX_BYTES"
+ENV_LOG_CODE = f"{ENV_PREFIX}LOG_CODE"
 
 
 def home() -> Path:

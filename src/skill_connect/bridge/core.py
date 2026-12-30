@@ -19,8 +19,9 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from .. import __version__ as VERSION
-from .. import _runtime, protocol, server_config, server_log
-from .._compat import BooleanOptionalAction
+from .. import protocol
+from .._internal import runtime as _runtime
+from .._internal.compat import BooleanOptionalAction
 from ..i18n import (
     add_language_options,
     detect_language,
@@ -30,6 +31,8 @@ from ..i18n import (
     resolve_language,
     strings_for,
 )
+from ..server import config as server_config
+from ..server import log as server_log
 from .files import FileService
 from .run import RunService
 

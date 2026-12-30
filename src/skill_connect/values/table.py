@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
-from .._interfaces import InstanceLike
+from .._internal.interfaces import InstanceLike
 from ..errors import TableKeyNotConvertible
 from ._common import _finalize_release, _ref_skill_expr, _skill_table_expr
 from .list import ListLocation, SkillList

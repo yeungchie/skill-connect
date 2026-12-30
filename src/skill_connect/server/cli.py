@@ -17,11 +17,22 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import PROTOCOL_VERSION, _runtime, _toml
-from . import __version__ as VERSION
-from ._compat import write_text_lf
-from ._env import TEST_SERVER_HOME_ENV, test_server_home
-from .headless import (
+from .. import PROTOCOL_VERSION
+from .. import __version__ as VERSION
+from .._internal import runtime as _runtime
+from .._internal import toml as _toml
+from .._internal.compat import write_text_lf
+from .._internal.env import TEST_SERVER_HOME_ENV, test_server_home
+from ..i18n import (
+    add_language_options,
+    detect_language,
+    finalize_parser,
+    parser_class,
+    prescan_language,
+    resolve_language,
+    strings_for,
+)
+from .config import (
     ENV_CODE,
     ENV_LABEL,
     ENV_LOG_CODE,
@@ -31,18 +42,11 @@ from .headless import (
     ENV_RUNTIME,
     HEADLESS_SCRIPT_NAME,
 )
-from .i18n import (
-    add_language_options,
-    detect_language,
-    finalize_parser,
-    parser_class,
-    prescan_language,
-    resolve_language,
-    strings_for,
-)
 
 MIN_PYTHON = (3, 8)
-ASSETS = Path(__file__).resolve().parent / "assets"
+PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+ASSETS = PACKAGE_ROOT / "assets"
+SOURCE_ROOT = PACKAGE_ROOT.parent
 DEFAULT_HOME = "~/.skill-connect"
 SERVER_DIR_NAME = "server"
 ENTRYPOINT_NAME = "run-python.sh"
@@ -141,9 +145,9 @@ def _snapshot_sys_path() -> list[str]:
             continue
         seen.add(normalized)
         entries.append(normalized)
-    package_root = os.path.abspath(str(Path(__file__).resolve().parent.parent))
-    if package_root not in seen:
-        entries.append(package_root)
+    source_root = os.path.abspath(str(SOURCE_ROOT))
+    if source_root not in seen:
+        entries.append(source_root)
     return entries
 
 

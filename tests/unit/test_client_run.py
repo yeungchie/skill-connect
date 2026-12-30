@@ -347,7 +347,7 @@ def test_next_reply_without_timeout_observes_closed_client() -> None:
 
 
 def test_timeout_normalization_preserves_numeric_type() -> None:
-    from skill_connect import _run
+    from skill_connect._internal import run as _run
 
     assert _run.normalize_timeout(2) == 2
     assert type(_run.normalize_timeout(2)) is int

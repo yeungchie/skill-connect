@@ -10,7 +10,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .. import _runtime, protocol
+from .. import protocol
+from .._internal import runtime as _runtime
 from ..errors import InstanceNotFound, SessionGone, TransportError
 from ._pump import ReaderPump
 

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from skill_connect import Client
-from skill_connect._env import TEST_SERVER_HOME_ENV
+from skill_connect._internal.env import TEST_SERVER_HOME_ENV
 from skill_connect.transport.ssh import _build_remote_command
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]

@@ -4,8 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from skill_connect import Client, LocalClient, RemoteClient, client_config
+from skill_connect import Client, LocalClient, RemoteClient
 from skill_connect.cli import _make_client, _read_config, main
+from skill_connect.client import config as client_config
 from skill_connect.errors import SkillConnectError
 from skill_connect.protocol import MIN_CHUNK_SIZE, MIN_INLINE_BUDGET
 

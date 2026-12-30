@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from skill_connect import _runtime
+from skill_connect._internal import runtime as _runtime
 
 
 def test_normalize_code_strips_separators() -> None:

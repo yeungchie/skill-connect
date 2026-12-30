@@ -9,7 +9,7 @@ import pytest
 from fakes.routed import RoutedReplies
 
 from skill_connect import Client, Diagnosis, Screenshot, WindowInfo, X11Session, protocol
-from skill_connect import x11 as x11_module
+from skill_connect.client import x11 as x11_module
 from skill_connect.errors import (
     AmbiguousInstance,
     InstanceNotFound,

@@ -12,8 +12,8 @@ import warnings
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
-from . import protocol
-from .errors import exception_for
+from .. import protocol
+from ..errors import exception_for
 
 
 @dataclass(frozen=True)

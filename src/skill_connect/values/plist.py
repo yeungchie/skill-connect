@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
-from .._interfaces import InstanceLike
+from .._internal.interfaces import InstanceLike
 from ._common import (
     DEFAULT_NAMESPACE,
     _as_symbol,

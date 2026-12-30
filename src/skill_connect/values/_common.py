@@ -10,7 +10,7 @@ import weakref
 from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
-from .._interfaces import InstanceLike
+from .._internal.interfaces import InstanceLike
 from .wire import Symbol
 
 

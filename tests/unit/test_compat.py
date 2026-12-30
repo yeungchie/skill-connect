@@ -8,7 +8,9 @@ from typing import Any
 
 import pytest
 
-from skill_connect import _compat, _run, _toml
+from skill_connect._internal import compat as _compat
+from skill_connect._internal import run as _run
+from skill_connect._internal import toml as _toml
 
 
 def _parse_flag(arguments: Any) -> Any:
@@ -66,7 +68,7 @@ def test_missing_tomli_error_is_actionable() -> None:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(root / "src")
     completed = subprocess.run(
-        [sys.executable, "-S", "-c", "import skill_connect._toml"],
+        [sys.executable, "-S", "-c", "import skill_connect._internal.toml"],
         capture_output=True,
         text=True,
         env=env,

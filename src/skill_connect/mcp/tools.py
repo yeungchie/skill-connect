@@ -14,11 +14,11 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .. import __version__
+from ..client.job import JobStatus
+from ..client.result import BusyStatus, Result, SessionInfo
 from ..errors import (
     SkillConnectError,
 )
-from ..job import JobStatus
-from ..result import BusyStatus, Result, SessionInfo
 from .convert import DEFAULT_LIMITS, PreviewLimits, fit_structured, json_safe, render_text
 from .runtime import JobEntry, McpRuntime
 

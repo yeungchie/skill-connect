@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .._interfaces import InstanceLike
+from .._internal.interfaces import InstanceLike
 
 
 class Symbol(str):

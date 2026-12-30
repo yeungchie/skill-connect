@@ -13,7 +13,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from .. import _file, _run, protocol
+from .. import protocol
+from .._internal import fileio as _file
+from .._internal import run as _run
 from ..errors import FrameTooLarge, WireError
 
 

@@ -14,8 +14,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, BinaryIO, cast
 
-from .. import _run, protocol, server_log
+from .. import protocol
+from .._internal import run as _run
 from ..errors import FrameTooLarge, WireError
+from ..server import log as server_log
 
 
 def _wire_text(value: str) -> str:

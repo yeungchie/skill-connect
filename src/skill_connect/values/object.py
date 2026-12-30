@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
-from .._interfaces import InstanceLike
+from .._internal.interfaces import InstanceLike
 from ._common import _as_symbol, _finalize_release, _name, _ref_skill_expr
 from .list import ListLocation, SkillList
 from .wire import Symbol, WireRef

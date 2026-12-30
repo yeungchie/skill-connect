@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from skill_connect import server_config
+from skill_connect.server import config as server_config
 
 
 def test_load_missing_file_returns_empty(tmp_path: Path) -> None:

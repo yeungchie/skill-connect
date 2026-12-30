@@ -6,12 +6,12 @@ from types import SimpleNamespace
 import pytest
 
 from skill_connect import BusyStatus, Result, SessionInfo
+from skill_connect.client.job import Job
 from skill_connect.errors import (
     AmbiguousInstance,
     InstanceNotFound,
     SkillConnectError,
 )
-from skill_connect.job import Job
 from skill_connect.mcp.runtime import MAX_JOBS, JobLimitExceeded, JobNotFound, McpRuntime
 
 

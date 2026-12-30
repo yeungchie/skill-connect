@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .errors import ProtocolError
+from ..errors import ProtocolError
 
 if TYPE_CHECKING:
     from .x11 import X11Session

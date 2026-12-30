@@ -2,7 +2,7 @@ from typing import cast
 
 import pytest
 
-from skill_connect._interfaces import InstanceLike
+from skill_connect._internal.interfaces import InstanceLike
 from skill_connect.convert import from_wire, to_wire
 from skill_connect.errors import TableKeyNotConvertible
 from skill_connect.values import Opaque, SkillTable, Symbol, WireRef, XferRef

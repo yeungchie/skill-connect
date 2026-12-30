@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from skill_connect._runtime import read_registry
+from skill_connect._internal.runtime import read_registry
 
 
 def wait_for_registry(

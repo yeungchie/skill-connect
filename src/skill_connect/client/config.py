@@ -10,12 +10,12 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from . import _toml
-from .errors import SkillConnectError
+from .._internal import toml as _toml
+from ..errors import SkillConnectError
 
 if TYPE_CHECKING:
-    from .local_client import LocalClient
-    from .remote_client import RemoteClient
+    from .local import LocalClient
+    from .remote import RemoteClient
 
 CONFIG_NAME = "skill-connect.toml"
 _TRANSPORTS = ("local", "ssh")
@@ -133,7 +133,7 @@ def make_client(
     inline = _optional_integer(raw_profile, name, "inline")
     chunk = _optional_integer(raw_profile, name, "chunk")
     if transport == "local":
-        from .client import Client
+        from .core import Client
 
         runtime = _optional_string(raw_profile, name, "runtime")
         client = Client.local(runtime=runtime, inline=inline, chunk=chunk)
@@ -184,7 +184,7 @@ def make_client(
         "chunk": chunk,
     }
 
-    from .client import Client
+    from .core import Client
 
     client = Client.host(host, **options)
     if isinstance(client, Client):
