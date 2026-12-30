@@ -397,7 +397,15 @@ procedure(_ArgChunk(t_id t_seq t_json \@optional t_session(nil) "tttt")  ; -> t
                     ))
                     return(t)
                 )
-                g_payload = _JsonDecode(t_json)
+                g_payload = errset(_JsonDecode(t_json) nil)
+                unless(g_payload && car(g_payload) && _JsonMapP(car(g_payload))
+                    _SendLine(lsprintf(
+                        "ARG_ERR %s {\"code\":\"PROTOCOL_ERROR\",\"message\":\"cannot decode ARG_CHUNK payload\"}"
+                        t_id
+                    ))
+                    return(t)
+                )
+                g_payload = car(g_payload)
                 case(g_entry["kind"]
                     ("list"
                         foreach(g_item _Field(g_payload "items")
