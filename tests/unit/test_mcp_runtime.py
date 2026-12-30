@@ -240,6 +240,28 @@ def test_job_limit_evicts_finished_jobs_past_running_oldest() -> None:
     assert all(job.close_calls == 0 for job in jobs[3:])
 
 
+def test_job_limit_keeps_new_job_when_all_previous_running() -> None:
+    backend = FakeBackend()
+    jobs: list[ControlledJob] = []
+
+    def make_job(fn, *args, **kwargs) -> ControlledJob:
+        index = len(jobs)
+        job = ControlledJob(
+            f"j_{index:03d}",
+            "finished" if index == 256 else "running",
+        )
+        jobs.append(job)
+        return job
+
+    backend.submit_factory = make_job
+    runtime = McpRuntime(default_profile="dev", client_factory=backend.factory)
+    entries = [runtime.submit_job(code="AAAA1111", skill_code=str(index)) for index in range(257)]
+
+    assert len(runtime._jobs) == 257
+    assert runtime.get_job("j_256") is entries[-1]
+    assert all(job.close_calls == 0 for job in jobs)
+
+
 def test_close_closes_owned_clients_and_instances() -> None:
     backend = FakeBackend()
     runtime = McpRuntime(default_profile="dev", client_factory=backend.factory)

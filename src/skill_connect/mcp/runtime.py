@@ -267,9 +267,10 @@ class McpRuntime:
             created_at=float(self._clock()),
         )
         with self._lock:
+            previous = list(self._jobs.items())
             self._jobs[entry.job_id] = entry
             evicted: list[Any] = []
-            for oldest_id, oldest in list(self._jobs.items()):
+            for oldest_id, oldest in previous:
                 if len(self._jobs) <= 256:
                     break
                 if oldest.job.status().state == "running":
