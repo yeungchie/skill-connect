@@ -8,7 +8,6 @@ SSH connection when needed.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import subprocess
 import sys
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from . import __version__
+from ._internal import jsoncodec
 from ._internal.compat import write_text_lf
 from .client import config as client_config
 from .client.config import CONFIG_NAME
@@ -242,7 +242,7 @@ def _print_value(value: Any, *, full: bool, output: str | None) -> None:
 def _result_value_text(value: Any) -> str:
     if isinstance(value, str):
         return value
-    return json.dumps(_materialize_wire(value), ensure_ascii=False)
+    return jsoncodec.dumps(_materialize_wire(value), ensure_ascii=False)
 
 
 def _emit_text(text: str, *, output: str | None, stream: Any = None) -> None:
@@ -269,7 +269,7 @@ def _write_run_stream(stream: Any, data: bytes | str | None) -> None:
 
 
 def _trace_frame(frame: dict[str, Any]) -> None:
-    print(json.dumps(frame, ensure_ascii=False, separators=(",", ":")), file=sys.stderr)
+    print(jsoncodec.dumps(frame, ensure_ascii=False, separators=(",", ":")), file=sys.stderr)
 
 
 def _install_trace(client: Client, enabled: bool) -> None:
@@ -279,7 +279,7 @@ def _install_trace(client: Client, enabled: bool) -> None:
 
 def _print_json_result(result: Result) -> None:
     print(
-        json.dumps(
+        jsoncodec.dumps(
             {
                 "status": result.status,
                 "value": (_materialize_wire(result.value) if result.error is None else None),
@@ -380,7 +380,7 @@ def _verbose_result_text(result: Result) -> str:
                 f"error.code: {result.error.code}",
                 f"error.message: {result.error.message}",
                 f"error.repr: {result.error.repr}",
-                f"error.details: {json.dumps(result.error.details, ensure_ascii=False)}",
+                f"error.details: {jsoncodec.dumps(result.error.details, ensure_ascii=False)}",
                 f"error.request_id: {result.error.request_id or ''}",
                 f"error.retryable: {str(result.error.retryable).lower()}",
             ]
@@ -407,7 +407,7 @@ def _verbose_exception_text(exc: SkillConnectError, instance: str | None) -> str
             f"error.code: {exc.code}",
             f"error.message: {exc.message}",
             "error.repr: ",
-            f"error.details: {json.dumps(exc.details, ensure_ascii=False)}",
+            f"error.details: {jsoncodec.dumps(exc.details, ensure_ascii=False)}",
             f"error.request_id: {exc.request_id or ''}",
             f"error.retryable: {str(exc.retryable).lower()}",
         ]
@@ -441,7 +441,7 @@ def _cmd_sessions(args: argparse.Namespace) -> int:
         client.close()
     if args.json:
         print(
-            json.dumps(
+            jsoncodec.dumps(
                 [
                     {
                         "code": item.code,
@@ -484,7 +484,7 @@ def _cmd_exec(args: argparse.Namespace) -> int:
             # 输出前必须在连接仍可用时物化活引用（SkillList/SkillTable/SkillObject），
             # 否则 client.close() 后再读取远端引用会触发 instance is closed。
             if args.json:
-                output_text = json.dumps(_result_payload(result), ensure_ascii=False)
+                output_text = jsoncodec.dumps(_result_payload(result), ensure_ascii=False)
                 output_stream = sys.stdout
             elif args.verbose:
                 output_text = _verbose_result_text(result)
@@ -499,7 +499,7 @@ def _cmd_exec(args: argparse.Namespace) -> int:
             client.close()
     except SkillConnectError as exc:
         if args.json:
-            payload = json.dumps(_exception_payload(exc, instance), ensure_ascii=False)
+            payload = jsoncodec.dumps(_exception_payload(exc, instance), ensure_ascii=False)
             _emit_text(payload, output=args.output)
             return 2
         if args.verbose:
@@ -575,7 +575,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         "instance": current.get("instance", ""),
     }
     if args.json:
-        print(json.dumps(payload, ensure_ascii=False))
+        print(jsoncodec.dumps(payload, ensure_ascii=False))
     else:
         for key in ("config", "profile", "host", "user", "instance"):
             print(f"{key}: {payload[key]}")
@@ -591,7 +591,7 @@ def _cmd_busy(args: argparse.Namespace) -> int:
     finally:
         client.close()
     if args.json:
-        print(json.dumps(asdict(status), ensure_ascii=False))
+        print(jsoncodec.dumps(asdict(status), ensure_ascii=False))
     else:
         print(f"{status.state}\tqueue={status.queue_depth}\trunning={status.running_request}")
     return 0

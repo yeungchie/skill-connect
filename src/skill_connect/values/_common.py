@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import math
 import re
 import weakref
 from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
+from .._internal import jsoncodec
 from .._internal.interfaces import InstanceLike
 from .wire import Symbol
 
@@ -174,5 +174,5 @@ def _ref_skill_expr(ref_id: str) -> str:
 
 
 def _location_skill_expr(location_wire: dict[str, Any]) -> str:
-    payload = json.dumps(location_wire, ensure_ascii=False, separators=(",", ":"))
+    payload = jsoncodec.dumps(location_wire, ensure_ascii=False, separators=(",", ":"))
     return f"ycSkillConnect::LocValue({_skill_string(payload)})"

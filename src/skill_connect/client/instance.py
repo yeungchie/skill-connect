@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import keyword
 import math
 import os
@@ -19,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import protocol
 from .._internal import fileio as _file
+from .._internal import jsoncodec
 from .._internal.runtime import normalize_code, process_alive
 from ..convert import from_wire, to_wire
 from ..errors import (
@@ -877,9 +877,9 @@ def _decode_json_string_fragment(raw: bytes) -> str:
         return raw.decode("unicode_escape")
     text = raw.decode("utf-8")
     if not _JSON_SURROGATE_PAIR_RE.search(text):
-        return json.loads(b'"' + raw + b'"')
+        return jsoncodec.loads(b'"' + raw + b'"')
 
-    # json.loads 会把相邻的 \uD800-\uDBFF 与 \uDC00-\uDFFF 合并成一个码点；
+    # JSON 解码会把相邻的 \uD800-\uDBFF 与 \uDC00-\uDFFF 合并成一个码点；
     # 分块片段必须逐个解码转义，保持原始字符串中的两个代理项码元。
     def replace(match: re.Match[str]) -> str:
         escape = match.group(0)

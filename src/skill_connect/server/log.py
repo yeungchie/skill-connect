@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import json
 import os
 import sys
 import threading
@@ -18,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .._internal import jsoncodec
 from .._internal.runtime import ensure_private_dirs
 from . import config as server_config
 
@@ -193,7 +193,7 @@ class Logger:
             path = self._dir / "meta.json"
             try:
                 path.write_text(
-                    json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                    jsoncodec.dumps(payload, ensure_ascii=False, indent=2) + "\n",
                     encoding="utf-8",
                 )
                 _chmod(path, self._file_mode)
@@ -234,7 +234,7 @@ class Logger:
             for key, value in fields.items():
                 if value is not None:
                     record[key] = value
-            line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+            line = jsoncodec.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
             self._write(line)
 
     def close(self) -> None:

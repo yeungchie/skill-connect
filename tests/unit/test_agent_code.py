@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import threading
@@ -27,6 +28,21 @@ def _write_registry(runtime: Path, code: str, **fields: object) -> Path:
     data.update(fields)
     path.write_text(json.dumps(data), encoding="utf-8")
     return path
+
+
+def test_ciw_channel_escapes_lone_surrogates_in_json_lines() -> None:
+    from skill_connect.agent.core import CiwChannel
+
+    output = io.BytesIO()
+    channel = CiwChannel(io.BytesIO(), output)
+    channel.send_exec(
+        "r_1",
+        "0",
+        {"code": "bad\udcffname", "wrap": False, "session": "s_1"},
+    )
+    line = output.getvalue().decode("utf-8")
+    assert "bad\\udcffname" in line
+    assert json.loads(line.split(" ", 3)[3])["code"] == "bad\udcffname"
 
 
 def test_explicit_code_in_use_is_rejected(tmp_path: Path) -> None:

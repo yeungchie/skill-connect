@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import json
 import logging
 import os
 import sys
@@ -18,6 +17,7 @@ import time
 from typing import Any
 
 from .. import __version__
+from .._internal import jsoncodec
 from .convert import PreviewLimits
 from .runtime import McpRuntime
 from .tools import DEFAULT_RATE_LIMITS, Toolbox
@@ -90,7 +90,7 @@ class McpServer:
     # ---------- wire ----------
 
     def _write(self, message: dict[str, Any]) -> None:
-        data = json.dumps(message, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        data = jsoncodec.dumps(message, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         payload = (data + "\n").encode("utf-8")
         with self._write_lock:
             try:
@@ -275,8 +275,8 @@ class McpServer:
                 if not text:
                     continue
                 try:
-                    message = json.loads(text)
-                except (ValueError, json.JSONDecodeError):
+                    message = jsoncodec.loads(text)
+                except ValueError:
                     self._send_error(None, -32700, "Parse error")
                     continue
                 self.handle(message)

@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from skill_connect import __version__, protocol
+from skill_connect._internal import jsoncodec
 from skill_connect.client import Client
 from skill_connect.client.instance import Instance
 from skill_connect.client.local import LocalClient
@@ -1062,7 +1063,7 @@ def test_large_upload_reuses_sizes_without_per_item_json_dumps(
     instance = Instance(client, "ABCD2345")
     transport = _UploadTransport()
     instance._transport_obj = transport  # type: ignore[assignment]
-    original = protocol.json.dumps
+    original = jsoncodec.dumps
     calls = 0
 
     def counted(*args: Any, **kwargs: Any) -> str:
@@ -1070,7 +1071,7 @@ def test_large_upload_reuses_sizes_without_per_item_json_dumps(
         calls += 1
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(protocol.json, "dumps", counted)
+    monkeypatch.setattr(jsoncodec, "dumps", counted)
     values = list(range(10000))
     result = instance._maybe_upload(values)
     assert "$arg" in result
@@ -1085,7 +1086,7 @@ def test_small_value_fast_path_uses_single_json_dumps(monkeypatch: pytest.Monkey
     client = _UploadClient()
     client.inline = 4096
     instance = Instance(client, "ABCD2345")
-    original = protocol.json.dumps
+    original = jsoncodec.dumps
     calls = 0
 
     def counted(*args: Any, **kwargs: Any) -> str:
@@ -1093,6 +1094,6 @@ def test_small_value_fast_path_uses_single_json_dumps(monkeypatch: pytest.Monkey
         calls += 1
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(protocol.json, "dumps", counted)
+    monkeypatch.setattr(jsoncodec, "dumps", counted)
     assert instance._maybe_upload([1, 2, 3]) == [1, 2, 3]
     assert calls == 1

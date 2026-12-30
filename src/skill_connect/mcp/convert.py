@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import base64
-import json
 import math
 from dataclasses import dataclass
 from typing import Any
 
+from .._internal import jsoncodec
 from ..values.wire import Symbol
 
 
@@ -35,7 +35,7 @@ class _State:
 
 
 def _dump(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return jsoncodec.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
 def _truncated_string(value: str, state: _State) -> Any:

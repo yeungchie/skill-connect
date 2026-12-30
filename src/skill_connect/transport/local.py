@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import queue
 import socket
 import threading
@@ -11,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import protocol
+from .._internal import jsoncodec
 from .._internal import runtime as _runtime
 from ..errors import InstanceNotFound, SessionGone, TransportError
 from ._pump import ReaderPump
@@ -25,10 +25,10 @@ def read_instance(code: str, runtime: Path | None = None) -> dict[str, Any]:
     runtime = runtime or default_runtime_dir()
     path = runtime / "instances" / f"{normalize_code(code)}.json"
     try:
-        data = json.loads(_runtime.read_text_retry(path))
+        data = jsoncodec.loads(_runtime.read_text_retry(path))
     except FileNotFoundError as exc:
         raise InstanceNotFound(f"no live instance {code!r}") from exc
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, jsoncodec.JSONDecodeError) as exc:
         raise SessionGone(f"instance registry entry is unreadable: {path}") from exc
     return data
 

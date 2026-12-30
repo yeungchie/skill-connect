@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import json
 import os
 import queue
 import struct
@@ -21,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from .. import protocol
+from .._internal import jsoncodec
 from ..errors import (
     ScreenshotTooLarge,
     X11ActionFailed,
@@ -175,7 +175,7 @@ def window_fingerprint(window: RawWindow) -> str:
         "viewable": window.viewable,
         "protocols": list(window.protocols),
     }
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    encoded = jsoncodec.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
 
 

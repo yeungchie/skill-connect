@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import json
 import math
 import os
 import queue
@@ -30,6 +29,7 @@ from typing import Any, BinaryIO
 
 from .. import __version__ as VERSION
 from .. import protocol
+from .._internal import jsoncodec
 from .._internal import runtime as _runtime
 from .._internal.compat import BooleanOptionalAction
 from ..i18n import (
@@ -185,8 +185,8 @@ def _total_or_none(total: object) -> int | None:
 
 def _error_text(raw: str) -> str:
     try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
+        data = jsoncodec.loads(raw)
+    except jsoncodec.JSONDecodeError:
         return raw
     if isinstance(data, dict):
         return str(data.get("message") or data.get("code") or raw)
@@ -226,7 +226,7 @@ def _value_kind(value: Any) -> str:
 
 def _value_bytes(value: Any) -> int:
     try:
-        return len(json.dumps(value, ensure_ascii=False, default=str).encode("utf-8"))
+        return len(jsoncodec.dumps_bytes(value, ensure_ascii=False, default=str))
     except (TypeError, ValueError):
         return 0
 
@@ -300,7 +300,7 @@ class CiwChannel:
         try:
             if kind in {"RES_DATA", "ERR"}:
                 request_id, _, payload = rest.partition(" ")
-                message = json.loads(payload) if payload else {}
+                message = jsoncodec.loads(payload) if payload else {}
                 if kind == "ERR":
                     message.setdefault("status", "error")
                 with self._lock:
@@ -321,7 +321,7 @@ class CiwChannel:
                     waiter.put({"exit_ready": True})
             elif kind == "CODE":
                 request_id, _, payload = rest.partition(" ")
-                self.on_code(request_id, json.loads(payload) if payload else {})
+                self.on_code(request_id, jsoncodec.loads(payload) if payload else {})
             elif kind == "STATUS":
                 self.on_status(rest.strip())
             elif kind == "SHUTDOWN":
@@ -347,11 +347,12 @@ class CiwChannel:
                 if waiter is not None:
                     payload = tail if kind == "ARG_ERR" else tail.strip()
                     waiter.put({"seq": payload, "error": kind == "ARG_ERR"})
-        except json.JSONDecodeError:
+        except jsoncodec.JSONDecodeError:
             return
 
     def send_line(self, line: str) -> None:
-        data = (line + "\n").encode("utf-8")
+        # 行内的 JSON 可能含 lone surrogate；用合法 JSON 转义写入，避免编码异常逃逸。
+        data = (line + "\n").encode("utf-8", "backslashreplace")
         with self._out_lock:
             self._stdout.write(data)
             self._stdout.flush()
@@ -372,7 +373,7 @@ class CiwChannel:
         deadline: int | None,
         payload: dict[str, Any],
     ) -> None:
-        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        body = jsoncodec.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         token = 0 if deadline is None else int(deadline)
         self.send_line(f"EXEC {request_id} {token} {body}")
 
@@ -382,7 +383,7 @@ class CiwChannel:
         deadline: int | None,
         payload: dict[str, Any],
     ) -> None:
-        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        body = jsoncodec.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         token = 0 if deadline is None else int(deadline)
         self.send_line(f"OP {request_id} {token} {body}")
 
@@ -714,7 +715,7 @@ class Agent:
         self.ciw.start()
         self.ciw.send_line(
             "HELLO "
-            + json.dumps(
+            + jsoncodec.dumps(
                 {
                     "type": "HELLO",
                     "protocol": protocol.PROTOCOL_VERSION,
@@ -811,7 +812,7 @@ class Agent:
         }
         self.ciw.send_line(
             f"STATUS_RESULT {request_id} "
-            + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            + jsoncodec.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         )
 
     def _hello_log_fields(self) -> dict[str, Any]:
@@ -972,7 +973,7 @@ class Agent:
             "protocol": protocol.PROTOCOL_VERSION,
         }
         tmp = self._instance_file.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        tmp.write_text(jsoncodec.dumps(data, ensure_ascii=False), encoding="utf-8")
         with contextlib.suppress(OSError):
             tmp.chmod(0o600)
         _runtime.replace_file(tmp, self._instance_file)
@@ -1128,8 +1129,8 @@ class Agent:
             self._drop_transfer(xfer_id)
             return
         try:
-            data = json.loads(payload) if payload.strip() else {}
-        except json.JSONDecodeError:
+            data = jsoncodec.loads(payload) if payload.strip() else {}
+        except jsoncodec.JSONDecodeError:
             self._drop_transfer(xfer_id)
             transfer["session"].queue_xfer(
                 {
@@ -1949,7 +1950,7 @@ class Agent:
         if kind == protocol.ARG_CHUNK:
             arg_id = str(message.get("arg_id") or "")
             seq = _integer_field(message.get("seq"), default=0, field="seq")
-            payload = json.dumps(
+            payload = jsoncodec.dumps(
                 message.get("data") or {},
                 ensure_ascii=False,
                 separators=(",", ":"),

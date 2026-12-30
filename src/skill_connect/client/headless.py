@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import math
 import os
 import posixpath
@@ -19,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from .._internal import jsoncodec
 from .._internal.runtime import normalize_code
 from ..errors import ClientClosed, SkillConnectError, SkillTimeout, TransportError
 from ..server import config as server_config
@@ -48,7 +48,12 @@ _LIVENESS_INTERVAL = 1.0
 _LOG_TAIL_LIMIT = 8192
 
 _REMOTE_LAUNCH_SCRIPT = r"""
-import json, os, shlex, shutil, subprocess, sys, tempfile
+import os, shlex, shutil, subprocess, sys, tempfile
+
+try:
+    from skill_connect._internal import jsoncodec as json
+except ImportError:
+    import json
 
 template = sys.argv[1]
 extra_env = json.loads(sys.argv[2])
@@ -559,7 +564,7 @@ def _launch_remote(
     server_home = client._server_home or ""
     args = [
         template,
-        json.dumps(env_vars),
+        jsoncodec.dumps(env_vars),
         cwd or "",
         server_home,
         client._server_runtime or "",
@@ -573,14 +578,14 @@ def _launch_remote(
         raise SkillConnectError(f"cannot start headless process: {detail}")
     lines = [line for line in (result.stdout or "").splitlines() if line.strip()]
     try:
-        payload = json.loads(lines[-1])
+        payload = jsoncodec.loads(lines[-1])
         pid = int(payload["pid"])
         pgid = int(payload["pgid"])
         start_ticks = payload.get("start_ticks")
         start_ticks = int(start_ticks) if start_ticks is not None else None
         log_path = str(payload["log_path"])
         log_dir = str(payload["log_dir"])
-    except (IndexError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+    except (IndexError, KeyError, TypeError, ValueError) as exc:
         raise SkillConnectError(f"invalid headless launcher output: {result.stdout!r}") from exc
     return _RemoteHeadlessProcess(
         pid=pid,

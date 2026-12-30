@@ -13,21 +13,14 @@ cannot be mistaken for a frame header.
 
 from __future__ import annotations
 
-import json
 import secrets
 import socket
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import IO, Any
 
-try:  # package import
-    from .errors import FrameTooLarge, WireError
-except ImportError:  # pragma: no cover - installed script mode
-    from importlib import import_module
-
-    _errors = import_module("errors")
-    FrameTooLarge = _errors.FrameTooLarge
-    WireError = _errors.WireError
+from ._internal import jsoncodec
+from .errors import FrameTooLarge, WireError
 
 PROTOCOL_VERSION = 1
 FRAME_JSON = 1
@@ -149,10 +142,14 @@ def display_code(code: str) -> str:
 
 
 def _encode_json(value: Any) -> bytes:
-    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     # 任意字节路径经 fsdecode 后可能含 lone surrogate，直接 UTF-8 编码会失败；
     # backslashreplace 会生成合法的 \uXXXX JSON 转义，接收端可还原原字符串。
-    return text.encode("utf-8", "backslashreplace")
+    return jsoncodec.dumps_bytes(
+        value,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        errors="backslashreplace",
+    )
 
 
 def json_size(value: Any) -> int:
@@ -167,8 +164,8 @@ def dumps(message: dict[str, Any]) -> bytes:
 
 def loads(payload: bytes) -> dict[str, Any]:
     try:
-        value = json.loads(payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        value = jsoncodec.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, jsoncodec.JSONDecodeError) as exc:
         raise WireError(f"invalid JSON frame: {exc}") from exc
     if not isinstance(value, dict):
         raise WireError("frame payload must be a JSON object")

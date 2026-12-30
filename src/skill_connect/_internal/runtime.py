@@ -6,12 +6,13 @@ packages, and the client-side local transport reads the same registry.
 
 from __future__ import annotations
 
-import json
 import os
 import stat
 import time
 from pathlib import Path
 from typing import Any, Callable, TypeVar
+
+from . import jsoncodec
 
 T = TypeVar("T")
 _IO_RETRY_ATTEMPTS = 20
@@ -173,8 +174,8 @@ def pid_alive(pid: int | None) -> bool:
 
 def read_registry(path: Path) -> dict[str, Any] | None:
     try:
-        data = json.loads(read_text_retry(path))
-    except (OSError, json.JSONDecodeError):
+        data = jsoncodec.loads(read_text_retry(path))
+    except (OSError, jsoncodec.JSONDecodeError):
         return None
     return data if isinstance(data, dict) else None
 
