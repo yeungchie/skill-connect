@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from skill_connect import Client, Instance, protocol
-from skill_connect.result import Result
+from skill_connect.client.result import Result
 from skill_connect.transport._pump import ReaderPump
 
 

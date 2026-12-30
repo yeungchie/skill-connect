@@ -8,8 +8,14 @@ from typing import TYPE_CHECKING, Any
 from .protocol import PROTOCOL_VERSION
 
 if TYPE_CHECKING:
-    from .client import Client
-    from .diagnostics import Diagnosis, Screenshot, WindowInfo
+    from .client.core import Client
+    from .client.diagnostics import Diagnosis, Screenshot, WindowInfo
+    from .client.instance import Instance
+    from .client.job import Job, JobStatus
+    from .client.local import LocalClient
+    from .client.remote import RemoteClient
+    from .client.result import BusyStatus, ErrorInfo, Result, SessionInfo
+    from .client.x11 import X11Session
     from .errors import (
         AmbiguousInstance,
         ArgTooLarge,
@@ -58,11 +64,6 @@ if TYPE_CHECKING:
         X11Timeout,
         X11Unavailable,
     )
-    from .instance import Instance
-    from .job import Job, JobStatus
-    from .local_client import LocalClient
-    from .remote_client import RemoteClient
-    from .result import BusyStatus, ErrorInfo, Result, SessionInfo
     from .values import (
         DPL,
         FunctionCall,
@@ -78,7 +79,6 @@ if TYPE_CHECKING:
         Symbol,
         skill_expr,
     )
-    from .x11 import X11Session
 
 __version__ = "0.1.0"
 
@@ -161,18 +161,18 @@ __all__ = [
 
 
 _LAZY_EXPORTS = {
-    "Client": ".client",
-    "Diagnosis": ".diagnostics",
-    "LocalClient": ".local_client",
-    "RemoteClient": ".remote_client",
-    "Instance": ".instance",
-    "Job": ".job",
-    "JobStatus": ".job",
-    "Result": ".result",
-    "BusyStatus": ".result",
-    "ErrorInfo": ".result",
-    "SessionInfo": ".result",
-    "Screenshot": ".diagnostics",
+    "Client": ".client.core",
+    "Diagnosis": ".client.diagnostics",
+    "LocalClient": ".client.local",
+    "RemoteClient": ".client.remote",
+    "Instance": ".client.instance",
+    "Job": ".client.job",
+    "JobStatus": ".client.job",
+    "Result": ".client.result",
+    "BusyStatus": ".client.result",
+    "ErrorInfo": ".client.result",
+    "SessionInfo": ".client.result",
+    "Screenshot": ".client.diagnostics",
     "DPL": ".values",
     "FunctionCall": ".values",
     "NamespaceCollection": ".values",
@@ -186,8 +186,8 @@ _LAZY_EXPORTS = {
     "SkillTable": ".values",
     "Symbol": ".values",
     "skill_expr": ".values",
-    "WindowInfo": ".diagnostics",
-    "X11Session": ".x11",
+    "WindowInfo": ".client.diagnostics",
+    "X11Session": ".client.x11",
     "SkillConnectError": ".errors",
     "ProtocolError": ".errors",
     "WireError": ".errors",

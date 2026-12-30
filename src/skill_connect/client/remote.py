@@ -6,9 +6,9 @@ import contextlib
 from collections.abc import Sequence
 from typing import Any
 
-from . import protocol
-from .client import Client
-from .errors import TransportError, WireError
+from .. import protocol
+from ..errors import TransportError, WireError
+from .core import Client
 
 
 class RemoteClient(Client):

@@ -153,7 +153,7 @@ def test_client_server_home_private_command(monkeypatch: pytest.MonkeyPatch) -> 
         def __init__(self, *args, **kwargs) -> None:
             captured.update(kwargs)
 
-    monkeypatch.setattr("skill_connect.client.SSHTransport", FakeTransport)
+    monkeypatch.setattr("skill_connect.client.core.SSHTransport", FakeTransport)
     client = Client.host("lab", _server_home="/tmp/server-home")
     client._make_remote_transport()
     command = captured["remote_command"]
@@ -245,7 +245,7 @@ def test_ssh_args_reject_negative_server_alive() -> None:
 
 def test_client_passes_server_alive_to_transport(monkeypatch: pytest.MonkeyPatch) -> None:
     from skill_connect import Client
-    from skill_connect import client as client_module
+    from skill_connect.client import core as client_module
 
     seen: dict[str, object] = {}
 
@@ -272,7 +272,7 @@ def test_client_password_uses_paramiko_with_same_destination(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from skill_connect import Client
-    from skill_connect import client as client_module
+    from skill_connect.client import core as client_module
 
     seen: dict[str, object] = {}
 

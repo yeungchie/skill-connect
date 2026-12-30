@@ -19,13 +19,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from . import server_config
-from ._internal.runtime import normalize_code
-from .errors import ClientClosed, SkillConnectError, SkillTimeout, TransportError
+from .. import server_config
+from .._internal.runtime import normalize_code
+from ..errors import ClientClosed, SkillConnectError, SkillTimeout, TransportError
 from .instance import _validate_timeout as _validate_instance_timeout
 
 if TYPE_CHECKING:
-    from .client import Client
+    from .core import Client
     from .instance import Instance
     from .result import SessionInfo
 

@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from . import protocol
-from ._internal.runtime import normalize_code
-from .convert import from_wire
-from .errors import (
+from .. import protocol
+from .._internal.runtime import normalize_code
+from ..convert import from_wire
+from ..errors import (
     BusyError,
     SkillEvalError,
     SkillTimeout,
@@ -17,7 +17,7 @@ from .errors import (
 )
 
 if TYPE_CHECKING:
-    from .client import Client
+    from .core import Client
     from .instance import Instance
     from .x11 import X11Session
 

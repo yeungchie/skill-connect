@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 
 from skill_connect import Client, Instance, __version__, protocol
+from skill_connect.client.result import ErrorInfo, Result
 from skill_connect.errors import ClientClosed, SessionGone, SkillEvalError
-from skill_connect.result import ErrorInfo, Result
 
 
 class _OpenTransport:

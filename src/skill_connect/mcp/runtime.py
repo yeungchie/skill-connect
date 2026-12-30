@@ -10,8 +10,8 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from .. import client_config
 from .._internal.runtime import normalize_code
+from ..client import config as client_config
 from ..errors import (
     AmbiguousInstance,
     InstanceNotFound,

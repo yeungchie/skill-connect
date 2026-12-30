@@ -8,10 +8,9 @@ import queue
 import time
 from typing import TYPE_CHECKING, Any
 
-from . import protocol
-from ._internal.runtime import normalize_code
-from .diagnostics import Diagnosis, Screenshot, WindowInfo
-from .errors import (
+from .. import protocol
+from .._internal.runtime import normalize_code
+from ..errors import (
     InstanceGone,
     ProtocolError,
     SessionGone,
@@ -21,9 +20,10 @@ from .errors import (
     X11Unavailable,
     exception_for,
 )
+from .diagnostics import Diagnosis, Screenshot, WindowInfo
 
 if TYPE_CHECKING:
-    from .client import Client
+    from .core import Client
 
 _SIDEBAND_RESPONSE_GRACE = 2.0
 

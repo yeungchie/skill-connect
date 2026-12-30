@@ -23,7 +23,7 @@ from ._internal import runtime as _runtime
 from ._internal import toml as _toml
 from ._internal.compat import write_text_lf
 from ._internal.env import TEST_SERVER_HOME_ENV, test_server_home
-from .headless import (
+from .client.headless import (
     ENV_CODE,
     ENV_LABEL,
     ENV_LOG_CODE,

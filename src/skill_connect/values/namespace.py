@@ -21,7 +21,7 @@ from .list import ListLocation, SkillList
 from .plist import PlistNamespace
 
 if TYPE_CHECKING:
-    from ..instance import Instance
+    from ..client.instance import Instance
 
 
 class _ReadOnlyAttribute:

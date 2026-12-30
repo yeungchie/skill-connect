@@ -3,8 +3,8 @@ from __future__ import annotations
 import pytest
 
 from skill_connect import protocol
+from skill_connect.client.result import ErrorInfo, Result
 from skill_connect.errors import BusyError, SkillEvalError, SkillTimeout, UncertainError
-from skill_connect.result import ErrorInfo, Result
 
 
 @pytest.mark.parametrize(

@@ -9,6 +9,10 @@ import pytest
 
 from skill_connect import __version__, protocol
 from skill_connect.client import Client
+from skill_connect.client.instance import Instance
+from skill_connect.client.local import LocalClient
+from skill_connect.client.remote import RemoteClient
+from skill_connect.client.result import SessionInfo
 from skill_connect.errors import (
     ArgTooLarge,
     ClientClosed,
@@ -18,10 +22,6 @@ from skill_connect.errors import (
     SkillConnectError,
     exception_for,
 )
-from skill_connect.instance import Instance
-from skill_connect.local_client import LocalClient
-from skill_connect.remote_client import RemoteClient
-from skill_connect.result import SessionInfo
 from skill_connect.values import BoundSymbol, RemoteRef, SkillTable, Symbol
 
 
@@ -503,7 +503,7 @@ def test_sessions_warn_with_bridge_and_agent_versions() -> None:
 
 
 def test_local_handshake_reads_agent_version_and_warns(monkeypatch, tmp_path) -> None:
-    from skill_connect import client as client_module
+    from skill_connect.client import core as client_module
 
     class FakeLocalTransport(ScriptedTransport):
         code = "ABCD2345"
@@ -739,7 +739,7 @@ def test_old_server_unsupported_op_reports_op_name() -> None:
 
 
 def test_arg_chunks_roundtrip_large_values() -> None:
-    from skill_connect.instance import _arg_chunks
+    from skill_connect.client.instance import _arg_chunks
 
     items = list(range(5000))
     chunks = list(_arg_chunks("list", items, protocol.DEFAULT_CHUNK_SIZE))
@@ -755,7 +755,7 @@ def test_arg_chunks_roundtrip_large_values() -> None:
 
 
 def test_arg_chunk_payloads_are_small() -> None:
-    from skill_connect.instance import _arg_chunks
+    from skill_connect.client.instance import _arg_chunks
 
     limit = protocol.DEFAULT_CHUNK_SIZE - 1024
     for chunk in _arg_chunks("list", list(range(20000)), protocol.DEFAULT_CHUNK_SIZE):
@@ -763,7 +763,7 @@ def test_arg_chunk_payloads_are_small() -> None:
 
 
 def test_arg_chunks_respect_custom_chunk_size() -> None:
-    from skill_connect.instance import _arg_chunks
+    from skill_connect.client.instance import _arg_chunks
 
     chunk_size = 16 * 1024
     limit = chunk_size - 1024
@@ -826,7 +826,7 @@ def test_inline_upload_uses_utf8_byte_budget(value: str) -> None:
 
 
 def test_arg_chunks_count_utf8_bytes_for_unicode_and_surrogates() -> None:
-    from skill_connect.instance import _arg_chunks
+    from skill_connect.client.instance import _arg_chunks
 
     chunk_size = 8 * 1024
     limit = chunk_size - 1024
@@ -844,7 +844,7 @@ def test_arg_chunks_count_utf8_bytes_for_unicode_and_surrogates() -> None:
 
 
 def test_arg_chunks_count_utf8_bytes_for_container_items() -> None:
-    from skill_connect.instance import _arg_chunks
+    from skill_connect.client.instance import _arg_chunks
 
     chunk_size = 8 * 1024
     limit = chunk_size - 1024

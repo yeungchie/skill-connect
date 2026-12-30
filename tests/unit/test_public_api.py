@@ -35,8 +35,8 @@ def test_function_call_is_exported_from_package_and_values() -> None:
 
 
 def test_result_types_and_errors_are_exported_from_package() -> None:
+    import skill_connect.client.result as result
     import skill_connect.errors as errors
-    import skill_connect.result as result
 
     error_names = [
         name

@@ -17,8 +17,8 @@ from skill_connect.cli import (
     _read_config,
     main,
 )
+from skill_connect.client.result import BusyStatus, ErrorInfo, Result, SessionInfo
 from skill_connect.errors import SessionGone, TransportError
-from skill_connect.result import BusyStatus, ErrorInfo, Result, SessionInfo
 from skill_connect.values.list import SkillList
 from skill_connect.values.table import SkillTable
 
@@ -95,7 +95,7 @@ def test_cli_local_profile_passes_chunk(tmp_path: Path) -> None:
 
 
 def test_cli_profile_passes_ssh_options(monkeypatch: pytest.MonkeyPatch) -> None:
-    from skill_connect import client as client_module
+    from skill_connect.client import core as client_module
 
     seen: dict[str, object] = {}
 
@@ -128,7 +128,7 @@ def test_cli_profile_passes_ssh_options(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_cli_profile_passes_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    from skill_connect import client as client_module
+    from skill_connect.client import core as client_module
 
     seen: dict[str, object] = {}
 
@@ -554,7 +554,7 @@ def test_cli_exec_without_config_uses_host_and_code(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from skill_connect import client as client_module
+    from skill_connect.client import core as client_module
 
     calls: dict[str, object] = {}
 
@@ -625,7 +625,7 @@ def test_cli_exec_without_config_uses_host_and_label(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from skill_connect import client as client_module
+    from skill_connect.client import core as client_module
 
     calls: dict[str, object] = {}
 
@@ -677,7 +677,7 @@ def test_cli_sessions_without_config_uses_host(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from skill_connect import client as client_module
+    from skill_connect.client import core as client_module
 
     seen: dict[str, object] = {}
 
@@ -718,7 +718,7 @@ def test_cli_sessions_without_config_uses_local(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from skill_connect import client as client_module
+    from skill_connect.client import core as client_module
 
     seen: dict[str, object] = {}
 
@@ -753,7 +753,7 @@ def test_cli_exec_without_config_uses_local_and_code(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from skill_connect import client as client_module
+    from skill_connect.client import core as client_module
 
     calls: dict[str, object] = {}
 
@@ -834,7 +834,7 @@ def test_cli_busy_without_config_uses_host_and_code(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from skill_connect import client as client_module
+    from skill_connect.client import core as client_module
 
     seen: dict[str, object] = {}
 
@@ -1053,7 +1053,7 @@ def test_cli_run_without_config_uses_local(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from skill_connect import client as client_module
+    from skill_connect.client import core as client_module
 
     calls: dict[str, object] = {}
 

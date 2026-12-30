@@ -11,6 +11,7 @@ from fakes.routed import RoutedReplies
 
 from skill_connect import protocol
 from skill_connect.client import Client
+from skill_connect.client.instance import Instance
 from skill_connect.errors import (
     ClientClosed,
     ConnectionClosed,
@@ -22,7 +23,6 @@ from skill_connect.errors import (
     SkillTimeout,
     TransportError,
 )
-from skill_connect.instance import Instance
 
 
 class GateTransport:
@@ -859,7 +859,7 @@ def test_instance_exit_timeout_result_is_skill_timeout() -> None:
 
 
 def test_instance_exit_client_timeout_maps_to_skill_timeout(monkeypatch) -> None:
-    monkeypatch.setattr("skill_connect.instance._EXIT_RESPONSE_GRACE", 0.05)
+    monkeypatch.setattr("skill_connect.client.instance._EXIT_RESPONSE_GRACE", 0.05)
     transport = SilentExitTransport()
     client = Client._for_transport(transport)
     instance = client.instance("AAAA0001")

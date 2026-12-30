@@ -5,8 +5,8 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
-from .client import Client
-from .errors import SkillConnectError
+from ..errors import SkillConnectError
+from .core import Client
 
 if TYPE_CHECKING:
     from .instance import Instance

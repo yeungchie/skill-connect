@@ -15,13 +15,13 @@ from skill_connect import (
     SessionInfo,
     WindowInfo,
 )
+from skill_connect.client.job import Job
 from skill_connect.errors import (
     BusyError,
     SkillTimeout,
     X11Timeout,
     X11Unavailable,
 )
-from skill_connect.job import Job
 from skill_connect.mcp.convert import PreviewLimits
 from skill_connect.mcp.runtime import MAX_JOBS, JobEntry, McpRuntime
 from skill_connect.mcp.tools import Toolbox, tool_definitions

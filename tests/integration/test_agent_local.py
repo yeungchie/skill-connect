@@ -857,7 +857,7 @@ def test_client_close_releases_session(stack) -> None:
 def test_instance_exit_graceful_local(stack, monkeypatch) -> None:
     agent, _ = stack
     # FakeCiw 与被测 Agent 同进程，无法等待真实 CIW PID 消失；这里直接模拟已退出。
-    monkeypatch.setattr("skill_connect.instance.process_alive", lambda pid: False)
+    monkeypatch.setattr("skill_connect.client.instance.process_alive", lambda pid: False)
     client = Client.local(runtime=agent.runtime)
     try:
         inst = client.instance("ABCD2345")

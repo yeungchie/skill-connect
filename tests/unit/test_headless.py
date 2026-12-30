@@ -14,14 +14,15 @@ from typing import Any
 
 import pytest
 
-from skill_connect import Client, Instance, headless
+from skill_connect import Client, Instance
+from skill_connect.client import headless
+from skill_connect.client.result import Result, SessionInfo
 from skill_connect.errors import (
     InstanceAlreadyActive,
     SkillConnectError,
     SkillTimeout,
     TransportError,
 )
-from skill_connect.result import Result, SessionInfo
 
 
 class _FakeLaunch:

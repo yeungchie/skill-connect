@@ -16,9 +16,10 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from . import __version__, client_config
+from . import __version__
 from ._internal.compat import write_text_lf
-from .client_config import CONFIG_NAME
+from .client import config as client_config
+from .client.config import CONFIG_NAME
 from .convert import to_wire
 from .errors import SkillConnectError
 from .i18n import (
@@ -35,8 +36,8 @@ from .values import SkillList, SkillTable
 if TYPE_CHECKING:
     import tomlkit
 
-    from .client import Client
-    from .result import ErrorInfo, Result
+    from .client.core import Client
+    from .client.result import ErrorInfo, Result
 
 
 class _TomlkitModule(Protocol):
@@ -107,7 +108,7 @@ def _client_from_target(
     host: str | None,
     user: str | None,
 ) -> Client:
-    from .client import Client
+    from .client.core import Client
 
     if host is not None:
         return Client.host(host, user=user)
@@ -125,7 +126,7 @@ def _resolve_client(
             raise SkillConnectError("pass either --host or --local, not both")
         if user is not None:
             raise SkillConnectError("--user cannot be used with --local")
-        from .client import Client
+        from .client.core import Client
 
         return Client.local(), None, None
     if host is not None:

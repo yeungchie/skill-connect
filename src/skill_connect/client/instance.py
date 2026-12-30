@@ -15,11 +15,11 @@ import time
 from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING, Any
 
-from . import protocol
-from ._internal import fileio as _file
-from ._internal.runtime import normalize_code, process_alive
-from .convert import from_wire, to_wire
-from .errors import (
+from .. import protocol
+from .._internal import fileio as _file
+from .._internal.runtime import normalize_code, process_alive
+from ..convert import from_wire, to_wire
+from ..errors import (
     ArgTooLarge,
     ProtocolError,
     SessionGone,
@@ -29,9 +29,8 @@ from .errors import (
     WireError,
     exception_for,
 )
-from .result import BusyStatus, Result, _int_or_none, _result_from_message
-from .transport import Transport
-from .values import (
+from ..transport import Transport
+from ..values import (
     BoundSymbol,
     NamespaceCollection,
     SkillList,
@@ -41,9 +40,10 @@ from .values import (
     WireRef,
     XferRef,
 )
+from .result import BusyStatus, Result, _int_or_none, _result_from_message
 
 if TYPE_CHECKING:
-    from .client import Client
+    from .core import Client
 
 
 def wrap_code(code: str) -> str:

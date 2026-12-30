@@ -16,11 +16,11 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from . import protocol
-from ._internal import fileio as _file
-from ._internal import run as _run
-from ._internal.runtime import normalize_code, process_alive
-from .errors import (
+from .. import protocol
+from .._internal import fileio as _file
+from .._internal import run as _run
+from .._internal.runtime import normalize_code, process_alive
+from ..errors import (
     AmbiguousInstance,
     ClientClosed,
     InstanceAlreadyActive,
@@ -33,21 +33,21 @@ from .errors import (
     WireError,
     exception_for,
 )
+from ..transport import LocalTransport, ParamikoTransport, SSHTransport, Transport
+from ..transport._target import validate_destination
+from ..transport.local import default_runtime_dir, list_instances
+from ..transport.ssh import _build_remote_command, _validate_server_alive
 from .instance import Instance
 from .instance import _validate_timeout as _validate_instance_timeout
 from .job import Job
 from .result import SessionInfo, _int_or_none, _session_from_registry
-from .transport import LocalTransport, ParamikoTransport, SSHTransport, Transport
-from .transport._target import validate_destination
-from .transport.local import default_runtime_dir, list_instances
-from .transport.ssh import _build_remote_command, _validate_server_alive
 
 _FILE_IO_TIMEOUT = 60.0
 _REPLY_POLL_INTERVAL = 0.1
 
 if TYPE_CHECKING:
-    from .local_client import LocalClient
-    from .remote_client import RemoteClient
+    from .local import LocalClient
+    from .remote import RemoteClient
     from .x11 import X11Session
 
 
@@ -161,7 +161,7 @@ class Client:
         chunk: int | None = None,
     ) -> LocalClient:
         """本机模式：直接访问同一台机器上的 Agent，不建立 SSH 连接。"""
-        from .local_client import LocalClient
+        from .local import LocalClient
 
         return LocalClient(
             runtime=runtime,
@@ -177,7 +177,7 @@ class Client:
         profile: str | None = None,
     ) -> LocalClient | RemoteClient:
         """从本地 skill-connect.toml 构造客户端；构造时不建立连接。"""
-        from .client_config import load_client
+        from .config import load_client
 
         return load_client(path, profile=profile)
 
@@ -220,7 +220,7 @@ class Client:
         chunk: int | None = None,
     ) -> RemoteClient:
         """按 SSH destination 配置远程目标（主机名、IP 或 ssh_config Host 别名）；构造时不建连。"""
-        from .remote_client import RemoteClient
+        from .remote import RemoteClient
 
         return RemoteClient(
             host=host,
@@ -248,7 +248,7 @@ class Client:
         chunk: int | None = None,
     ) -> RemoteClient:
         """内部/测试用：注入已经建立的 transport，不再创建新连接。"""
-        from .remote_client import RemoteClient
+        from .remote import RemoteClient
 
         return RemoteClient(
             _transport=transport,
@@ -1735,7 +1735,7 @@ def local_path(value: str | os.PathLike[str]) -> Path:
 
 
 def _version() -> str:
-    from . import __version__
+    from .. import __version__
 
     return __version__
 
