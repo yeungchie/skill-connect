@@ -767,7 +767,7 @@ def _x11_observation_verdict(
 ) -> tuple[bool | None, str]:
     if before["target_exists"] is not True:
         return None, "unverified"
-    if after["target_exists"] is not True:
+    if after["target_exists"] is not True or after["target_viewable"] is False:
         return True, "target_gone"
     if changed:
         return True, "observed"

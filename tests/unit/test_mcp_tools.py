@@ -805,6 +805,46 @@ def test_x11_action_observation_reports_new_window() -> None:
     assert "new_window" in observation["changed_fields"]
 
 
+def test_x11_action_observation_reports_focus_change_without_fingerprint_change() -> None:
+    toolbox, backend = make_toolbox()
+    baseline = backend.diagnosis
+    unfocused = replace(
+        baseline,
+        windows=(replace(baseline.windows[0], active=False, focused=False),),
+        active_window_id=None,
+        focused_window_id=None,
+    )
+    backend.diagnose_sequence = [baseline, unfocused]
+    reply = toolbox.call(
+        "x11_key",
+        {"code": "AAAA1111", "window_id": 11, "key": "Escape", "expect_fingerprint": "fp1"},
+    )
+    assert reply.structured["observed_change"] is True
+    assert reply.structured["verification"] == "observed"
+    observation = reply.structured["observation"]
+    assert observation["before"]["fingerprint"] == observation["after"]["fingerprint"]
+    assert {"active", "focused", "active_window_id", "focused_window_id"} <= set(
+        observation["changed_fields"]
+    )
+
+
+def test_x11_action_observation_treats_non_viewable_target_as_gone() -> None:
+    toolbox, backend = make_toolbox()
+    baseline = backend.diagnosis
+    hidden = replace(
+        baseline,
+        windows=(replace(baseline.windows[0], viewable=False),),
+    )
+    backend.diagnose_sequence = [baseline, hidden]
+    reply = toolbox.call(
+        "x11_close_window",
+        {"code": "AAAA1111", "window_id": 11, "expect_fingerprint": "fp1"},
+    )
+    assert reply.structured["observed_change"] is True
+    assert reply.structured["verification"] == "target_gone"
+    assert reply.structured["observation"]["after"]["target_viewable"] is False
+
+
 def test_x11_action_observation_unchanged_does_not_retry_action() -> None:
     toolbox, backend = make_toolbox()
     backend.diagnose_sequence = [backend.diagnosis]
