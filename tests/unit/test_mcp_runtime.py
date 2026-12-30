@@ -344,6 +344,38 @@ def test_job_limit_reserves_slot_for_in_flight_submission() -> None:
     assert runtime.get_job(entry.job_id) is entry
 
 
+def test_job_limit_releases_reservation_when_submit_fails() -> None:
+    backend = FakeBackend()
+    jobs: list[ControlledJob] = []
+
+    def make_job(fn, *args, **kwargs) -> ControlledJob:
+        index = len(jobs)
+        job = ControlledJob(f"j_{index:03d}", "running")
+        jobs.append(job)
+        return job
+
+    backend.submit_factory = make_job
+    runtime = McpRuntime(default_profile="dev", client_factory=backend.factory)
+    for index in range(MAX_JOBS - 1):
+        runtime.submit_job(code="AAAA1111", skill_code=str(index))
+
+    def fail_submit(fn, *args, **kwargs):
+        raise SkillConnectError("submit failed", code="SUBMIT_FAILED")
+
+    backend.submit_factory = fail_submit
+    with pytest.raises(SkillConnectError) as excinfo:
+        runtime.submit_job(code="AAAA1111", skill_code="fails")
+    assert excinfo.value.code == "SUBMIT_FAILED"
+    assert runtime._pending_jobs == 0
+    assert len(jobs) == MAX_JOBS - 1
+
+    backend.submit_factory = make_job
+    entry = runtime.submit_job(code="AAAA1111", skill_code="retry")
+    assert runtime._pending_jobs == 0
+    assert len(runtime._jobs) == MAX_JOBS
+    assert runtime.get_job(entry.job_id) is entry
+
+
 def test_close_closes_owned_clients_and_instances() -> None:
     backend = FakeBackend()
     runtime = McpRuntime(default_profile="dev", client_factory=backend.factory)

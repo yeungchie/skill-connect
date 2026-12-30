@@ -267,7 +267,8 @@ def _build_definitions() -> list[dict[str, Any]]:
         "Submit raw SKILL source for asynchronous execution on a background job and return "
         "job_id immediately. Same result-value, side-effect and no-auto-retry rules as "
         "skill_exec (printf/stdout output is not captured). Omit timeout for no execution "
-        "deadline; use job_status/job_result/job_close.",
+        "deadline; use job_status/job_result/job_close. At most 256 jobs are retained; "
+        "when all are running returns JOB_LIMIT without starting a job.",
         _schema(
             {
                 "skill_code": {"type": "string", "minLength": 1, "maxLength": 64000},

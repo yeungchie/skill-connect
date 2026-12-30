@@ -128,6 +128,7 @@ def test_discover_and_modern_tools_list() -> None:
     assert discover["instructions"] == INSTRUCTIONS
     assert "x11_diagnose" in INSTRUCTIONS
     assert "query_request" in INSTRUCTIONS
+    assert "JOB_LIMIT" in INSTRUCTIONS
 
     tools = responses[2]["result"]["tools"]
     assert isinstance(tools, list)

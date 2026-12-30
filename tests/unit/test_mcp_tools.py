@@ -378,6 +378,7 @@ def test_tool_definitions_shape_and_annotations() -> None:
         "idempotentHint": False,
         "openWorldHint": True,
     }
+    assert "JOB_LIMIT" in by_name["skill_submit"]["description"]
     assert by_name["lookup_skill"]["annotations"]["readOnlyHint"] is True
     assert by_name["x11_screenshot"]["annotations"]["readOnlyHint"] is True
     assert by_name["x11_click"]["annotations"]["readOnlyHint"] is False
