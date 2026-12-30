@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from . import __version__, client_config
-from ._compat import write_text_lf
+from ._internal.compat import write_text_lf
 from .client_config import CONFIG_NAME
 from .convert import to_wire
 from .errors import SkillConnectError

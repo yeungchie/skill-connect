@@ -13,8 +13,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import _toml
-from ._env import test_server_home
+from ._internal import toml as _toml
+from ._internal.env import test_server_home
 
 DEFAULT_HOME = "~/.skill-connect"
 CONFIG_NAME = "config.toml"

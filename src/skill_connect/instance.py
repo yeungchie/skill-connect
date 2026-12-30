@@ -15,8 +15,9 @@ import time
 from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING, Any
 
-from . import _file, protocol
-from ._runtime import normalize_code, process_alive
+from . import protocol
+from ._internal import fileio as _file
+from ._internal.runtime import normalize_code, process_alive
 from .convert import from_wire, to_wire
 from .errors import (
     ArgTooLarge,

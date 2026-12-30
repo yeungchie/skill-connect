@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .. import protocol
-from .._env import TEST_SERVER_HOME_ENV
+from .._internal.env import TEST_SERVER_HOME_ENV
 from ..errors import ConnectionClosed, TransportError, WireError
 from ._pump import ReaderPump
 from ._target import validate_destination

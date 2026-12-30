@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, Sequence
 
-from .._interfaces import InstanceLike
+from .._internal.interfaces import InstanceLike
 from ..errors import ListIndexError, ListValueError, ProtocolError
 from ._common import (
     DEFAULT_NAMESPACE,

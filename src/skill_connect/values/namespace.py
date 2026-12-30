@@ -6,7 +6,7 @@ import contextlib
 import re
 from typing import TYPE_CHECKING, Any
 
-from .._interfaces import InstanceLike
+from .._internal.interfaces import InstanceLike
 from ..errors import BusyError, NamespaceNotFound, ProtocolError, SkillTimeout, UnboundVariable
 from ._common import (
     DEFAULT_NAMESPACE,

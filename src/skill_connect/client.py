@@ -16,8 +16,10 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from . import _file, _run, protocol
-from ._runtime import normalize_code, process_alive
+from . import protocol
+from ._internal import fileio as _file
+from ._internal import run as _run
+from ._internal.runtime import normalize_code, process_alive
 from .errors import (
     AmbiguousInstance,
     ClientClosed,

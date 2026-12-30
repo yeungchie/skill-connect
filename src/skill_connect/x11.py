@@ -9,7 +9,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from . import protocol
-from ._runtime import normalize_code
+from ._internal.runtime import normalize_code
 from .diagnostics import Diagnosis, Screenshot, WindowInfo
 from .errors import (
     InstanceGone,

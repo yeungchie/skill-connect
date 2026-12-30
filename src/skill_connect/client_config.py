@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from . import _toml
+from ._internal import toml as _toml
 from .errors import SkillConnectError
 
 if TYPE_CHECKING:

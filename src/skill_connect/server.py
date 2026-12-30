@@ -17,10 +17,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import PROTOCOL_VERSION, _runtime, _toml
+from . import PROTOCOL_VERSION
 from . import __version__ as VERSION
-from ._compat import write_text_lf
-from ._env import TEST_SERVER_HOME_ENV, test_server_home
+from ._internal import runtime as _runtime
+from ._internal import toml as _toml
+from ._internal.compat import write_text_lf
+from ._internal.env import TEST_SERVER_HOME_ENV, test_server_home
 from .headless import (
     ENV_CODE,
     ENV_LABEL,

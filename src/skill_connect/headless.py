@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from . import server_config
-from ._runtime import normalize_code
+from ._internal.runtime import normalize_code
 from .errors import ClientClosed, SkillConnectError, SkillTimeout, TransportError
 from .instance import _validate_timeout as _validate_instance_timeout
 

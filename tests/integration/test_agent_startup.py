@@ -8,7 +8,7 @@ from pathlib import Path
 from agent_support import wait_for_registry
 from fakes.fake_ciw import FakeCiw
 
-from skill_connect import _runtime
+from skill_connect._internal import runtime as _runtime
 from skill_connect.agent import Agent
 from skill_connect.client import Client
 

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from . import protocol
-from ._runtime import normalize_code
+from ._internal.runtime import normalize_code
 from .convert import from_wire
 from .errors import (
     BusyError,

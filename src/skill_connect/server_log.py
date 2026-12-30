@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from . import server_config
-from ._runtime import ensure_private_dirs
+from ._internal.runtime import ensure_private_dirs
 
 LEVELS = {"debug": 10, "info": 20, "warning": 30, "error": 40}
 DEFAULT_LEVEL = "info"

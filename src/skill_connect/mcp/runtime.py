@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from .. import client_config
-from .._runtime import normalize_code
+from .._internal.runtime import normalize_code
 from ..errors import (
     AmbiguousInstance,
     InstanceNotFound,
