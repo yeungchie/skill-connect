@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import threading
+from dataclasses import replace
 from typing import Any
 
 from skill_connect import (
@@ -16,6 +17,7 @@ from skill_connect import (
 from skill_connect.errors import (
     BusyError,
     SkillTimeout,
+    X11Timeout,
     X11Unavailable,
 )
 from skill_connect.job import Job
@@ -90,6 +92,12 @@ class ToolX11:
 
     def diagnose(self, timeout: float = 5.0) -> Diagnosis:
         self.calls.append(("diagnose", {"timeout": timeout}))
+        if self.backend.diagnose_sequence:
+            item = self.backend.diagnose_sequence.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            if item is not None:
+                return item
         if self.backend.x11_error is not None:
             raise self.backend.x11_error
         return self.backend.diagnosis
@@ -249,6 +257,7 @@ class ToolBackend:
         self.docs: dict[str, str] = {"dbCreateRect": "Draws a rectangle."}
         self.doc_errors: list[Exception | None] = []
         self.x11_error: Exception | None = None
+        self.diagnose_sequence: list[Any] = []
         self.diagnosis = Diagnosis(
             agent_alive=True,
             ciw_alive=True,
@@ -311,6 +320,7 @@ def make_toolbox(
     limits: PreviewLimits | None = None,
     rate_limits: dict[str, int] | None = None,
     clock=None,
+    sleep=None,
 ) -> tuple[Toolbox, ToolBackend]:
     backend = backend or ToolBackend()
     runtime = McpRuntime(default_profile="dev", client_factory=backend.factory)
@@ -319,6 +329,7 @@ def make_toolbox(
         limits=limits or PreviewLimits(),
         rate_limits={} if rate_limits is None else rate_limits,
         clock=clock,
+        sleep=sleep or (lambda _seconds: None),
     )
     return toolbox, backend
 
@@ -716,13 +727,164 @@ def test_x11_action_tools_forward_arguments() -> None:
     assert closed.structured["status"] == "requested"
     assert keyed.structured["delivered"] is True
     assert clicked.structured["delivered"] is True
+    assert closed.structured["observed_change"] is False
+    assert closed.structured["verification"] == "unchanged"
+    assert keyed.structured["verification"] == "unchanged"
+    assert clicked.structured["verification"] == "unchanged"
     x11 = backend.clients[0].x11_sessions[-1]
-    assert [name for name, _ in x11.calls] == ["close_window", "key", "click"]
-    assert x11.calls[2][1]["x"] == 120
-    assert x11.calls[2][1]["timeout"] == 3.0
+    actions = [(name, kwargs) for name, kwargs in x11.calls if name != "diagnose"]
+    assert [name for name, _ in actions] == ["close_window", "key", "click"]
+    assert actions[2][1]["x"] == 120
+    assert actions[2][1]["timeout"] == 3.0
     missing = toolbox.call("x11_click", {"code": "AAAA1111", "window_id": 11, "x": 1, "y": 2})
     assert missing.is_error is True
     assert missing.structured["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_x11_action_observation_reports_observed_and_target_gone() -> None:
+    toolbox, backend = make_toolbox()
+    baseline = backend.diagnosis
+    target = baseline.windows[0]
+    changed = replace(
+        baseline,
+        windows=(replace(target, title="Changed", fingerprint="fp2"),),
+    )
+    backend.diagnose_sequence = [baseline, changed]
+    observed = toolbox.call(
+        "x11_close_window",
+        {"code": "AAAA1111", "window_id": 11, "expect_fingerprint": "fp1"},
+    )
+    assert observed.is_error is False
+    assert observed.structured["delivered"] is True
+    assert observed.structured["observed_change"] is True
+    assert observed.structured["verification"] == "observed"
+    observation = observed.structured["observation"]
+    assert observation["window_seconds"] == 0.5
+    assert observation["checks"] == 1
+    assert observation["before"]["fingerprint"] == "fp1"
+    assert observation["after"]["fingerprint"] == "fp2"
+    assert {"fingerprint", "title"} <= set(observation["changed_fields"])
+
+    gone = replace(baseline, windows=(), active_window_id=None, focused_window_id=None)
+    backend.diagnose_sequence = [baseline, gone]
+    closed = toolbox.call(
+        "x11_key",
+        {"code": "AAAA1111", "window_id": 11, "key": "Escape", "expect_fingerprint": "fp1"},
+    )
+    assert closed.structured["observed_change"] is True
+    assert closed.structured["verification"] == "target_gone"
+    assert closed.structured["observation"]["after"]["target_exists"] is False
+
+
+def test_x11_action_observation_reports_new_window() -> None:
+    toolbox, backend = make_toolbox()
+    baseline = backend.diagnosis
+    extra = replace(
+        baseline.windows[0],
+        window_id=21,
+        frame_window_id=22,
+        title="Second dialog",
+        fingerprint="fp-new",
+    )
+    opened = replace(baseline, windows=baseline.windows + (extra,))
+    backend.diagnose_sequence = [baseline, opened]
+    reply = toolbox.call(
+        "x11_click",
+        {
+            "code": "AAAA1111",
+            "window_id": 11,
+            "x": 120,
+            "y": 240,
+            "expect_fingerprint": "fp1",
+        },
+    )
+    assert reply.structured["observed_change"] is True
+    assert reply.structured["verification"] == "observed"
+    observation = reply.structured["observation"]
+    assert observation["new_window_ids"] == [21]
+    assert "new_window" in observation["changed_fields"]
+
+
+def test_x11_action_observation_unchanged_does_not_retry_action() -> None:
+    toolbox, backend = make_toolbox()
+    backend.diagnose_sequence = [backend.diagnosis]
+    reply = toolbox.call(
+        "x11_click",
+        {
+            "code": "AAAA1111",
+            "window_id": 11,
+            "x": 120,
+            "y": 240,
+            "expect_fingerprint": "fp1",
+        },
+    )
+    assert reply.structured["observed_change"] is False
+    assert reply.structured["verification"] == "unchanged"
+    assert reply.structured["observation"]["checks"] == 4
+    x11 = backend.clients[0].x11_sessions[-1]
+    assert [name for name, _ in x11.calls if name == "click"] == ["click"]
+    assert [name for name, _ in x11.calls if name == "diagnose"] == ["diagnose"] * 5
+
+
+def test_x11_action_observation_failure_is_unverified_without_retry() -> None:
+    toolbox, backend = make_toolbox()
+    backend.diagnose_sequence = [backend.diagnosis, X11Timeout("observation timed out")]
+    reply = toolbox.call(
+        "x11_key",
+        {"code": "AAAA1111", "window_id": 11, "key": "Escape", "expect_fingerprint": "fp1"},
+    )
+    assert reply.is_error is False
+    assert reply.structured["delivered"] is True
+    assert reply.structured["observed_change"] is None
+    assert reply.structured["verification"] == "unverified"
+    observation = reply.structured["observation"]
+    assert observation["checks"] == 1
+    assert "X11Timeout" in observation["error"]
+    x11 = backend.clients[0].x11_sessions[-1]
+    assert [name for name, _ in x11.calls if name == "key"] == ["key"]
+
+
+def test_x11_action_observation_unavailable_diagnosis_is_unverified() -> None:
+    toolbox, backend = make_toolbox()
+    unavailable = replace(
+        backend.diagnosis,
+        x11_state="unavailable",
+        x11_error="display connection closed",
+        windows=(),
+        active_window_id=None,
+        focused_window_id=None,
+    )
+    backend.diagnose_sequence = [backend.diagnosis, unavailable]
+    reply = toolbox.call(
+        "x11_close_window",
+        {"code": "AAAA1111", "window_id": 11, "expect_fingerprint": "fp1"},
+    )
+    assert reply.is_error is False
+    assert reply.structured["delivered"] is True
+    assert reply.structured["observed_change"] is None
+    assert reply.structured["verification"] == "unverified"
+    observation = reply.structured["observation"]
+    assert "unavailable" in observation["error"]
+    assert observation["after"] is None
+
+
+def test_x11_action_observation_baseline_failure_keeps_action() -> None:
+    toolbox, backend = make_toolbox()
+    backend.diagnose_sequence = [X11Timeout("baseline timed out")]
+    reply = toolbox.call(
+        "x11_close_window",
+        {"code": "AAAA1111", "window_id": 11, "expect_fingerprint": "fp1"},
+    )
+    assert reply.is_error is False
+    assert reply.structured["delivered"] is True
+    assert reply.structured["observed_change"] is None
+    assert reply.structured["verification"] == "unverified"
+    observation = reply.structured["observation"]
+    assert observation["before"] is None
+    assert observation["after"]["target_exists"] is True
+    assert "X11Timeout" in observation["baseline_error"]
+    x11 = backend.clients[0].x11_sessions[-1]
+    assert [name for name, _ in x11.calls if name == "close_window"] == ["close_window"]
 
 
 def test_rate_limit_reports_cooldown_without_retrying() -> None:

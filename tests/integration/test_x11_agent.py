@@ -125,6 +125,7 @@ def _start_agent(
     *,
     config: X11Config | None = None,
 ) -> tuple[Agent, FakeCiw]:
+    effective_config = config if config is not None else X11Config(actions_enabled=True)
     ciw_read, agent_write = os.pipe()
     agent_read, ciw_write = os.pipe()
     ciw = FakeCiw(os.fdopen(ciw_read, "rb", 0), os.fdopen(ciw_write, "wb", 0))
@@ -138,7 +139,7 @@ def _start_agent(
         ciw_pid=os.getpid(),
         log_dir=str(runtime / "logs"),
         x11_backend_factory=lambda: backend,
-        x11_config=config,
+        x11_config=effective_config,
     )
     threading.Thread(target=agent.start, daemon=True).start()
     wait_for_registry(runtime, code)
@@ -1143,7 +1144,7 @@ def test_client_x11_actions_disabled_and_failure_not_retried(
         tmp_path,
         "AAAA0001",
         backend,
-        config=X11Config(actions_enabled=False),
+        config=X11Config(),
     )
     client = Client.local(runtime=tmp_path)
     try:

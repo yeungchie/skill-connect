@@ -55,7 +55,7 @@
 
 ## 已知限制
 
-- X11 只提供侧路只读 `diagnose()` / `screenshot()` 与显式单步 `close_window()` / `key()` / `click()`；没有自动恢复、图像识别、语义按钮或自动重试。`WindowInfo` 仅含顶层窗口，`title` 等属性可能不包含提示正文或按钮文字；`screenshot()` 返回像素图像。`close_window()` 是 `WM_DELETE_WINDOW` 关闭请求，不等价于 OK/Yes 等语义按钮；动作异步生效，可用 `diagnose()` / `screenshot()` 观察状态。
+- X11 只提供侧路只读 `diagnose()` / `screenshot()` 与显式单步 `close_window()` / `key()` / `click()`（服务端默认 `x11_actions=false` 禁用，需要时显式开启）；没有自动恢复、图像识别、语义按钮或自动重试。`WindowInfo` 仅含顶层窗口，`title` 等属性可能不包含提示正文或按钮文字；`screenshot()` 返回像素图像。`close_window()` 是 `WM_DELETE_WINDOW` 关闭请求，不等价于 OK/Yes 等语义按钮；动作异步生效，可用 `diagnose()` / `screenshot()` 观察状态。
 - 没有变量成员枚举，也没有所有命名空间的函数枚举；`ns.search_functions(pattern)` 与 `dir(ns.func)` 只覆盖本地 IL 官方函数补全缓存且不发远端请求。缓存外需要完整搜索时用 `ns.func.listFunctions("prefix")` 并配合 `SkillListIter(..., page_size=N)` 或 `to_list()`；查签名用 `fn.help()` / `fn.__doc__`（返回 `None` 也可能表示函数不存在）、`fn.describe()`、`fn.arglist()`。
 - 同一 `Instance` 的公开请求串行；没有按 `request_id` 阻塞等待或取消已投递请求的能力，也没有流式输出 API。`client.submit()` 的 `Job` 只管理当前进程内的后台调用，不能取消任务。
 - `x11.keys()` 只列当前 keymap 的基础层键名；`x11.key()` 不支持 Shift 和组合键。需要其他键名时先 `x11.keys()` 确认当前 Agent display 的可用集合。

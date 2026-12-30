@@ -43,7 +43,7 @@ _RESOURCE_BASE_MASK = ~0x1FFFFF
 class X11Config:
     screenshot_enabled: bool = True
     screen_scope_enabled: bool = True
-    actions_enabled: bool = True
+    actions_enabled: bool = False
     max_pixels: int = 16_777_216
     max_bytes: int = 33_554_432
 

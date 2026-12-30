@@ -70,9 +70,9 @@ CIW 被模态弹窗阻塞时，普通 `skill_exec` 会等待或超时，但 X11 
    - `x11_close_window(window_id, expect_fingerprint=...)`：发送 `WM_DELETE_WINDOW` 关闭请求（不是强杀，要求窗口声明该协议，不等价于 OK/Yes）。
    - `x11_key(window_id, key, expect_fingerprint=...)`：注入单个无修饰 keysym（如 `Escape`、`Tab`、`Return`）。
    - `x11_click(window_id, x, y, button=..., expect_fingerprint=...)`：按屏幕根坐标点击活动/聚焦窗口；若坐标来自截图，换算为 `x = capture_rect[0] + px`、`y = capture_rect[1] + py`。
-4. 动作返回 `delivered=true` 只表示事件已投递，`observed_change` 为 `null`（服务端不判定语义结果）；动作后重新调用 `x11_diagnose` / `x11_screenshot` 观察窗口是否消失或变化，不要盲目重复动作。失败不会自动重试；指纹过期、非活动/聚焦、越界、目标消失等都会返回对应 `X11*` 错误。
+4. 动作返回 `delivered=true` 只表示事件已投递；同时带有短且有上限的 X11 属性观察：`observed_change`（`true`/`false`/`null`）、`verification`（`observed` / `unchanged` / `target_gone` / `unverified`）和 `observation`（前后目标是否存在/可见、指纹、标题、活动与聚焦状态、活动/聚焦窗口 ID、窗口集合差异、观察窗长度与检查次数）。这只是 X11 属性对比，不是语义成功：`unchanged` 不代表按键或点击无效，`observed` 也不证明因果；观察失败或超时为 `unverified` 且仍保持 `delivered=true`，不会抛观察错误或自动重试。需要更确定的事实或画面时，再调用 `x11_diagnose` / `x11_screenshot`，不要盲目重复动作。动作失败不会自动重试；指纹过期、非活动/聚焦、越界、目标消失等都会返回对应 `X11*` 错误。
 
-服务端还需要安装 `skill-connect[x11]` 且未禁用 `x11_actions`；否则 `x11_state` 可能是 `unavailable` 或动作返回 `X11_UNAVAILABLE` / `X11_DISABLED`。
+服务端还需要安装 `skill-connect[x11]` 且显式设置 `x11_actions = true`（默认 `false`，新安装模板显式关闭）；否则 `x11_state` 可能是 `unavailable` 或动作返回 `X11_UNAVAILABLE` / `X11_DISABLED`。
 
 ## 限流与错误
 

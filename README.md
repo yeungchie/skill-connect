@@ -594,9 +594,9 @@ with Client.from_config() as client:
 - `x11.screenshot(scope="window", window_id=None, margin=0, include_cursor=True, timeout=10.0)` 返回 `Screenshot`（`png`、尺寸、`capture_rect`、窗口矩形、光标位置、`window_fingerprint` 等，`save(path)` 保存文件）；`scope` 支持 `window`/`content`/`screen`，`margin` 向外扩展，`include_cursor` 尝试叠加鼠标指针。显式 `window_id` 必须属于当前 CIW，否则抛 `X11OwnershipMismatch` 或 `X11TargetGone`。
 - `shot.click(x11, px, py, *, button="left", timeout=5.0)` 直接按截图内像素坐标点击该截图的目标窗口，自动换算根坐标并携带截图指纹；屏幕截图没有目标窗口时抛 `ValueError`，仍可用 `x11.click()`。
 - `x11.click(target, x, y, *, button="left", expect_fingerprint=None, timeout=5.0)` 使用根坐标；`x11.key(target, key, *, expect_fingerprint=None, timeout=5.0)` 发送单个 keysym（如 `Escape`/`Tab`/`Return`）；`x11.close_window(target, *, expect_fingerprint=None, timeout=5.0)` 发送 ICCCM `WM_DELETE_WINDOW` ClientMessage（要求窗口声明该协议，不要求活动/聚焦；不是强杀）。`target` 可直接传 `WindowInfo`（自动使用其 `window_id` 与 `fingerprint`，此时不得再传 `expect_fingerprint`），也可传整数 `window_id` 并显式传 `expect_fingerprint`（例如指纹来自 `shot.window_fingerprint`）。
-- 服务端动作前重新校验归属与指纹，`click`/`key` 还校验活动/聚焦与坐标范围。失败不重试；成功仅表示事件已发送，需稍候再查看确认（优先 `diagnose()`，需要画面时才 `screenshot()`）。服务端不判定动作的语义结果，也不返回 `observed_change` 这类观察值，由调用方自行观察判断。
+- 服务端动作前重新校验归属与指纹，`click`/`key` 还校验活动/聚焦与坐标范围。失败不重试；`X11Session` 动作返回 `None`，仅表示事件已发送，需稍候再查看确认（优先 `diagnose()`，需要画面时才 `screenshot()`）；服务端不判定动作的语义结果。MCP 的 `x11_*` 动作工具会在有界观察窗内做一次轻量属性对比并返回 `observed_change` / `verification`，但同样只是观察结果，不是语义成功判据。
 - 侧路关闭/超时抛 `SessionGone`/`X11Timeout`；其余常见错误：`X11Unavailable`、`X11Disabled`、`ScreenshotTooLarge`、`X11Busy`、`X11CaptureFailed`、`X11TargetGone`、`X11OwnershipMismatch`、`X11NotActive`、`X11FingerprintMismatch`、`X11InvalidPoint`、`X11ActionFailed`。
-- 服务端需安装 `skill-connect[x11]`（`python-xlib`；`full` 含全部可选依赖）；`~/.skill-connect/server/config.toml` 的 `[server]` 支持 `x11_screenshot`、`x11_screen_scope`、`x11_actions`、`x11_max_pixels`、`x11_max_bytes`。`x11_actions` 默认 `true`（模板显式写出），不需要输入注入时设为 `false`。不提供自动恢复、图像识别或自动重试。
+- 服务端需安装 `skill-connect[x11]`（`python-xlib`；`full` 含全部可选依赖）；`~/.skill-connect/server/config.toml` 的 `[server]` 支持 `x11_screenshot`、`x11_screen_scope`、`x11_actions`、`x11_max_pixels`、`x11_max_bytes`。`x11_actions` 默认 `false`（模板显式写出），需要输入注入时设为 `true` 并重启 Agent/Bridge。不提供自动恢复、图像识别或自动重试。
 
 ## MCP 适配层（AI Agent）
 
@@ -619,7 +619,7 @@ python -m skill_connect.mcp --config /path/to/skill-connect.toml
 | 发现 | `lookup_skill`、`describe_skill` | 在 IL 官方函数名缓存中按正则查找（带 `offset`/`limit` 与截断元数据）；查单函数文档，返回 `ok` / `no_document`，忙或超时返回 `BUSY` / `TIMEOUT` 错误 |
 | 执行 | `skill_exec`、`query_request` | `skill_exec` 默认 60 秒执行超时（范围 1–600 秒），只返回最终 SKILL 返回值（`printf`/stdout 不采集），超时/不确定结果带 `request_id`，不自动重放；`query_request` 只查回执 |
 | 长任务 | `skill_submit`、`job_status`、`job_result`、`job_close` | 后台执行 SKILL（沿用 `Client.submit` / `Job`）；`job_result` 可短时间等待并返回 `pending` 或结果；运行中不可取消/关闭 |
-| X11 侧路 | `x11_diagnose`、`x11_screenshot`、`x11_keys`、`x11_close_window`、`x11_key`、`x11_click` | 只读诊断/截图/键名；动作需 `expect_fingerprint`，每次单步执行且不自动重试；`x11_screenshot` 返回 MCP `image` 内容块（PNG base64）与结构化元数据 |
+| X11 侧路 | `x11_diagnose`、`x11_screenshot`、`x11_keys`、`x11_close_window`、`x11_key`、`x11_click` | 只读诊断/截图/键名；动作需服务端 `x11_actions=true`（默认 false）与 `expect_fingerprint`，每次单步执行且不自动重试，返回 `delivered` 与有界属性观察 `observed_change` / `verification`；`x11_screenshot` 返回 MCP `image` 内容块（PNG base64）与结构化元数据 |
 
 - 副作用标注：`skill_exec` / `skill_submit` 标为 `readOnlyHint=false`、`destructiveHint=true`、`idempotentHint=false`、`openWorldHint=true`；`x11_close_window` 同样为破坏性动作。工具描述与 `instructions` 说明超时不要自动重试。
 - 输出限制：默认文本 64 KiB、结构化 JSON 64 KiB、列表/字典最多 200 项、嵌套深度 8、单字符串 8 KiB；超出时返回截断标记与续取提示，不返回无界数据。可用 `--max-text-bytes` / `--max-structured-bytes` / `--max-items` 调整。活引用只给有界预览与类型，不提供跨调用句柄表。

@@ -47,8 +47,11 @@ INSTRUCTIONS = (
     "- Blocked CIW: `x11_diagnose` works without the Instance lock while CIW is blocked. "
     "Inspect windows, states and protocols, take `x11_screenshot` (returns an image block) "
     "when visual content is needed, then choose a single explicit action: `x11_close_window`, "
-    "`x11_key`, or `x11_click` with `expect_fingerprint`. Actions report delivery only; observe "
-    "with `x11_diagnose` / `x11_screenshot` afterwards and never auto-repeat them.\n"
+    "`x11_key`, or `x11_click` with `expect_fingerprint` (server `x11_actions = true` required; "
+    "default false). Actions return `delivered` plus a short bounded X11 attribute observation "
+    "(`observed_change` / `verification`); `unchanged` does not prove failure and the observation "
+    "is not semantic success. Never auto-repeat actions; use `x11_diagnose` / `x11_screenshot` "
+    "for conclusive follow-up.\n"
     "- Outputs are bounded with truncation metadata. Narrow queries or paginate when data is "
     "truncated.\n"
 )

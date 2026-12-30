@@ -11,7 +11,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from .. import __version__
 from ..errors import (
@@ -33,6 +33,14 @@ DEFAULT_RATE_LIMITS: dict[str, int] = {
     "x11_key": 240,
     "x11_close_window": 120,
 }
+_X11_OBSERVE_WINDOW = 0.5
+_X11_OBSERVE_INTERVAL = 0.12
+_X11_OBSERVE_MAX_CHECKS = 4
+_X11_OBSERVE_BASELINE_TIMEOUT = 1.0
+_X11_OBSERVE_NOTE = (
+    "Observation compares X11 window attributes only; it is not semantic success "
+    "and the action is never retried."
+)
 
 
 class InvalidArguments(SkillConnectError):
@@ -400,7 +408,9 @@ def _build_definitions() -> list[dict[str, Any]]:
     add(
         "x11_close_window",
         "Send an ICCCM WM_DELETE_WINDOW close request to the window (single step, requires "
-        "expect_fingerprint). This is not equivalent to OK/Yes; verify with x11_diagnose.",
+        "expect_fingerprint; requires server x11_actions=true, default false). This is not "
+        "equivalent to OK/Yes; the result includes a short bounded attribute observation "
+        "(observed_change/verification), which is not semantic success. Never auto-repeat.",
         _schema(
             {
                 "window_id": {"type": "integer", "minimum": 1},
@@ -422,7 +432,9 @@ def _build_definitions() -> list[dict[str, Any]]:
     add(
         "x11_key",
         "Inject one unmodified keysym (for example Escape or Return) into the active/focused "
-        "window (single step, requires expect_fingerprint; reports delivered, not effect).",
+        "window (single step, requires expect_fingerprint; requires server x11_actions=true, "
+        "default false). Returns delivered plus a short bounded attribute observation "
+        "(observed_change/verification); unchanged is not proof of failure. Never auto-repeat.",
         _schema(
             {
                 "window_id": {"type": "integer", "minimum": 1},
@@ -445,8 +457,10 @@ def _build_definitions() -> list[dict[str, Any]]:
     add(
         "x11_click",
         "Click at screen ROOT coordinates in the active/focused window (single step, requires "
-        "expect_fingerprint; reports delivered, not effect). For screenshot pixel (px, py) use "
-        "x = capture_rect[0] + px, y = capture_rect[1] + py.",
+        "expect_fingerprint; requires server x11_actions=true, default false). Returns delivered "
+        "plus a short bounded attribute observation (observed_change/verification); unchanged "
+        "is not proof of failure. For screenshot pixel (px, py) use "
+        "x = capture_rect[0] + px, y = capture_rect[1] + py. Never auto-repeat.",
         _schema(
             {
                 "window_id": {"type": "integer", "minimum": 1},
@@ -697,6 +711,81 @@ def _window_payload(window: Any) -> dict[str, Any]:
     }
 
 
+def _x11_action_target(diagnosis: Any, window_id: int) -> Any | None:
+    for window in diagnosis.windows:
+        if window.window_id == window_id or window.frame_window_id == window_id:
+            return window
+    return None
+
+
+def _x11_observation_snapshot(diagnosis: Any, window_id: int) -> dict[str, Any]:
+    target = _x11_action_target(diagnosis, window_id)
+    return {
+        "observed_at": diagnosis.observed_at,
+        "target_exists": target is not None,
+        "target_viewable": bool(target.viewable) if target is not None else None,
+        "fingerprint": target.fingerprint if target is not None else None,
+        "title": target.title if target is not None else None,
+        "active": bool(target.active) if target is not None else None,
+        "focused": bool(target.focused) if target is not None else None,
+        "active_window_id": diagnosis.active_window_id,
+        "focused_window_id": diagnosis.focused_window_id,
+        "window_ids": sorted(window.window_id for window in diagnosis.windows),
+    }
+
+
+def _x11_observation_delta(
+    before: dict[str, Any],
+    after: dict[str, Any],
+) -> tuple[list[str], list[int], list[int]]:
+    fields = (
+        "target_exists",
+        "target_viewable",
+        "fingerprint",
+        "title",
+        "active",
+        "focused",
+        "active_window_id",
+        "focused_window_id",
+    )
+    changed = [field for field in fields if before[field] != after[field]]
+    before_ids = set(before["window_ids"])
+    after_ids = set(after["window_ids"])
+    new_ids = sorted(after_ids - before_ids)
+    gone_ids = sorted(before_ids - after_ids)
+    if new_ids:
+        changed.append("new_window")
+    if gone_ids:
+        changed.append("gone_window")
+    return changed, new_ids, gone_ids
+
+
+def _x11_observation_verdict(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    changed: list[str],
+) -> tuple[bool | None, str]:
+    if before["target_exists"] is not True:
+        return None, "unverified"
+    if after["target_exists"] is not True:
+        return True, "target_gone"
+    if changed:
+        return True, "observed"
+    return False, "unchanged"
+
+
+def _x11_error_text(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {exc}"
+
+
+def _x11_diagnosis_problem(diagnosis: Any) -> str | None:
+    if diagnosis.x11_state == "ok":
+        return None
+    if diagnosis.x11_error:
+        return f"{diagnosis.x11_state}: {diagnosis.x11_error}"
+    return str(diagnosis.x11_state)
+
+
 def _job_status_payload(entry: JobEntry, status: JobStatus) -> dict[str, Any]:
     return {
         "job_id": entry.job_id,
@@ -723,11 +812,13 @@ class Toolbox:
         limits: PreviewLimits = DEFAULT_LIMITS,
         rate_limits: dict[str, int] | None = None,
         clock=None,
+        sleep=None,
     ) -> None:
         self.runtime = runtime
         self.limits = limits
         self._definitions = {item["name"]: item for item in tool_definitions()}
         self._rate_limiter = _RateLimiter(rate_limits, clock or time.monotonic)
+        self._sleep = sleep or time.sleep
 
     @property
     def tool_names(self) -> tuple[str, ...]:
@@ -1029,6 +1120,97 @@ class Toolbox:
             args.get("profile"), code=args.get("code"), label=args.get("label")
         )
 
+    def _x11_observe_action(
+        self,
+        x11: Any,
+        window_id: int,
+        action: Callable[[], None],
+        *,
+        timeout: float,
+    ) -> dict[str, Any]:
+        baseline = None
+        baseline_error = None
+        try:
+            diagnosis = x11.diagnose(timeout=min(_X11_OBSERVE_BASELINE_TIMEOUT, max(0.1, timeout)))
+            baseline_error = _x11_diagnosis_problem(diagnosis)
+            if baseline_error is None:
+                baseline = diagnosis
+        except Exception as exc:  # noqa: BLE001 - observation must not block the action
+            baseline_error = _x11_error_text(exc)
+        action()
+        return self._x11_observation_after(
+            x11,
+            window_id=window_id,
+            baseline=baseline,
+            baseline_error=baseline_error,
+        )
+
+    def _x11_observation_after(
+        self,
+        x11: Any,
+        *,
+        window_id: int,
+        baseline: Any,
+        baseline_error: str | None,
+    ) -> dict[str, Any]:
+        before = _x11_observation_snapshot(baseline, window_id) if baseline is not None else None
+        deadline = time.monotonic() + _X11_OBSERVE_WINDOW
+        checks = 0
+        after_snapshot = None
+        observe_error = None
+        observed_change: bool | None = None
+        verification = "unverified"
+        changed: list[str] = []
+        new_ids: list[int] = []
+        gone_ids: list[int] = []
+        while checks < _X11_OBSERVE_MAX_CHECKS:
+            remaining = deadline - time.monotonic()
+            if checks and remaining <= 0:
+                break
+            checks += 1
+            try:
+                diagnosis = x11.diagnose(timeout=min(_X11_OBSERVE_WINDOW, max(0.05, remaining)))
+            except Exception as exc:  # noqa: BLE001 - report unverified, do not retry
+                observe_error = _x11_error_text(exc)
+                observed_change = None
+                verification = "unverified"
+                break
+            observe_error = _x11_diagnosis_problem(diagnosis)
+            if observe_error is not None:
+                observed_change = None
+                verification = "unverified"
+                break
+            after_snapshot = _x11_observation_snapshot(diagnosis, window_id)
+            if before is None:
+                observed_change = None
+                verification = "unverified"
+                break
+            changed, new_ids, gone_ids = _x11_observation_delta(before, after_snapshot)
+            observed_change, verification = _x11_observation_verdict(
+                before, after_snapshot, changed
+            )
+            if verification != "unchanged":
+                break
+            remaining = deadline - time.monotonic()
+            if checks >= _X11_OBSERVE_MAX_CHECKS or remaining <= 0:
+                break
+            self._sleep(min(_X11_OBSERVE_INTERVAL, remaining))
+        return {
+            "observed_change": observed_change,
+            "verification": verification,
+            "observation": {
+                "window_seconds": _X11_OBSERVE_WINDOW,
+                "checks": checks,
+                "before": before,
+                "after": after_snapshot,
+                "changed_fields": changed,
+                "new_window_ids": new_ids,
+                "gone_window_ids": gone_ids,
+                "baseline_error": baseline_error,
+                "error": observe_error,
+            },
+        }
+
     def _tool_x11_diagnose(self, args: dict[str, Any]) -> ToolReply:
         effective, code, x11 = self._x11(args)
         diagnosis = x11.diagnose(timeout=float(args["timeout"]))
@@ -1106,66 +1288,86 @@ class Toolbox:
 
     def _tool_x11_close_window(self, args: dict[str, Any]) -> ToolReply:
         effective, code, x11 = self._x11(args)
-        x11.close_window(
-            int(args["window_id"]),
-            expect_fingerprint=args["expect_fingerprint"],
-            timeout=float(args["timeout"]),
+        window_id = int(args["window_id"])
+        timeout = float(args["timeout"])
+        observed = self._x11_observe_action(
+            x11,
+            window_id,
+            lambda: x11.close_window(
+                window_id,
+                expect_fingerprint=args["expect_fingerprint"],
+                timeout=timeout,
+            ),
+            timeout=timeout,
         )
-        return self._reply(
-            {
-                "ok": True,
-                "status": "requested",
-                "profile": effective,
-                "instance": code,
-                "window_id": args["window_id"],
-                "delivered": True,
-                "observed_change": None,
-                "note": "WM_DELETE_WINDOW close request sent; verify with x11_diagnose",
-            }
-        )
+        payload = {
+            "ok": True,
+            "status": "requested",
+            "profile": effective,
+            "instance": code,
+            "window_id": args["window_id"],
+            "delivered": True,
+            "note": "WM_DELETE_WINDOW is a close request, not OK/Yes; " + _X11_OBSERVE_NOTE,
+        }
+        payload.update(observed)
+        return self._reply(payload)
 
     def _tool_x11_key(self, args: dict[str, Any]) -> ToolReply:
         effective, code, x11 = self._x11(args)
-        x11.key(
-            int(args["window_id"]),
-            args["key"],
-            expect_fingerprint=args["expect_fingerprint"],
-            timeout=float(args["timeout"]),
+        window_id = int(args["window_id"])
+        timeout = float(args["timeout"])
+        observed = self._x11_observe_action(
+            x11,
+            window_id,
+            lambda: x11.key(
+                window_id,
+                args["key"],
+                expect_fingerprint=args["expect_fingerprint"],
+                timeout=timeout,
+            ),
+            timeout=timeout,
         )
-        return self._reply(
-            {
-                "ok": True,
-                "status": "delivered",
-                "profile": effective,
-                "instance": code,
-                "window_id": args["window_id"],
-                "key": args["key"],
-                "delivered": True,
-                "observed_change": None,
-            }
-        )
+        payload = {
+            "ok": True,
+            "status": "delivered",
+            "profile": effective,
+            "instance": code,
+            "window_id": args["window_id"],
+            "key": args["key"],
+            "delivered": True,
+            "note": _X11_OBSERVE_NOTE,
+        }
+        payload.update(observed)
+        return self._reply(payload)
 
     def _tool_x11_click(self, args: dict[str, Any]) -> ToolReply:
         effective, code, x11 = self._x11(args)
-        x11.click(
-            int(args["window_id"]),
-            int(args["x"]),
-            int(args["y"]),
-            button=args["button"],
-            expect_fingerprint=args["expect_fingerprint"],
-            timeout=float(args["timeout"]),
+        window_id = int(args["window_id"])
+        timeout = float(args["timeout"])
+        observed = self._x11_observe_action(
+            x11,
+            window_id,
+            lambda: x11.click(
+                window_id,
+                int(args["x"]),
+                int(args["y"]),
+                button=args["button"],
+                expect_fingerprint=args["expect_fingerprint"],
+                timeout=timeout,
+            ),
+            timeout=timeout,
         )
-        return self._reply(
-            {
-                "ok": True,
-                "status": "delivered",
-                "profile": effective,
-                "instance": code,
-                "window_id": args["window_id"],
-                "x": args["x"],
-                "y": args["y"],
-                "button": args["button"],
-                "delivered": True,
-                "observed_change": None,
-            }
-        )
+        payload = {
+            "ok": True,
+            "status": "delivered",
+            "profile": effective,
+            "instance": code,
+            "window_id": args["window_id"],
+            "x": args["x"],
+            "y": args["y"],
+            "button": args["button"],
+            "delivered": True,
+            "note": _X11_OBSERVE_NOTE,
+        }
+        payload.update(observed)
+        return self._reply(payload)
