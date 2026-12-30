@@ -10,6 +10,7 @@ import pytest
 from skill_connect import __version__, protocol
 from skill_connect.client import Client
 from skill_connect.errors import (
+    ArgTooLarge,
     ClientClosed,
     InstanceGone,
     ProtocolError,
@@ -771,3 +772,95 @@ def test_arg_chunks_respect_custom_chunk_size() -> None:
     assert len(chunks) > 1
     for chunk in chunks:
         assert len(json.dumps(chunk, separators=(",", ":"))) <= limit
+
+
+def test_wire_size_matches_utf8_encoded_json() -> None:
+    values = [
+        "中文",
+        "🙂",
+        "bad\udcffname",
+        ["中", "🙂", "bad\udcffname"],
+        {"$t": "table", "v": [["键", "值"]]},
+    ]
+    for value in values:
+        expected = len(
+            json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode(
+                "utf-8", "backslashreplace"
+            )
+        )
+        assert Instance._wire_size(value) == expected
+        assert protocol.json_size({"v": value}) == len(protocol.dumps({"v": value}))
+    assert Instance._wire_size("中") == 5
+    assert Instance._wire_size("🙂") == 6
+    assert Instance._wire_size("\udcff") == 8
+
+
+class _BudgetClient:
+    inline = 4096
+    chunk = 8192
+    is_local = True
+    closed = False
+
+    def _register_instance(self, instance: Instance) -> None:
+        self.instance = instance
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "中" * 1500,
+        "🙂" * 1100,
+        "\udcff" * 800,
+    ],
+)
+def test_inline_upload_uses_utf8_byte_budget(value: str) -> None:
+    client = _BudgetClient()
+    instance = Instance(client, "ABCD2345")
+    uploaded: list[object] = []
+    instance._upload_arg = lambda wire: (uploaded.append(wire), {"$arg": "a_test"})[1]
+
+    assert len(value) < client.inline
+    assert Instance._wire_size(value) > client.inline
+    assert instance._maybe_upload(value) == {"$arg": "a_test"}
+    assert uploaded == [value]
+
+
+def test_arg_chunks_count_utf8_bytes_for_unicode_and_surrogates() -> None:
+    from skill_connect.instance import _arg_chunks
+
+    chunk_size = 8 * 1024
+    limit = chunk_size - 1024
+    samples = [
+        "中" * 3000,
+        "🙂" * 2000,
+        "x\udcff" * 3000,
+    ]
+    for text in samples:
+        chunks = list(_arg_chunks("string", text, chunk_size))
+        assert len(chunks) > 1
+        assert "".join(piece["text"] for piece in chunks) == text
+        for chunk in chunks:
+            assert protocol.json_size(chunk) <= limit
+
+
+def test_arg_chunks_count_utf8_bytes_for_container_items() -> None:
+    from skill_connect.instance import _arg_chunks
+
+    chunk_size = 8 * 1024
+    limit = chunk_size - 1024
+    items = ["中" * 500 for _ in range(6)]
+    chunks = list(_arg_chunks("list", items, chunk_size))
+    assert len(chunks) > 1
+    assert [item for chunk in chunks for item in chunk["items"]] == items
+    for chunk in chunks:
+        assert protocol.json_size(chunk) <= limit
+
+    entries = [[f"键{index}", "值" * 500] for index in range(8)]
+    table_chunks = list(_arg_chunks("table", {"$t": "table", "v": entries}, chunk_size))
+    assert len(table_chunks) > 1
+    assert [entry for chunk in table_chunks for entry in chunk["entries"]] == entries
+    for chunk in table_chunks:
+        assert protocol.json_size(chunk) <= limit
+
+    with pytest.raises(ArgTooLarge):
+        list(_arg_chunks("list", ["中" * 3000], chunk_size))

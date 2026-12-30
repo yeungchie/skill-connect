@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import keyword
 import math
 import os
@@ -489,7 +488,7 @@ class Instance:
 
     @staticmethod
     def _wire_size(wire: Any) -> int:
-        return len(json.dumps(wire, ensure_ascii=False, separators=(",", ":")))
+        return protocol.json_size(wire)
 
     def _prepare_arg(self, wire: Any, *, nested: bool = False) -> Any:
         if isinstance(wire, str):
@@ -817,15 +816,7 @@ def _arg_chunks(kind: str, wire: Any, chunk_size: int) -> Iterator[dict[str, Any
         while pos < len(wire):
             take = min(max(1, limit // 2), len(wire) - pos)
             while take > 1:
-                if (
-                    len(
-                        json.dumps(
-                            {"text": wire[pos : pos + take]},
-                            ensure_ascii=False,
-                        )
-                    )
-                    <= limit
-                ):
+                if protocol.json_size({"text": wire[pos : pos + take]}) <= limit:
                     break
                 take //= 2
             yield {"text": wire[pos : pos + take]}
@@ -836,7 +827,7 @@ def _arg_chunks(kind: str, wire: Any, chunk_size: int) -> Iterator[dict[str, Any
         buffer: list[Any] = []
         size = 16
         for item in items:
-            piece = len(json.dumps(item, ensure_ascii=False, separators=(",", ":")))
+            piece = protocol.json_size(item)
             if piece + 32 > limit:
                 raise ArgTooLarge("one list item is too large to upload")
             if buffer and size + piece + 1 > limit:
@@ -852,7 +843,7 @@ def _arg_chunks(kind: str, wire: Any, chunk_size: int) -> Iterator[dict[str, Any
     buffer = []
     size = 16
     for pair in entries:
-        piece = len(json.dumps(pair, ensure_ascii=False, separators=(",", ":")))
+        piece = protocol.json_size(pair)
         if piece + 32 > limit:
             raise ArgTooLarge("one table entry is too large to upload")
         if buffer and size + piece + 1 > limit:

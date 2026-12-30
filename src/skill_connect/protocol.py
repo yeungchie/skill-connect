@@ -148,11 +148,21 @@ def display_code(code: str) -> str:
     return code
 
 
-def dumps(message: dict[str, Any]) -> bytes:
-    text = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+def _encode_json(value: Any) -> bytes:
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     # 任意字节路径经 fsdecode 后可能含 lone surrogate，直接 UTF-8 编码会失败；
     # backslashreplace 会生成合法的 \uXXXX JSON 转义，接收端可还原原字符串。
     return text.encode("utf-8", "backslashreplace")
+
+
+def json_size(value: Any) -> int:
+    """Return the UTF-8 byte length of ``value`` as a JSON payload."""
+
+    return len(_encode_json(value))
+
+
+def dumps(message: dict[str, Any]) -> bytes:
+    return _encode_json(message)
 
 
 def loads(payload: bytes) -> dict[str, Any]:
