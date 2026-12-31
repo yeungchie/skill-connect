@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -292,3 +293,22 @@ def test_plain_headless_environment_cannot_inherit_stale_gui_command() -> None:
     assert headless.ENV_GUI_COMMAND not in env_vars
     assert headless.ENV_PREFIX == "SKILL_CONNECT_HEADLESS_"
     assert headless.ENV_GUI_COMMAND.startswith(headless.ENV_PREFIX)
+
+
+def test_wait_for_session_uses_virtual_gui_wording(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = Client.local()
+    launch = _FakeLaunch()
+    monkeypatch.setattr(launch, "alive", lambda owner: False)
+    monkeypatch.setattr(Client, "_sessions_until", lambda self, deadline=None: ())
+    try:
+        with pytest.raises(SkillConnectError, match="virtual GUI process exited"):
+            headless._wait_for_session(
+                client,
+                launch,
+                "ABCD2345",
+                time.monotonic() + 0.01,
+                0.01,
+                launch_kind="virtual GUI",
+            )
+    finally:
+        client.close()

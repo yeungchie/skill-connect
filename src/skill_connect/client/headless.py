@@ -717,20 +717,22 @@ def _expire_startup(
     launch: Any,
     code: str,
     timeout: float,
+    *,
+    launch_kind: str = "headless",
 ) -> NoReturn:
     if not _launch_alive(client, launch):
         raise SkillConnectError(
             _format_launch_failure(
                 client,
                 launch,
-                f"headless process exited before instance {code} became ready",
+                f"{launch_kind} process exited before instance {code} became ready",
             )
         )
     raise SkillTimeout(
         _format_launch_failure(
             client,
             launch,
-            f"headless instance {code} did not become ready within {timeout:g}s",
+            f"{launch_kind} instance {code} did not become ready within {timeout:g}s",
         )
     )
 
@@ -741,12 +743,14 @@ def _wait_for_session(
     code: str,
     deadline: float,
     timeout: float,
+    *,
+    launch_kind: str = "headless",
 ) -> SessionInfo:
     next_liveness = 0.0
     while True:
         now = time.monotonic()
         if deadline - now <= 0:
-            _expire_startup(client, launch, code, timeout)
+            _expire_startup(client, launch, code, timeout, launch_kind=launch_kind)
         try:
             sessions = client._sessions_until(deadline)
         except TransportError as exc:
@@ -755,7 +759,7 @@ def _wait_for_session(
                     _format_launch_failure(
                         client,
                         launch,
-                        f"headless instance {code} did not become ready within {timeout:g}s",
+                        f"{launch_kind} instance {code} did not become ready within {timeout:g}s",
                     )
                 ) from exc
             raise
@@ -764,21 +768,21 @@ def _wait_for_session(
             if session.code == code:
                 if now <= deadline:
                     return session
-                _expire_startup(client, launch, code, timeout)
+                _expire_startup(client, launch, code, timeout, launch_kind=launch_kind)
         if now >= deadline:
-            _expire_startup(client, launch, code, timeout)
+            _expire_startup(client, launch, code, timeout, launch_kind=launch_kind)
         if now >= next_liveness:
             if not _launch_alive(client, launch):
                 message = _format_launch_failure(
                     client,
                     launch,
-                    f"headless process exited before instance {code} became ready",
+                    f"{launch_kind} process exited before instance {code} became ready",
                 )
                 raise SkillConnectError(message)
             next_liveness = now + _LIVENESS_INTERVAL
         remaining = deadline - now
         if remaining <= 0:
-            _expire_startup(client, launch, code, timeout)
+            _expire_startup(client, launch, code, timeout, launch_kind=launch_kind)
         time.sleep(min(_POLL_INTERVAL, remaining))
 
 
@@ -867,6 +871,7 @@ def _start_headless_locked(
         log_code=log_code_value,
     )
     env_vars.update(extra_env)
+    launch_kind = "virtual GUI" if gui is not None else "headless"
     deadline = time.monotonic() + startup_timeout
     if client.is_local:
         script_name = HEADLESS_GUI_SCRIPT_NAME if gui is not None else HEADLESS_SCRIPT_NAME
@@ -874,7 +879,7 @@ def _start_headless_locked(
     else:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise SkillTimeout(f"headless startup timed out after {startup_timeout:g}s")
+            raise SkillTimeout(f"{launch_kind} startup timed out after {startup_timeout:g}s")
         launch = _launch_remote(
             client,
             template,
@@ -889,6 +894,7 @@ def _start_headless_locked(
             code_value,
             deadline,
             startup_timeout,
+            launch_kind=launch_kind,
         )
         return _bind_headless(client, session, launch, timeout=timeout)
     except BaseException:
