@@ -262,6 +262,77 @@ def test_run_session_reports_missing_window_manager_before_xvfb(
         )
 
 
+def test_run_session_rejects_used_explicit_display(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    script = tmp_path / "headless_gui.il"
+    script.write_text("; fake\n", encoding="utf-8")
+    monkeypatch.setattr(
+        virtual_gui.shutil,
+        "which",
+        lambda name, path=None: "/usr/bin/Xvfb" if name == "Xvfb" else None,
+    )
+    monkeypatch.setattr(virtual_gui, "_display_in_use", lambda number: number == 42)
+    processes: list[_FakeProcess] = []
+
+    def fake_popen(argv: list[str], **kwargs: Any) -> _FakeProcess:
+        proc = _FakeProcess(argv, **kwargs)
+        processes.append(proc)
+        return proc
+
+    monkeypatch.setattr(virtual_gui.subprocess, "Popen", fake_popen)
+
+    with pytest.raises(virtual_gui.LauncherError, match=r"X display :42 is already in use"):
+        virtual_gui.run_session(
+            display=42,
+            script_path=script,
+            command_template="virtuoso",
+        )
+    assert processes == []
+
+
+def test_run_session_cleans_up_when_child_spawn_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    script = tmp_path / "headless_gui.il"
+    script.write_text("; fake\n", encoding="utf-8")
+    init_dir = tmp_path / "init-dir"
+    init_dir.mkdir()
+    processes: list[_FakeProcess] = []
+
+    def fake_popen(argv: list[str], **kwargs: Any) -> _FakeProcess:
+        if argv and argv[0] == "/bin/sh":
+            raise OSError("spawn failed")
+        proc = _FakeProcess(argv, **kwargs)
+        processes.append(proc)
+        return proc
+
+    monkeypatch.setattr(virtual_gui.tempfile, "mkdtemp", lambda prefix: str(init_dir))
+    monkeypatch.setattr(virtual_gui.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(
+        virtual_gui.shutil,
+        "which",
+        lambda name, path=None: "/usr/bin/Xvfb" if name == "Xvfb" else None,
+    )
+    monkeypatch.setattr(virtual_gui, "find_free_display", lambda: 104)
+    monkeypatch.setattr(virtual_gui, "_connect_display", lambda number: True)
+
+    with pytest.raises(OSError, match="spawn failed"):
+        virtual_gui.run_session(
+            screen="800x600x24",
+            window_manager=None,
+            display=None,
+            script_path=script,
+            command_template="virtuoso",
+            ready_timeout=1.0,
+        )
+    assert len(processes) == 1
+    assert processes[0].terminated
+    assert not init_dir.exists()
+
+
 def test_run_session_returns_child_exit_code_and_cleans_up(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

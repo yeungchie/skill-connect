@@ -1,5 +1,6 @@
 import json
 import os
+import platform
 import subprocess
 import sys
 from pathlib import Path
@@ -350,6 +351,7 @@ def test_status_reports_x11_and_virtual_gui_capabilities(
 
     info = status()
 
+    assert info["python"] == platform.python_version()
     assert info["virtual_gui"] == f"{prefix / 'server' / 'run-virtual-gui.sh'} (missing)"
     capabilities = info["capabilities"]
     assert capabilities["x11"] == {

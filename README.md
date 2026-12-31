@@ -580,7 +580,8 @@ with Client.host("eda-01", user="virtuoso-user") as client:
   `skill-connect-server install`。
 - GUI Virtuoso 通过隔离的临时 `.cdsinit` 注入启动入口，因此命令模板在临时初始化目录中
   执行，启动脚本会先把 Virtuoso 工作目录恢复到调用方的 `cwd`；原项目目录中的 `.cdsinit`
-  不参与该启动流程。命令模板中不要依赖相对路径，路径参数请使用绝对路径或通过 `cwd=` 指定。
+  不参与该启动流程。命令模板不要带 `-nograph`/`-nocdsinit`，不要自行 `cd` 或依赖相对路径；
+  路径参数请使用绝对路径或通过 `cwd=` 指定。
 - `screen` 默认 `1280x800x24`；`window_manager` 接受普通命令行字符串；`display` 可指定
   固定显示编号，默认自动选择空闲编号。
 - 返回的 `Instance` 由 Client/启动器托管：正常退出、超时或失败都会按

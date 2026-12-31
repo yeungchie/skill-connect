@@ -13,6 +13,7 @@ import contextlib
 import importlib
 import importlib.util
 import os
+import platform
 import shlex
 import shutil
 import sys
@@ -521,6 +522,7 @@ def status() -> dict[str, Any]:
         "prefix": str(prefix),
         "version": VERSION,
         "protocol": PROTOCOL_VERSION,
+        "python": platform.python_version(),
         "entrypoint": str(entrypoint),
         "interpreter": " ".join(shlex.quote(part) for part in argv),
         # 旧版入口没有写入禁用语句，按允许缓存处理，如实反映当前行为。
@@ -637,7 +639,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "status":
         info = status()
-        for key in ("prefix", "version", "protocol", "entrypoint", "interpreter"):
+        for key in ("prefix", "version", "protocol", "python", "entrypoint", "interpreter"):
             print(f"{key}: {info[key]}")
         print(f"bytecode_cache: {'enabled' if info['bytecode_cache'] else 'disabled'}")
         print(f"config.toml: {info['toml']}")

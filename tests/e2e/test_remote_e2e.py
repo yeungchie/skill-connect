@@ -326,6 +326,11 @@ def test_remote_headless_gui_starts_x11_and_cleans_up(
             if diagnosis.x11_state != "ok":
                 pytest.skip("server X11 side channel is unavailable: " + str(diagnosis.x11_error))
             assert diagnosis.display
+            deadline = time.monotonic() + 10.0
+            while not diagnosis.windows and time.monotonic() < deadline:
+                time.sleep(0.1)
+                diagnosis = x11.diagnose(timeout=e2e_config.request_timeout)
+            assert diagnosis.windows, "virtual GUI window did not appear"
             shot = x11.screenshot(scope="window", timeout=e2e_config.request_timeout)
             assert shot.width > 0 and shot.height > 0
     assert _session_for(remote_client, code) is None
