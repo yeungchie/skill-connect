@@ -68,6 +68,7 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 | 文件 | `client.open(path, ...)`（相对目标账号 HOME）、`inst.open(path, ...)`（相对 Virtuoso 当前工作目录） |
 | 服务端命令 | `client.run(args, ...)`（对齐 `subprocess.run` 常用参数，默认 `shell=False`） |
 | 无头 CIW | `client.headless(command=None, ...)` 返回 `Instance`，支持 `with` 自动退出；命令模板需包含 `{script}` |
+| 虚拟 GUI CIW | `client.headless_gui(command=None, ..., screen=..., window_manager=None, display=None)` 在隔离的 Xvfb 显示上启动 GUI CIW，返回普通 `Instance`；`command` 为 GUI 启动命令（如 `virtuoso`，省略取 `headless_gui_command`），需服务端有显式 `Xvfb` |
 | 退出 CIW | `inst.exit(timeout=30.0)` |
 | 释放 | `with`、`inst.close()`、`client.close()`、`SkillList.release()`、`obj.__skill__.release()`、`tb._release_now()` |
 

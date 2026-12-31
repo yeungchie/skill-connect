@@ -44,6 +44,8 @@ sh "$HOME/work/dbAccess.sh" {script}
   SSH 探活参数。
 - `SKILL_CONNECT_E2E_DOC_FUNCTION` / `SKILL_CONNECT_E2E_DOC_NAMESPACE`：用于真实验证
   cdsFinder 文档查询与缓存的函数；函数未设置时只跳过该条可选断言。
+- `SKILL_CONNECT_E2E_GUI_COMMAND`：可选的虚拟 GUI CIW 启动命令模板（例如 `virtuoso`）；
+  配置后额外覆盖 `Client.headless_gui()` 的真实 Xvfb + GUI 窗口测试，留空时跳过该条。
 - `SKILL_CONNECT_E2E_INLINE` / `SKILL_CONNECT_E2E_CHUNK`：结果内联预算与分块大小，默认使用
   较小的值以稳定覆盖大参数、大结果与分块传输。
 - `SKILL_CONNECT_E2E_START_TIMEOUT` / `SKILL_CONNECT_E2E_REQUEST_TIMEOUT` /

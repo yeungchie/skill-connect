@@ -136,6 +136,7 @@ class Client:
         # 由 from_config() 记录实际选中的 profile 与 headless 命令；不修改 _config 快照。
         self._profile_name: str | None = None
         self._headless_command: str | None = None
+        self._headless_gui_command: str | None = None
         self._bind_lock = threading.RLock()
         # 首次建立连接的互斥：并发 _ensure_connected() 只能创建一条 SSH。
         self._remote_lock = threading.Lock()
@@ -1400,6 +1401,45 @@ class Client:
             log_max_bytes=log_max_bytes,
             log_code=log_code,
             cwd=cwd,
+            startup_timeout=startup_timeout,
+            timeout=timeout,
+        )
+
+    def headless_gui(
+        self,
+        command: str | None = None,
+        *,
+        code: str | None = None,
+        label: str | None = None,
+        runtime: str | os.PathLike[str] | None = None,
+        log_dir: str | os.PathLike[str] | None = None,
+        log_level: str | None = None,
+        log_max_bytes: int | None = None,
+        log_code: bool | None = None,
+        cwd: str | os.PathLike[str] | None = None,
+        screen: str = "1280x800x24",
+        window_manager: str | None = None,
+        display: int | None = None,
+        startup_timeout: float = 60.0,
+        timeout: float | None = None,
+    ) -> Instance:
+        """在隔离的虚拟 X11 显示上启动 GUI Virtuoso/CIW。"""
+        from .headless import start_headless_gui
+
+        return start_headless_gui(
+            self,
+            command,
+            code=code,
+            label=label,
+            runtime=runtime,
+            log_dir=log_dir,
+            log_level=log_level,
+            log_max_bytes=log_max_bytes,
+            log_code=log_code,
+            cwd=cwd,
+            screen=screen,
+            window_manager=window_manager,
+            display=display,
             startup_timeout=startup_timeout,
             timeout=timeout,
         )

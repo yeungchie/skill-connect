@@ -81,9 +81,11 @@ exec /path/to/python "$@"
   server/
     config.toml
     run-python.sh
+    run-virtual-gui.sh ; 可选虚拟 GUI 启动器；显式调用时才检查 Xvfb/WM
     skill/
       load.il     ; 依次加载 skill-oo 与当前 checkout 的 assets/skill/load.il
       headless.il ; 无头启动固定入口；按需加载 load.il 并读取 SKILL_CONNECT_HEADLESS_* 变量
+      headless_gui.il ; GUI 虚拟显示入口；只启动 Agent，由 GUI 事件循环泵 IPC
   logs/
 ```
 
@@ -101,6 +103,18 @@ checkout `assets/skill/load.il` 的绝对路径。因此 `load()` 哪份 checkou
 `ycSkillConnect::Start(...)` 与 `ycSkillConnect::Serve()`。`dbAccess -load` 不读
 `.cdsinit`，`virtuoso -nograph` 可能会读，因此固定脚本按命名空间按需加载，不重复加载。
 升级已有安装后需重新执行一次 `install` 生成该脚本。
+
+`server/skill/headless_gui.il` 也由 `install` 生成，供 `Client.headless_gui()` 使用。
+它与 `headless.il` 使用相同的环境变量协议，但会先 `Stop()` 可能存在的旧 Agent，
+只调用 `Start()` 而不调用 `Serve()`，因为 GUI CIW 的事件循环会泵 Agent 回调。
+虚拟显示启动器会用隔离的临时 `.cdsinit` 加载该文件，并在加载前通过
+`changeWorkingDir` 恢复调用方的 `cwd`；原项目目录的 `.cdsinit` 不参与 GUI 会话。
+
+`server/run-virtual-gui.sh` 同样由 `install` 生成，供 `Client.headless_gui()` 显式
+启动隔离虚拟显示使用。它通过 `run-python.sh` 调用
+`skill_connect.server.virtual_gui`，按需管理 `Xvfb` 和可选的窗口管理器；不使用该功能时
+不会执行或导入该模块。`skill-connect-server status` 会打印 `Xvfb`、`xvfb-run`、常见窗口
+管理器与 X11 配置的探测结果，组件缺失只影响显式虚拟 GUI 调用，不影响普通无头与连接功能。
 
 ## config.toml
 

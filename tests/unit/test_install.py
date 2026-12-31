@@ -187,6 +187,8 @@ def test_install_output_shows_entrypoint_and_load_line(
             "toml_created": False,
             "skill": "/home/virtuoso-user/.skill-connect/server/skill/load.il",
             "headless": "/home/virtuoso-user/.skill-connect/server/skill/headless.il",
+            "headless_gui": "/home/virtuoso-user/.skill-connect/server/skill/headless_gui.il",
+            "virtual_gui": "/home/virtuoso-user/.skill-connect/server/run-virtual-gui.sh",
             "load": 'SKILL: load("/home/virtuoso-user/.skill-connect/server/skill/load.il")',
         },
     )
@@ -198,7 +200,11 @@ def test_install_output_shows_entrypoint_and_load_line(
     )
     assert lines[2] == "skill: /home/virtuoso-user/.skill-connect/server/skill/load.il"
     assert lines[3] == "headless: /home/virtuoso-user/.skill-connect/server/skill/headless.il"
-    assert lines[4] == ('SKILL: load("/home/virtuoso-user/.skill-connect/server/skill/load.il")')
+    assert lines[4] == (
+        "headless-gui: /home/virtuoso-user/.skill-connect/server/skill/headless_gui.il"
+    )
+    assert lines[5] == "virtual-gui: /home/virtuoso-user/.skill-connect/server/run-virtual-gui.sh"
+    assert lines[6] == ('SKILL: load("/home/virtuoso-user/.skill-connect/server/skill/load.il")')
 
 
 def test_install_ssh_hardening_hint_uses_run_python(
@@ -219,6 +225,8 @@ def test_install_ssh_hardening_hint_uses_run_python(
             "toml_created": False,
             "skill": "/home/virtuoso-user/.skill-connect/server/skill/load.il",
             "headless": "/home/virtuoso-user/.skill-connect/server/skill/headless.il",
+            "headless_gui": "/home/virtuoso-user/.skill-connect/server/skill/headless_gui.il",
+            "virtual_gui": "/home/virtuoso-user/.skill-connect/server/run-virtual-gui.sh",
             "load": 'SKILL: load("/home/virtuoso-user/.skill-connect/server/skill/load.il")',
         },
     )
@@ -303,6 +311,94 @@ def test_status_reports_disabled_bytecode_cache(
     assert status()["bytecode_cache"] is False
 
 
+def test_status_reports_x11_and_virtual_gui_capabilities(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prefix = tmp_path / ".skill-connect"
+    monkeypatch.setattr(install_module, "_install_prefix", lambda: prefix)
+    server = prefix / "server"
+    server.mkdir(parents=True)
+    (server / "run-python.sh").write_text(
+        "#!/bin/sh\n"
+        "# interpreter: test\n"
+        "set -eu\n"
+        "export PYTHONDONTWRITEBYTECODE=1\n"
+        'exec /opt/python3.12 "$@"\n',
+        encoding="utf-8",
+    )
+    (server / "config.toml").write_text(
+        "[server]\nx11_actions = true\nx11_screenshot = false\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        install_module,
+        "_module_available",
+        lambda name: name == "Xlib",
+    )
+    monkeypatch.setattr(
+        install_module.shutil,
+        "which",
+        lambda name, path=None: {
+            "Xvfb": "/usr/bin/Xvfb",
+            "xvfb-run": "/usr/bin/xvfb-run",
+            "metacity": "/usr/bin/metacity",
+        }.get(name),
+    )
+    monkeypatch.setenv("DISPLAY", ":42")
+    monkeypatch.delenv("XAUTHORITY", raising=False)
+
+    info = status()
+
+    assert info["virtual_gui"] == f"{prefix / 'server' / 'run-virtual-gui.sh'} (missing)"
+    capabilities = info["capabilities"]
+    assert capabilities["x11"] == {
+        "python_xlib": True,
+        "display": ":42",
+        "xauthority": None,
+        "screenshot": False,
+        "screen_scope": True,
+        "actions": True,
+    }
+    assert capabilities["virtual_gui"] == {
+        "xvfb": "/usr/bin/Xvfb",
+        "xvfb_run": "/usr/bin/xvfb-run",
+        "window_managers": ["metacity"],
+    }
+
+
+def test_status_reports_missing_gui_tools_without_failing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prefix = tmp_path / ".skill-connect"
+    monkeypatch.setattr(install_module, "_install_prefix", lambda: prefix)
+    server = prefix / "server"
+    server.mkdir(parents=True)
+    (server / "run-python.sh").write_text(
+        "#!/bin/sh\n"
+        "# interpreter: test\n"
+        "set -eu\n"
+        "export PYTHONDONTWRITEBYTECODE=1\n"
+        'exec /opt/python3.12 "$@"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(install_module, "_module_available", lambda name: False)
+    monkeypatch.setattr(install_module.shutil, "which", lambda name, path=None: None)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("XAUTHORITY", raising=False)
+
+    capabilities = status()["capabilities"]
+
+    assert capabilities["x11"]["python_xlib"] is False
+    assert capabilities["x11"]["display"] is None
+    assert capabilities["virtual_gui"] == {
+        "xvfb": None,
+        "xvfb_run": None,
+        "window_managers": [],
+    }
+
+
 @pytest.mark.skipif(os.name == "nt", reason="server-side file modes are POSIX-only")
 def test_install_creates_entrypoint_skill_loader_and_config(
     tmp_path: Path,
@@ -343,6 +439,20 @@ def test_install_creates_entrypoint_skill_loader_and_config(
     assert "SKILL_CONNECT_HEADLESS_CODE" in headless_text
     assert "ycSkillConnect::Serve()" in headless_text
     assert headless_file.stat().st_mode & 0o777 == 0o640
+    virtual_gui_file = server / "run-virtual-gui.sh"
+    assert virtual_gui_file.is_file()
+    assert not virtual_gui_file.is_symlink()
+    assert result["virtual_gui"] == str(virtual_gui_file)
+    virtual_gui_text = virtual_gui_file.read_text(encoding="utf-8")
+    assert 'exec "$here/run-python.sh" -m skill_connect.server.virtual_gui "$@"' in virtual_gui_text
+    assert virtual_gui_file.stat().st_mode & 0o777 == 0o750
+    headless_gui_file = skill_dir / "headless_gui.il"
+    assert headless_gui_file.is_file()
+    assert result["headless_gui"] == str(headless_gui_file)
+    gui_text = headless_gui_file.read_text(encoding="utf-8")
+    assert "ycSkillConnect::Stop()" in gui_text
+    assert "ycSkillConnect::Start(" in gui_text
+    assert "ycSkillConnect::Serve()" not in gui_text
     assert not (server / "bash").exists()
     assert result["toml_created"] is True
     assert result["load"] == install_module.load_line(prefix)

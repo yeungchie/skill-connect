@@ -129,6 +129,9 @@ def make_client(
         raise SkillConnectError(
             f"profile {name!r} 'headless_command' must contain the '{{script}}' placeholder"
         )
+    headless_gui_command = _optional_string(raw_profile, name, "headless_gui_command")
+    if headless_gui_command == "":
+        raise SkillConnectError(f"profile {name!r} 'headless_gui_command' must not be empty")
 
     inline = _optional_integer(raw_profile, name, "inline")
     chunk = _optional_integer(raw_profile, name, "chunk")
@@ -140,6 +143,7 @@ def make_client(
         if isinstance(client, Client):
             client._profile_name = name
             client._headless_command = headless_command
+            client._headless_gui_command = headless_gui_command
         return client
 
     # ssh_alias 已移除，旧配置给出明确迁移提示。
@@ -190,6 +194,7 @@ def make_client(
     if isinstance(client, Client):
         client._profile_name = name
         client._headless_command = headless_command
+        client._headless_gui_command = headless_gui_command
     return client
 
 

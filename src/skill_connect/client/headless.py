@@ -23,7 +23,9 @@ from .._internal.runtime import normalize_code
 from ..errors import ClientClosed, SkillConnectError, SkillTimeout, TransportError
 from ..server import config as server_config
 from ..server.config import (
+    DEFAULT_GUI_SCREEN,
     ENV_CODE,
+    ENV_GUI_COMMAND,
     ENV_LABEL,
     ENV_LOG_CODE,
     ENV_LOG_DIR,
@@ -31,7 +33,10 @@ from ..server.config import (
     ENV_LOG_MAX_BYTES,
     ENV_PREFIX,
     ENV_RUNTIME,
+    ENV_SCRIPT_NAME,
+    HEADLESS_GUI_SCRIPT_NAME,
     HEADLESS_SCRIPT_NAME,
+    VIRTUAL_GUI_LAUNCHER_NAME,
 )
 from .instance import _validate_timeout as _validate_instance_timeout
 
@@ -47,6 +52,14 @@ _POLL_INTERVAL = 0.1
 _LIVENESS_INTERVAL = 1.0
 _LOG_TAIL_LIMIT = 8192
 
+
+@dataclass(frozen=True)
+class _GuiLaunchOptions:
+    screen: str
+    window_manager: str | None
+    display: int | None
+
+
 _REMOTE_LAUNCH_SCRIPT = r"""
 import os, shlex, shutil, subprocess, sys, tempfile
 
@@ -60,10 +73,13 @@ extra_env = json.loads(sys.argv[2])
 cwd = sys.argv[3] or None
 server_home = sys.argv[4] or os.environ.get("SKILL_CONNECT_TEST_SERVER_HOME") or ""
 server_runtime = sys.argv[5] if len(sys.argv) > 5 else ""
+script_name = extra_env.get("SKILL_CONNECT_HEADLESS_SCRIPT_NAME") or "headless.il"
+if os.path.basename(script_name) != script_name:
+    raise SystemExit("invalid headless script name: %s" % script_name)
 if server_home:
-    script_path = os.path.join(server_home, "server", "skill", "headless.il")
+    script_path = os.path.join(server_home, "server", "skill", script_name)
 else:
-    script_path = os.path.expanduser("~/.skill-connect/server/skill/headless.il")
+    script_path = os.path.expanduser("~/.skill-connect/server/skill/" + script_name)
 if not os.path.isfile(script_path):
     raise SystemExit(
         "headless script not found: %s (re-run skill-connect-server install)" % script_path
@@ -416,6 +432,20 @@ def _resolve_command(client: Client, command: str | None) -> str:
     return chosen
 
 
+def _resolve_gui_command(client: Client, command: str | None) -> str:
+    chosen = command if command is not None else client._headless_gui_command
+    if chosen is None:
+        raise SkillConnectError(
+            "no headless GUI command configured; pass command=... or set profile "
+            "'headless_gui_command'"
+        )
+    chosen = _optional_str(chosen, "command")
+    assert chosen is not None
+    if not chosen:
+        raise ValueError("headless GUI command must not be empty")
+    return chosen
+
+
 def _validate_code(value: str) -> str:
     if not isinstance(value, str):
         raise TypeError("code must be a string or None")
@@ -459,6 +489,35 @@ def _validate_log_code(value: bool | None) -> bool | None:
     return value
 
 
+def _validate_screen(value: Any) -> str:
+    if not isinstance(value, str):
+        raise TypeError("screen must be a string")
+    from ..server.virtual_gui import parse_screen
+
+    return parse_screen(value)
+
+
+def _validate_window_manager(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError("window_manager must be a string or None")
+    normalized = value.strip()
+    if not normalized:
+        raise ValueError("window_manager must not be empty")
+    return normalized
+
+
+def _validate_display(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError("display must be a non-negative integer or None")
+    if value < 0:
+        raise ValueError("display must be a non-negative integer")
+    return value
+
+
 def _build_environment(
     code: str,
     *,
@@ -486,8 +545,38 @@ def _build_environment(
     return values
 
 
-def _local_script_path() -> Path:
-    return (server_config.home() / "server" / "skill" / HEADLESS_SCRIPT_NAME).resolve()
+def _local_script_path(script_name: str = HEADLESS_SCRIPT_NAME) -> Path:
+    return (server_config.home() / "server" / "skill" / script_name).resolve()
+
+
+def _local_virtual_gui_path() -> Path:
+    return (server_config.home() / "server" / VIRTUAL_GUI_LAUNCHER_NAME).resolve()
+
+
+def _gui_launcher_template(client: Client, options: _GuiLaunchOptions) -> str:
+    if client.is_local:
+        wrapper = _local_virtual_gui_path()
+        if not wrapper.is_file():
+            raise SkillConnectError(
+                f"virtual GUI launcher not found: {wrapper}; run skill-connect-server install"
+            )
+        command = shlex.quote(str(wrapper))
+    else:
+        home = client._server_home
+        if home is not None:
+            command = shlex.quote(posixpath.join(home, "server", VIRTUAL_GUI_LAUNCHER_NAME))
+        else:
+            command = (
+                '"${SKILL_CONNECT_TEST_SERVER_HOME:-$HOME/.skill-connect}/server/'
+                f'{VIRTUAL_GUI_LAUNCHER_NAME}"'
+            )
+    parts = [command, "--screen", shlex.quote(options.screen)]
+    if options.display is not None:
+        parts.extend(["--display", str(options.display)])
+    if options.window_manager is not None:
+        parts.extend(["--window-manager", shlex.quote(options.window_manager)])
+    parts.extend(["--script", "{script}"])
+    return " ".join(parts)
 
 
 def _local_runtime(client: Client, runtime: str | None) -> str:
@@ -728,8 +817,15 @@ def _start_headless_locked(
     cwd: str | os.PathLike[str] | None,
     startup_timeout: float,
     timeout: float | None,
+    gui: _GuiLaunchOptions | None = None,
 ) -> Instance:
-    template = _resolve_command(client, command)
+    extra_env: dict[str, str] = {}
+    if gui is not None:
+        extra_env[ENV_GUI_COMMAND] = _resolve_gui_command(client, command)
+        extra_env[ENV_SCRIPT_NAME] = HEADLESS_GUI_SCRIPT_NAME
+        template = _gui_launcher_template(client, gui)
+    else:
+        template = _resolve_command(client, command)
     label_value = _optional_str(label, "label")
     if label_value == "":
         label_value = None
@@ -770,9 +866,11 @@ def _start_headless_locked(
         log_max_bytes=log_max_value,
         log_code=log_code_value,
     )
+    env_vars.update(extra_env)
     deadline = time.monotonic() + startup_timeout
     if client.is_local:
-        launch: Any = _launch_local(template, _local_script_path(), env_vars, cwd_value)
+        script_name = HEADLESS_GUI_SCRIPT_NAME if gui is not None else HEADLESS_SCRIPT_NAME
+        launch: Any = _launch_local(template, _local_script_path(script_name), env_vars, cwd_value)
     else:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -831,6 +929,59 @@ def start_headless(
             cwd=cwd,
             startup_timeout=startup_value,
             timeout=instance_timeout,
+        )
+
+
+def start_headless_gui(
+    client: Client,
+    command: str | None = None,
+    *,
+    code: str | None = None,
+    label: str | None = None,
+    runtime: str | os.PathLike[str] | None = None,
+    log_dir: str | os.PathLike[str] | None = None,
+    log_level: str | None = None,
+    log_max_bytes: int | None = None,
+    log_code: bool | None = None,
+    cwd: str | os.PathLike[str] | None = None,
+    screen: str = DEFAULT_GUI_SCREEN,
+    window_manager: str | None = None,
+    display: int | None = None,
+    startup_timeout: float = 60.0,
+    timeout: float | None = None,
+) -> Instance:
+    startup_value = _validate_startup_timeout(startup_timeout)
+    instance_timeout = _validate_instance_timeout(timeout)
+    screen_value = _validate_screen(screen)
+    window_manager_value = _validate_window_manager(window_manager)
+    display_value = _validate_display(display)
+    with client._headless_lock:
+        if client._closed:
+            raise ClientClosed("client is closed")
+        if client.is_local:
+            launcher = _local_virtual_gui_path()
+            if not launcher.is_file():
+                raise SkillConnectError(
+                    f"virtual GUI launcher not found: {launcher}; run skill-connect-server install"
+                )
+        return _start_headless_locked(
+            client,
+            command,
+            code=code,
+            label=label,
+            runtime=runtime,
+            log_dir=log_dir,
+            log_level=log_level,
+            log_max_bytes=log_max_bytes,
+            log_code=log_code,
+            cwd=cwd,
+            startup_timeout=startup_value,
+            timeout=instance_timeout,
+            gui=_GuiLaunchOptions(
+                screen=screen_value,
+                window_manager=window_manager_value,
+                display=display_value,
+            ),
         )
 
 

@@ -236,6 +236,7 @@ with Client.host("eda-01", user="virtuoso-user") as client:
 ```
 
 - `Client.open()` / `Client.run()` 不经过 CIW 队列；`Instance.open()` 的相对路径会查询一次 Virtuoso 当前工作目录。
+- 需要真实 GUI 窗口时，把 `client.headless(...)` 换成 `client.headless_gui("virtuoso", screen="1600x1000x24", window_manager=None)`；`window_manager` 可选，服务器只有安装相应命令（如 `metacity`）时才填写。它会为 GUI 会话生成隔离的启动入口并把工作目录恢复到 `cwd`；返回的 `Instance` 配合 `client.x11(code=...)` 截图和点击。
 
 ## X11 侧路
 

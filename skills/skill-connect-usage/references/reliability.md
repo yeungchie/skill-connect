@@ -84,6 +84,12 @@ for _ in range(10):
 - 返回普通 `Instance`；退出 `with` 自动 `inst.exit()`；`Client.close()` 也会清理自己启动且尚未退出的无头进程。启动失败保留日志，正常退出后清理日志。
 - `cwd` 指定启动进程的工作目录；`code` 省略时客户端生成 8 位 code；`label`、`runtime`、`log_dir`、`log_level`、`log_max_bytes`、`log_code` 透传启动参数。
 
+## 虚拟 GUI 实例
+
+- `client.headless_gui(command=None, ..., screen="1280x800x24", window_manager=None, display=None, startup_timeout=60.0, timeout=None)` 在隔离的 `Xvfb` 显示上启动 GUI CIW；返回普通 `Instance`，退出、日志、`code`/`label` 等参数与 `headless()` 一致，`command` 省略时取 profile 的 `headless_gui_command`（不是 `headless_command`）。
+- 只有显式调用时才会查找 `Xvfb` 并在缺少时报错；`xvfb-run` 和任何窗口管理器都不是硬依赖。`window_manager=None`（默认）不启动 WM；显式传入命令时命令不存在会让本次调用失败并带日志，缺失 WM 不会影响其他功能。
+- 服务端启动器自动分配显示编号（或用显式 `display`），启动 `Xvfb`、可选 WM 后执行 `command`；GUI Virtuoso 从隔离临时 `.cdsinit` 加载 `headless_gui.il`，先恢复 `cwd` 再启动 Agent，Agent 继承 CIW 的 `DISPLAY`。退出、启动失败或超时按 CIW → 可选 WM → `Xvfb` 清理，并保留失败日志。
+
 ## 服务端命令与文件
 
 - `Client.run()` 不经过 Agent/CIW 队列；远程模式复用现有 SSH/Bridge，在服务端独立子进程与独立进程组执行。每次调用不保留状态（`cd`、环境变量不会跨调用保留）。

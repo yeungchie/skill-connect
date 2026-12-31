@@ -118,6 +118,8 @@ key = "~/.ssh/id_ed25519"
 - `server_alive_interval` / `server_alive_count_max` 控制 SSH 探活，默认 15 秒 × 8 次，
   `server_alive_interval = 0` 关闭；
 - `headless_command` 可选，为 `client.headless()` 提供默认启动模板，必须包含 `{script}`；
+- `headless_gui_command` 可选，为 `client.headless_gui()` 提供默认 GUI 启动命令模板（例如
+  `virtuoso`），不要求包含 `{script}`；
 - 其余 OpenSSH 选项用 `ssh_options` 透传，例如
   `ssh_options = ["-o", "ProxyJump=jump.example"]`。
 
@@ -546,6 +548,58 @@ headless_command = "dbAccess -load {script}"
   启动失败抛 `SkillConnectError`，错误包含 stdout/stderr 日志路径和尾部。启动失败保留日志，
   正常退出后清理日志。
 - `timeout` 设置返回的 `Instance` 默认执行超时（默认不限制），与 `startup_timeout` 独立。
+
+## 虚拟 GUI 启动（可选）
+
+需要真实 GUI 窗口、截图或点击时，可用 `client.headless_gui()` 在服务端的隔离
+`Xvfb` 显示上启动 GUI CIW。它与无头模式一样返回普通 `Instance`，但只有显式调用
+才会查找 `Xvfb`；普通无头模式、连接和 X11 旁路不依赖虚拟显示组件。
+
+```python
+with Client.host("eda-01", user="virtuoso-user") as client:
+    with client.headless_gui(
+        "virtuoso",
+        screen="1600x1000x24",
+        # 可选；服务器没有该 WM 时省略，默认不启动窗口管理器
+        window_manager="metacity --sm-disable",
+    ) as inst:
+        with client.x11(code=inst.code) as x11:
+            shot = x11.screenshot()
+            print(shot.width, shot.height)
+```
+
+- 服务端只需在显式使用此功能时有 `Xvfb`；`xvfb-run` 和 `metacity` 都不是必需依赖。
+  `window_manager` 省略时没有窗口管理器（无标题栏/边框，部分模态属性可能不完整）；
+  只有显式指定且命令不可用时才让本次调用失败。
+- `command` 是 GUI CIW 的启动命令模板（通常为 `virtuoso` 或包含环境加载的完整命令）；
+  省略时取 profile 的 `headless_gui_command`，不会误用无头模式的 `headless_command`。
+  `{script}` 在该模式下可选且通常无需提供（启动脚本已由隔离的 `.cdsinit` 自动加载）；
+  若出现仍会替换为服务端生成的 `headless_gui.il` 路径。
+- 服务端安装会生成 `~/.skill-connect/server/run-virtual-gui.sh` 与
+  `~/.skill-connect/server/skill/headless_gui.il`，升级后需重新运行
+  `skill-connect-server install`。
+- GUI Virtuoso 通过隔离的临时 `.cdsinit` 注入启动入口，因此命令模板在临时初始化目录中
+  执行，启动脚本会先把 Virtuoso 工作目录恢复到调用方的 `cwd`；原项目目录中的 `.cdsinit`
+  不参与该启动流程。命令模板中不要依赖相对路径，路径参数请使用绝对路径或通过 `cwd=` 指定。
+- `screen` 默认 `1280x800x24`；`window_manager` 接受普通命令行字符串；`display` 可指定
+  固定显示编号，默认自动选择空闲编号。
+- 返回的 `Instance` 由 Client/启动器托管：正常退出、超时或失败都会按
+  CIW → 可选 WM → Xvfb 清理本次进程；失败信息包含日志路径和尾部。Agent 作为 CIW
+  子进程继承 `DISPLAY`，因此 `client.x11(code=...)` 可直接截图与操作窗口。
+- 返回时 Agent 已就绪并可执行请求；GUI 窗口可能稍后才完成映射，首次截图或点击前可先用
+  `x11.diagnose()` 确认目标窗口已出现。
+- `skill-connect-server status` 会报告 `python-xlib`、`DISPLAY`/`XAUTHORITY`、`Xvfb`、
+  `xvfb-run`、可用窗口管理器及当前 X11 配置；缺失组件只影响显式虚拟 GUI 调用。
+
+若希望在 profile 中固定默认 GUI 启动命令：
+
+```toml
+[profiles.lab]
+transport = "ssh"
+host = "eda-01"
+user = "virtuoso-user"
+headless_gui_command = "virtuoso"
+```
 
 ## 实例失联
 

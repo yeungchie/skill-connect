@@ -227,6 +227,7 @@ class E2EConfig:
     skill_oo_load: str
     server_python: Optional[str]
     ciw_command: str
+    gui_command: str
     doc_namespace: str
     doc_function: Optional[str]
     start_timeout: float
@@ -370,6 +371,7 @@ def load_config(
         skill_oo_load=skill_oo_load,
         server_python=_read_setting(values, "SKILL_CONNECT_E2E_SERVER_PYTHON"),
         ciw_command=ciw_command,
+        gui_command=_read_setting(values, "SKILL_CONNECT_E2E_GUI_COMMAND") or "",
         doc_namespace=doc_namespace,
         doc_function=_read_setting(values, "SKILL_CONNECT_E2E_DOC_FUNCTION"),
         start_timeout=_float_setting(values, "SKILL_CONNECT_E2E_START_TIMEOUT", 60.0),

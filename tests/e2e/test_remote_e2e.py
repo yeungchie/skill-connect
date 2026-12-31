@@ -299,6 +299,38 @@ def test_remote_headless_start_timeout_terminates_process_group(
         assert not e2e_harness.pid_alive(pid)
 
 
+def test_remote_headless_gui_starts_x11_and_cleans_up(
+    e2e_config: E2EConfig,
+    e2e_harness: Harness,
+    remote_client: Client,
+):
+    if not e2e_config.gui_command:
+        pytest.skip("SKILL_CONNECT_E2E_GUI_COMMAND is not configured")
+    code = _unique_code("VG")
+    label = "virtual-gui-" + code.lower()
+    with remote_client.headless_gui(
+        e2e_config.gui_command,
+        code=code,
+        label=label,
+        runtime=e2e_harness.runtime,
+        log_dir=e2e_harness.logs,
+        startup_timeout=e2e_config.start_timeout,
+        timeout=e2e_config.request_timeout,
+    ) as instance:
+        assert instance.code == code
+        result = instance.exec("1 + 2", timeout=e2e_config.request_timeout)
+        assert result.ok and result.value == 3
+        with remote_client.x11(code=code) as x11:
+            diagnosis = x11.diagnose(timeout=e2e_config.request_timeout)
+            assert diagnosis.ciw_alive is True
+            if diagnosis.x11_state != "ok":
+                pytest.skip("server X11 side channel is unavailable: " + str(diagnosis.x11_error))
+            assert diagnosis.display
+            shot = x11.screenshot(scope="window", timeout=e2e_config.request_timeout)
+            assert shot.width > 0 and shot.height > 0
+    assert _session_for(remote_client, code) is None
+
+
 def test_remote_instance_exit_after_external_stop(
     e2e_config: E2EConfig,
     e2e_harness: Harness,
