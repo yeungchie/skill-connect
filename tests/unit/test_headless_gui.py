@@ -161,6 +161,7 @@ def test_headless_gui_validates_display_and_input_options(
             ({"screen": "1600x1000"}, ValueError),
             ({"screen": "0x100x24"}, ValueError),
             ({"screen": "1600x1000x12"}, ValueError),
+            ({"screen": "1600x1000x16"}, ValueError),
             ({"window_manager": 123}, TypeError),
             ({"window_manager": ""}, ValueError),
             ({"window_manager": "   "}, ValueError),
@@ -202,6 +203,8 @@ def test_headless_gui_requires_configured_or_explicit_command(
             client.headless_gui()
         with pytest.raises(ValueError, match="must not be empty"):
             client.headless_gui("")
+        with pytest.raises(ValueError, match="must not be empty"):
+            client.headless_gui("   ")
     finally:
         client.close()
 
@@ -216,6 +219,23 @@ profile = "local"
 [profiles.local]
 transport = "local"
 headless_gui_command = ""
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(SkillConnectError, match="headless_gui_command"):
+        Client.from_config(config)
+
+
+def test_config_rejects_blank_headless_gui_command(tmp_path: Path) -> None:
+    config = tmp_path / "skill-connect.toml"
+    config.write_text(
+        """
+[current]
+profile = "local"
+
+[profiles.local]
+transport = "local"
+headless_gui_command = "   "
 """,
         encoding="utf-8",
     )

@@ -102,7 +102,7 @@ client.close() -> None
 ### `Client.headless_gui()`
 
 - 在服务端隔离的 `Xvfb` 显示上启动 GUI Virtuoso/CIW 并返回普通 `Instance`；`command` 是 GUI 启动命令模板（通常为 `virtuoso`），省略时取 profile 的 `headless_gui_command`，不会误用无头模式的 `headless_command`。启动脚本已由隔离的 `.cdsinit` 自动加载，`{script}` 通常无需提供；出现时仍替换为 `headless_gui.il` 路径。它复用 `headless()` 的 `code`/`label`/`runtime`/`cwd`/日志、`startup_timeout` 与 `timeout` 语义。
-- `screen` 为 `WIDTHxHEIGHTxDEPTH`（默认 `1280x800x24`）；`window_manager` 为可选命令行字符串，默认 `None` 不启动 WM；`display` 为可选非负整数显示编号，默认自动分配空闲显示。
+- `screen` 为 `WIDTHxHEIGHTxDEPTH`（默认 `1280x800x24`，色深目前仅支持 24）；`window_manager` 为可选命令行字符串，默认 `None` 不启动 WM；`display` 为可选非负整数显示编号，默认自动分配空闲显示。
 - 只有显式调用时才检查 `Xvfb`；`Xvfb` 缺失只让本次调用失败并报告日志，不影响普通连接、无头模式或已有 X11 会话语义。`window_manager` 省略时不需要任何 WM；显式指定但命令不存在时只让本次调用失败。
 - 启动、超时、异常与退出均清理本次创建的 CIW、可选 WM 和 `Xvfb`；Agent 作为 CIW 子进程继承 `DISPLAY`，可配合 `client.x11(code=...)` 使用。
 - GUI Virtuoso 通过临时 `.cdsinit` 注入启动入口，命令模板在临时初始化目录中执行，启动脚本会把 Virtuoso 工作目录恢复到 `cwd`；原项目目录的 `.cdsinit` 不加载，命令模板不要依赖相对路径。

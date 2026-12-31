@@ -28,7 +28,7 @@ _DISPLAY_STOP = 1000
 _READY_TIMEOUT = 10.0
 _WM_GRACE = 0.3
 _STOP_GRACE = 2.0
-_SCREEN_DEPTHS = (8, 15, 16, 24, 30)
+_SCREEN_DEPTHS = (24,)
 
 
 class LauncherError(RuntimeError):
@@ -54,12 +54,12 @@ def parse_screen(value: Any) -> str:
     if width <= 0 or height <= 0 or width > 16384 or height > 16384:
         raise ValueError("screen width and height must be between 1 and 16384")
     if depth not in _SCREEN_DEPTHS:
-        raise ValueError("screen depth must be one of: 8, 15, 16, 24, 30")
+        raise ValueError("screen depth must be 24")
     return f"{width}x{height}x{depth}"
 
 
 def render_ciw_command(template: Any, script_path: str | os.PathLike[str]) -> str:
-    if not isinstance(template, str) or not template:
+    if not isinstance(template, str) or not template.strip():
         raise ValueError("virtual GUI command template must not be empty")
     return template.replace("{script}", shlex.quote(os.fspath(script_path)))
 

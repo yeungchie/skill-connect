@@ -130,7 +130,7 @@ def make_client(
             f"profile {name!r} 'headless_command' must contain the '{{script}}' placeholder"
         )
     headless_gui_command = _optional_string(raw_profile, name, "headless_gui_command")
-    if headless_gui_command == "":
+    if headless_gui_command is not None and not headless_gui_command.strip():
         raise SkillConnectError(f"profile {name!r} 'headless_gui_command' must not be empty")
 
     inline = _optional_integer(raw_profile, name, "inline")

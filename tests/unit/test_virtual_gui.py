@@ -45,8 +45,8 @@ class _FakeProcess:
 
 def test_parse_screen_normalizes_and_rejects_invalid_values() -> None:
     assert virtual_gui.parse_screen("1600x1000x24") == "1600x1000x24"
-    assert virtual_gui.parse_screen(" 800X600X16 ") == "800x600x16"
-    invalid = ("", "1600x1000", "0x100x24", "100x0x24", "100x100x12", "abc")
+    assert virtual_gui.parse_screen(" 800X600X24 ") == "800x600x24"
+    invalid = ("", "1600x1000", "0x100x24", "100x0x24", "100x100x12", "800x600x16", "abc")
     for value in invalid:
         with pytest.raises(ValueError, match="screen"):
             virtual_gui.parse_screen(value)
@@ -61,6 +61,8 @@ def test_render_ciw_command_quotes_script_path() -> None:
     assert virtual_gui.render_ciw_command("virtuoso", "/tmp/headless_gui.il") == "virtuoso"
     with pytest.raises(ValueError, match="command template"):
         virtual_gui.render_ciw_command("", "/tmp/headless_gui.il")
+    with pytest.raises(ValueError, match="command template"):
+        virtual_gui.render_ciw_command("   ", "/tmp/headless_gui.il")
 
 
 def test_find_free_display_skips_used_displays(

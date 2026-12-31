@@ -86,7 +86,7 @@ for _ in range(10):
 
 ## 虚拟 GUI 实例
 
-- `client.headless_gui(command=None, ..., screen="1280x800x24", window_manager=None, display=None, startup_timeout=60.0, timeout=None)` 在隔离的 `Xvfb` 显示上启动 GUI CIW；返回普通 `Instance`，退出、日志、`code`/`label` 等参数与 `headless()` 一致，`command` 省略时取 profile 的 `headless_gui_command`（不是 `headless_command`）。
+- `client.headless_gui(command=None, ..., screen="1280x800x24", window_manager=None, display=None, startup_timeout=60.0, timeout=None)` 在隔离的 `Xvfb` 显示上启动 GUI CIW（`screen` 色深目前仅支持 24）；返回普通 `Instance`，退出、日志、`code`/`label` 等参数与 `headless()` 一致，`command` 省略时取 profile 的 `headless_gui_command`（不是 `headless_command`）。
 - 只有显式调用时才会查找 `Xvfb` 并在缺少时报错；`xvfb-run` 和任何窗口管理器都不是硬依赖。`window_manager=None`（默认）不启动 WM；显式传入命令时命令不存在会让本次调用失败并带日志，缺失 WM 不会影响其他功能。
 - 服务端启动器自动分配显示编号（或用显式 `display`），启动 `Xvfb`、可选 WM 后执行 `command`；GUI Virtuoso 从隔离临时 `.cdsinit` 加载 `headless_gui.il`，先恢复 `cwd` 再启动 Agent，Agent 继承 CIW 的 `DISPLAY`。退出、启动失败或超时按 CIW → 可选 WM → `Xvfb` 清理，并保留失败日志。
 

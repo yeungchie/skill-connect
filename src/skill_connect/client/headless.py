@@ -441,7 +441,7 @@ def _resolve_gui_command(client: Client, command: str | None) -> str:
         )
     chosen = _optional_str(chosen, "command")
     assert chosen is not None
-    if not chosen:
+    if not chosen.strip():
         raise ValueError("headless GUI command must not be empty")
     return chosen
 

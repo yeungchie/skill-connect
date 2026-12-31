@@ -582,8 +582,8 @@ with Client.host("eda-01", user="virtuoso-user") as client:
   执行，启动脚本会先把 Virtuoso 工作目录恢复到调用方的 `cwd`；原项目目录中的 `.cdsinit`
   不参与该启动流程。命令模板不要带 `-nograph`/`-nocdsinit`，不要自行 `cd` 或依赖相对路径；
   路径参数请使用绝对路径或通过 `cwd=` 指定。
-- `screen` 默认 `1280x800x24`；`window_manager` 接受普通命令行字符串；`display` 可指定
-  固定显示编号，默认自动选择空闲编号。
+- `screen` 默认 `1280x800x24`（色深目前仅支持 24）；`window_manager` 接受普通命令行字符串；
+  `display` 可指定固定显示编号，默认自动选择空闲编号。
 - 返回的 `Instance` 由 Client/启动器托管：正常退出、超时或失败都会按
   CIW → 可选 WM → Xvfb 清理本次进程；失败信息包含日志路径和尾部。Agent 作为 CIW
   子进程继承 `DISPLAY`，因此 `client.x11(code=...)` 可直接截图与操作窗口。
