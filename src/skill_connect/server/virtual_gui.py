@@ -92,6 +92,35 @@ def _display_in_use(number: int) -> bool:
     return os.path.exists(socket_path) or os.path.exists(lock_path)
 
 
+@contextlib.contextmanager
+def _display_allocation_lock() -> Any:
+    """Serialize auto display selection and Xvfb startup across launchers."""
+
+    try:
+        import fcntl
+    except ImportError:
+        yield
+        return
+    lock_path = os.path.join(tempfile.gettempdir(), ".skill-connect-virtual-gui.lock")
+    fd = None
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDONLY, 0o666)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError:
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        yield
+        return
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
 def find_free_display(
     start: int = _DISPLAY_START,
     stop: int = _DISPLAY_STOP,
@@ -207,35 +236,41 @@ def run_session(
     wm_argv = (
         _resolve_window_manager(window_manager, base_env) if window_manager is not None else None
     )
-    if display is None:
-        chosen = find_free_display()
-    else:
-        if isinstance(display, bool) or not isinstance(display, int) or display < 0:
-            raise LauncherError("display must be a non-negative integer")
-        if _display_in_use(display):
-            raise LauncherError(f"X display :{display} is already in use")
-        chosen = display
 
     init_dir = _create_init_directory(script_path)
     xvfb_proc = None
     wm_proc = None
     child = None
     try:
-        xvfb_proc = subprocess.Popen(
-            [
-                xvfb,
-                f":{chosen}",
-                "-screen",
-                "0",
-                normalized_screen,
-                "-nolisten",
-                "tcp",
-                "-ac",
-            ],
-            stdin=subprocess.DEVNULL,
-            env=base_env,
-        )
-        _wait_for_display(chosen, xvfb_proc, ready_timeout)
+        with _display_allocation_lock():
+            if display is None:
+                chosen = find_free_display()
+            else:
+                if isinstance(display, bool) or not isinstance(display, int) or display < 0:
+                    raise LauncherError("display must be a non-negative integer")
+                if _display_in_use(display):
+                    raise LauncherError(f"X display :{display} is already in use")
+                chosen = display
+            xvfb_proc = subprocess.Popen(
+                [
+                    xvfb,
+                    f":{chosen}",
+                    "-screen",
+                    "0",
+                    normalized_screen,
+                    "-nolisten",
+                    "tcp",
+                    "-ac",
+                ],
+                stdin=subprocess.DEVNULL,
+                env=base_env,
+            )
+            try:
+                _wait_for_display(chosen, xvfb_proc, ready_timeout)
+            except BaseException:
+                _stop_process(xvfb_proc, grace=stop_grace)
+                xvfb_proc = None
+                raise
         env = _build_display_env(base_env, chosen)
         if wm_argv is not None:
             wm_proc = subprocess.Popen(wm_argv, stdin=subprocess.DEVNULL, env=env)
