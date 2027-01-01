@@ -18,6 +18,17 @@ from skill_connect.errors import (
     X11Timeout,
 )
 
+_ACTION_KINDS = {
+    protocol.X11_CLICK,
+    protocol.X11_KEY,
+    protocol.X11_CLOSE_WINDOW,
+    protocol.X11_TYPE_TEXT,
+    protocol.X11_SCROLL,
+    protocol.X11_DRAG,
+    protocol.X11_HOVER,
+    protocol.X11_ACTIVATE_WINDOW,
+}
+
 
 class SidebandTransport:
     """Fake Agent transport with a blocking EXEC and a JSON sideband reply."""
@@ -39,6 +50,7 @@ class SidebandTransport:
         self.diagnose_error = diagnose_error
         self.silent_diagnose = silent_diagnose
         self.diagnose_value = diagnose_value
+        self.diagnose_values: list[dict[str, Any]] = []
         self.keymap_value: Any = ["Escape", "Tab", "Return"]
         self.screenshot_fault = screenshot_fault
         self.action_frames: list[dict[str, Any]] = []
@@ -117,20 +129,23 @@ class SidebandTransport:
                     }
                 )
                 return
-            value = self.diagnose_value or {
-                "agent_alive": True,
-                "ciw_alive": True,
-                "queue_depth": 1,
-                "running_request": "r_blocked",
-                "x11_state": "ok",
-                "x11_error": None,
-                "display": ":0.0",
-                "windows": [],
-                "active_window_id": 0x2E00008,
-                "focused_window_id": 0x2E00008,
-                "hint": "suspected_modal_dialog",
-                "observed_at": 1234.5,
-            }
+            if self.diagnose_values:
+                value = self.diagnose_values.pop(0)
+            else:
+                value = self.diagnose_value or {
+                    "agent_alive": True,
+                    "ciw_alive": True,
+                    "queue_depth": 1,
+                    "running_request": "r_blocked",
+                    "x11_state": "ok",
+                    "x11_error": None,
+                    "display": ":0.0",
+                    "windows": [],
+                    "active_window_id": 0x2E00008,
+                    "focused_window_id": 0x2E00008,
+                    "hint": "suspected_modal_dialog",
+                    "observed_at": 1234.5,
+                }
             self.replies.deliver(
                 {
                     "type": protocol.RES_DATA,
@@ -202,7 +217,7 @@ class SidebandTransport:
                 }
             )
             return
-        if kind in {protocol.X11_CLICK, protocol.X11_KEY, protocol.X11_CLOSE_WINDOW}:
+        if kind in _ACTION_KINDS:
             self.action_frames.append(message)
             self.replies.deliver(
                 {
@@ -448,19 +463,113 @@ def test_wait_modal_returns_none_on_timeout() -> None:
         client.close()
 
 
+def _empty_diagnosis_value() -> dict[str, Any]:
+    value = _modal_diagnosis_value()
+    value["windows"] = []
+    value["active_window_id"] = None
+    value["focused_window_id"] = None
+    return value
+
+
+def test_wait_helpers_poll_until_window_appears_changes_and_closes() -> None:
+    modal = _modal_diagnosis_value()
+    empty = _empty_diagnosis_value()
+    transport = SidebandTransport()
+    transport.diagnose_values = [empty, modal, modal, empty, empty, modal]
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        window = x11.wait_window(
+            title="q",
+            wm_class="virtuoso",
+            timeout=1.0,
+            interval=0.001,
+        )
+        assert window is not None
+        assert window.window_id == 0x2E001D3
+        assert window.focused is True
+        assert x11.wait_window_closed(window, timeout=1.0, interval=0.001) is True
+        diagnosis = x11.wait_until(
+            lambda item: bool(item.windows),
+            timeout=1.0,
+            interval=0.001,
+        )
+        assert diagnosis is not None
+        assert diagnosis.windows[0].fingerprint == "win-fp"
+        kinds = [frame["type"] for frame in transport.sent]
+        assert kinds.count(protocol.X11_DIAGNOSE) == 6
+    finally:
+        client.close()
+
+
+def test_wait_helpers_return_none_or_false_on_timeout() -> None:
+    transport = SidebandTransport(diagnose_value=_modal_diagnosis_value())
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        assert x11.wait_window(title="missing", timeout=0.05, interval=0.001) is None
+        assert x11.wait_window_closed(0x2E001D3, timeout=0.05, interval=0.001) is False
+        assert x11.wait_window_closed(title="q", timeout=0.05, interval=0.001) is False
+        assert x11.wait_until(lambda item: False, timeout=0.05, interval=0.001) is None
+        diagnoses = [frame for frame in transport.sent if frame["type"] == protocol.X11_DIAGNOSE]
+        assert len(diagnoses) >= 4
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize(
+    ("call", "error_type"),
+    [
+        (lambda x11: x11.wait_until(1), TypeError),
+        (lambda x11: x11.wait_until(lambda item: True, timeout=0), ValueError),
+        (lambda x11: x11.wait_until(lambda item: True, interval=0), ValueError),
+        (lambda x11: x11.wait_until(lambda item: True, interval=float("nan")), ValueError),
+        (lambda x11: x11.wait_window(), ValueError),
+        (lambda x11: x11.wait_window(title=""), ValueError),
+        (lambda x11: x11.wait_window(title=1), TypeError),
+        (lambda x11: x11.wait_window(wm_class=""), ValueError),
+        (lambda x11: x11.wait_window(predicate=1), TypeError),
+        (lambda x11: x11.wait_window_closed(), ValueError),
+        (lambda x11: x11.wait_window_closed(True), TypeError),
+        (lambda x11: x11.wait_window_closed(0), ValueError),
+        (
+            lambda x11: x11.wait_window_closed(0x2E001D3, title="q"),
+            ValueError,
+        ),
+        (lambda x11: x11.wait_window_closed(0x2E001D3, timeout=0), ValueError),
+    ],
+)
+def test_wait_helpers_validate_arguments_before_polling(
+    call: Any,
+    error_type: type[BaseException],
+) -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        with pytest.raises(error_type):
+            call(x11)
+        assert not any(frame["type"] == protocol.X11_DIAGNOSE for frame in transport.sent)
+    finally:
+        client.close()
+
+
 def test_screenshot_click_uses_screenshot_coordinates_and_fingerprint() -> None:
     transport = SidebandTransport()
     client = Client._for_transport(transport)
     try:
         x11 = client.x11("AAAA0001")
         shot = x11.screenshot(scope="window", timeout=2.0)
-        shot.click(x11, 10, 20, button="right", timeout=2.0)
+        shot.click(x11, 10, 20, button="right", clicks=2, interval=0.25, timeout=2.0)
         click = transport.action_frames[-1]
         assert click["type"] == protocol.X11_CLICK
         assert click["window_id"] == 0x2E001D3
         assert click["x"] == 450
         assert click["y"] == 821
         assert click["button"] == "right"
+        assert click["clicks"] == 2
+        assert click["interval"] == 0.25
+        assert click["modifiers"] == []
         assert click["expect_fingerprint"] == "abc123"
         assert click["timeout"] == 2.0
     finally:
@@ -971,6 +1080,273 @@ def test_x11_key_validates_arguments_before_sending(
         before = len(transport.sent)
         with pytest.raises(error_type):
             x11.key(**args)
+        assert len(transport.sent) == before
+    finally:
+        client.close()
+
+
+def test_x11_gesture_frames_include_gesture_fields() -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        x11.click(
+            0x2E001D3,
+            600,
+            840,
+            button="left",
+            clicks=2,
+            interval=0.2,
+            modifiers=("CTRL", "shift"),
+            expect_fingerprint="win-fp",
+            timeout=2.0,
+        )
+        x11.key(
+            0x2E001D3,
+            "Tab",
+            modifiers=["alt"],
+            expect_fingerprint="win-fp",
+            timeout=2.0,
+        )
+        x11.key_active("a", modifiers=["super"], timeout=2.0)
+        x11.type_text("A\n", interval=0.0, timeout=2.0)
+        x11.scroll(
+            0x2E001D3,
+            600,
+            840,
+            direction="up",
+            amount=2,
+            expect_fingerprint="win-fp",
+            timeout=2.0,
+        )
+        x11.drag(
+            0x2E001D3,
+            (600, 840),
+            (610, 850),
+            button="right",
+            steps=3,
+            duration=0.1,
+            expect_fingerprint="win-fp",
+            timeout=2.0,
+        )
+        x11.hover(
+            0x2E001D3,
+            600,
+            840,
+            duration=0.05,
+            expect_fingerprint="win-fp",
+            timeout=2.0,
+        )
+        x11.activate_window(0x2E001D3, timeout=2.0)
+
+        frames = transport.action_frames
+        assert [frame["type"] for frame in frames] == [
+            protocol.X11_CLICK,
+            protocol.X11_KEY,
+            protocol.X11_KEY,
+            protocol.X11_TYPE_TEXT,
+            protocol.X11_SCROLL,
+            protocol.X11_DRAG,
+            protocol.X11_HOVER,
+            protocol.X11_ACTIVATE_WINDOW,
+        ]
+        click = frames[0]
+        assert click["clicks"] == 2
+        assert click["interval"] == 0.2
+        assert click["modifiers"] == ["Control_L", "Shift_L"]
+        assert click["expect_fingerprint"] == "win-fp"
+        key = frames[1]
+        assert key["modifiers"] == ["Alt_L"]
+        active_key = frames[2]
+        assert active_key["key"] == "a"
+        assert active_key["modifiers"] == ["Super_L"]
+        assert "window_id" not in active_key
+        assert "expect_fingerprint" not in active_key
+        text = frames[3]
+        assert text["text"] == "A\n"
+        assert text["interval"] == 0.0
+        assert "window_id" not in text
+        scroll = frames[4]
+        assert scroll["direction"] == "up"
+        assert scroll["amount"] == 2
+        assert scroll["x"] == 600
+        assert scroll["y"] == 840
+        assert scroll["expect_fingerprint"] == "win-fp"
+        drag = frames[5]
+        assert drag["start"] == [600, 840]
+        assert drag["end"] == [610, 850]
+        assert drag["button"] == "right"
+        assert drag["steps"] == 3
+        assert drag["duration"] == 0.1
+        hover = frames[6]
+        assert hover["x"] == 600
+        assert hover["y"] == 840
+        assert hover["duration"] == 0.05
+        activate = frames[7]
+        assert activate["window_id"] == 0x2E001D3
+        assert "expect_fingerprint" not in activate
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error_type"),
+    [
+        ({"clicks": 0}, ValueError),
+        ({"clicks": True}, TypeError),
+        ({"interval": -0.1}, ValueError),
+        ({"interval": float("inf")}, ValueError),
+        ({"modifiers": "bogus"}, ValueError),
+        ({"modifiers": ["Caps_Lock"]}, ValueError),
+        ({"modifiers": [1]}, TypeError),
+        ({"modifiers": [""]}, ValueError),
+        ({"modifiers": 1}, TypeError),
+    ],
+)
+def test_x11_click_rejects_invalid_gesture_options(
+    kwargs: dict[str, Any],
+    error_type: type[BaseException],
+) -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        args: dict[str, Any] = {
+            "target": 0x2E001D3,
+            "x": 600,
+            "y": 840,
+            "expect_fingerprint": "win-fp",
+        }
+        args.update(kwargs)
+        before = len(transport.sent)
+        with pytest.raises(error_type):
+            x11.click(**args)
+        assert len(transport.sent) == before
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize(
+    ("call", "error_type"),
+    [
+        (
+            lambda x11: x11.key_active(
+                "",
+            ),
+            ValueError,
+        ),
+        (lambda x11: x11.key_active(1), TypeError),
+        (lambda x11: x11.key_active("a", modifiers="bogus"), ValueError),
+        (lambda x11: x11.key_active("a", modifiers="Num_Lock"), ValueError),
+        (lambda x11: x11.type_text(1), TypeError),
+        (lambda x11: x11.type_text("caf\u00e9"), ValueError),
+        (lambda x11: x11.type_text("x", interval=-1), ValueError),
+        (
+            lambda x11: x11.scroll(
+                0x2E001D3,
+                600,
+                840,
+                expect_fingerprint="win-fp",
+                direction="diagonal",
+            ),
+            ValueError,
+        ),
+        (
+            lambda x11: x11.scroll(
+                0x2E001D3,
+                600,
+                840,
+                expect_fingerprint="win-fp",
+                amount=0,
+            ),
+            ValueError,
+        ),
+        (
+            lambda x11: x11.scroll(
+                0x2E001D3,
+                600,
+                840,
+                expect_fingerprint="win-fp",
+                amount=True,
+            ),
+            TypeError,
+        ),
+        (
+            lambda x11: x11.drag(
+                0x2E001D3,
+                (600,),
+                (610, 850),
+                expect_fingerprint="win-fp",
+            ),
+            TypeError,
+        ),
+        (
+            lambda x11: x11.drag(
+                0x2E001D3,
+                (600, 840),
+                (-1, 850),
+                expect_fingerprint="win-fp",
+            ),
+            ValueError,
+        ),
+        (
+            lambda x11: x11.drag(
+                0x2E001D3,
+                (600, 840),
+                (610, 850),
+                expect_fingerprint="win-fp",
+                steps=0,
+            ),
+            ValueError,
+        ),
+        (
+            lambda x11: x11.drag(
+                0x2E001D3,
+                (600, 840),
+                (610, 850),
+                expect_fingerprint="win-fp",
+                duration=float("nan"),
+            ),
+            ValueError,
+        ),
+        (
+            lambda x11: x11.hover(
+                0x2E001D3,
+                600,
+                840,
+                expect_fingerprint="win-fp",
+                duration=-1,
+            ),
+            ValueError,
+        ),
+        (lambda x11: x11.activate_window(0), ValueError),
+        (lambda x11: x11.activate_window(True), TypeError),
+    ],
+)
+def test_x11_other_gestures_validate_arguments_before_sending(
+    call: Any,
+    error_type: type[BaseException],
+) -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        before = len(transport.sent)
+        with pytest.raises(error_type):
+            call(x11)
+        assert len(transport.sent) == before
+    finally:
+        client.close()
+
+
+def test_x11_activate_window_does_not_accept_fingerprint() -> None:
+    transport = SidebandTransport()
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        before = len(transport.sent)
+        with pytest.raises(TypeError):
+            x11.activate_window(0x2E001D3, expect_fingerprint="win-fp")
         assert len(transport.sent) == before
     finally:
         client.close()

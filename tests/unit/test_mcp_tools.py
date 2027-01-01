@@ -144,7 +144,13 @@ class ToolX11:
         )
 
     def key(
-        self, window_id: int, key: str, *, expect_fingerprint: str, timeout: float = 5.0
+        self,
+        window_id: int,
+        key: str,
+        *,
+        modifiers: list[str] | tuple[str, ...] = (),
+        expect_fingerprint: str,
+        timeout: float = 5.0,
     ) -> None:
         self.calls.append(
             (
@@ -152,7 +158,44 @@ class ToolX11:
                 {
                     "window_id": window_id,
                     "key": key,
+                    "modifiers": list(modifiers),
                     "expect_fingerprint": expect_fingerprint,
+                    "timeout": timeout,
+                },
+            )
+        )
+
+    def key_active(
+        self,
+        key: str,
+        *,
+        modifiers: list[str] | tuple[str, ...] = (),
+        timeout: float = 5.0,
+    ) -> None:
+        self.calls.append(
+            (
+                "key_active",
+                {
+                    "key": key,
+                    "modifiers": list(modifiers),
+                    "timeout": timeout,
+                },
+            )
+        )
+
+    def type_text(
+        self,
+        text: str,
+        *,
+        interval: float = 0.01,
+        timeout: float = 10.0,
+    ) -> None:
+        self.calls.append(
+            (
+                "type_text",
+                {
+                    "text": text,
+                    "interval": interval,
                     "timeout": timeout,
                 },
             )
@@ -165,6 +208,9 @@ class ToolX11:
         y: int,
         *,
         button: str = "left",
+        clicks: int = 1,
+        interval: float = 0.1,
+        modifiers: list[str] | tuple[str, ...] = (),
         expect_fingerprint: str,
         timeout: float = 5.0,
     ) -> None:
@@ -176,11 +222,155 @@ class ToolX11:
                     "x": x,
                     "y": y,
                     "button": button,
+                    "clicks": clicks,
+                    "interval": interval,
+                    "modifiers": list(modifiers),
                     "expect_fingerprint": expect_fingerprint,
                     "timeout": timeout,
                 },
             )
         )
+
+    def scroll(
+        self,
+        window_id: int,
+        x: int,
+        y: int,
+        *,
+        direction: str = "down",
+        amount: int = 3,
+        expect_fingerprint: str,
+        timeout: float = 5.0,
+    ) -> None:
+        self.calls.append(
+            (
+                "scroll",
+                {
+                    "window_id": window_id,
+                    "x": x,
+                    "y": y,
+                    "direction": direction,
+                    "amount": amount,
+                    "expect_fingerprint": expect_fingerprint,
+                    "timeout": timeout,
+                },
+            )
+        )
+
+    def drag(
+        self,
+        window_id: int,
+        start: tuple[int, int],
+        end: tuple[int, int],
+        *,
+        button: str = "left",
+        steps: int = 12,
+        duration: float = 0.25,
+        expect_fingerprint: str,
+        timeout: float = 5.0,
+    ) -> None:
+        self.calls.append(
+            (
+                "drag",
+                {
+                    "window_id": window_id,
+                    "start": tuple(start),
+                    "end": tuple(end),
+                    "button": button,
+                    "steps": steps,
+                    "duration": duration,
+                    "expect_fingerprint": expect_fingerprint,
+                    "timeout": timeout,
+                },
+            )
+        )
+
+    def hover(
+        self,
+        window_id: int,
+        x: int,
+        y: int,
+        *,
+        duration: float = 0.2,
+        expect_fingerprint: str,
+        timeout: float = 5.0,
+    ) -> None:
+        self.calls.append(
+            (
+                "hover",
+                {
+                    "window_id": window_id,
+                    "x": x,
+                    "y": y,
+                    "duration": duration,
+                    "expect_fingerprint": expect_fingerprint,
+                    "timeout": timeout,
+                },
+            )
+        )
+
+    def activate_window(self, window_id: int, *, timeout: float = 5.0) -> None:
+        self.calls.append(
+            (
+                "activate_window",
+                {
+                    "window_id": window_id,
+                    "timeout": timeout,
+                },
+            )
+        )
+
+    def wait_window(
+        self,
+        predicate: Any = None,
+        *,
+        title: str | None = None,
+        wm_class: str | None = None,
+        timeout: float = 8.0,
+        interval: float = 0.05,
+    ) -> WindowInfo | None:
+        self.calls.append(
+            (
+                "wait_window",
+                {
+                    "predicate": predicate,
+                    "title": title,
+                    "wm_class": wm_class,
+                    "timeout": timeout,
+                    "interval": interval,
+                },
+            )
+        )
+        return self.backend.wait_window_result
+
+    def wait_modal(self, timeout: float = 8.0) -> WindowInfo | None:
+        self.calls.append(("wait_modal", {"timeout": timeout}))
+        return self.backend.wait_window_result
+
+    def wait_window_closed(
+        self,
+        target: WindowInfo | int | None = None,
+        *,
+        title: str | None = None,
+        wm_class: str | None = None,
+        predicate: Any = None,
+        timeout: float = 8.0,
+        interval: float = 0.05,
+    ) -> bool:
+        self.calls.append(
+            (
+                "wait_window_closed",
+                {
+                    "target": target,
+                    "title": title,
+                    "wm_class": wm_class,
+                    "predicate": predicate,
+                    "timeout": timeout,
+                    "interval": interval,
+                },
+            )
+        )
+        return self.backend.wait_window_closed_result
 
 
 class ToolClient:
@@ -308,6 +498,8 @@ class ToolBackend:
             cursor_position=(105, 210),
             window_fingerprint="fp1",
         )
+        self.wait_window_result: WindowInfo | None = self.diagnosis.windows[0]
+        self.wait_window_closed_result = True
 
     def factory(self, profile: str) -> ToolClient:
         client = ToolClient(profile, self)
@@ -357,7 +549,16 @@ def test_tool_definitions_shape_and_annotations() -> None:
         "x11_keys",
         "x11_close_window",
         "x11_key",
+        "x11_key_active",
         "x11_click",
+        "x11_type_text",
+        "x11_scroll",
+        "x11_drag",
+        "x11_hover",
+        "x11_activate_window",
+        "x11_wait_window",
+        "x11_wait_modal",
+        "x11_wait_window_closed",
     }
     for item in definitions:
         assert isinstance(item["description"], str) and item["description"]
@@ -775,6 +976,234 @@ def test_x11_action_tools_forward_arguments() -> None:
     missing = toolbox.call("x11_click", {"code": "AAAA1111", "window_id": 11, "x": 1, "y": 2})
     assert missing.is_error is True
     assert missing.structured["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_x11_gesture_tools_forward_arguments() -> None:
+    toolbox, backend = make_toolbox()
+
+    active = toolbox.call(
+        "x11_key_active",
+        {
+            "code": "AAAA1111",
+            "key": "Tab",
+            "modifiers": ["shift"],
+            "timeout": 2.0,
+        },
+    )
+    text = toolbox.call(
+        "x11_type_text",
+        {
+            "code": "AAAA1111",
+            "text": "abc\n",
+            "interval": 0.0,
+            "timeout": 2.0,
+        },
+    )
+    clicked = toolbox.call(
+        "x11_click",
+        {
+            "code": "AAAA1111",
+            "window_id": 11,
+            "x": 120,
+            "y": 240,
+            "button": "left",
+            "clicks": 2,
+            "interval": 0.2,
+            "modifiers": ["ctrl"],
+            "expect_fingerprint": "fp1",
+            "timeout": 2.0,
+        },
+    )
+    scrolled = toolbox.call(
+        "x11_scroll",
+        {
+            "code": "AAAA1111",
+            "window_id": 11,
+            "x": 120,
+            "y": 240,
+            "direction": "up",
+            "amount": 2,
+            "expect_fingerprint": "fp1",
+            "timeout": 2.0,
+        },
+    )
+    dragged = toolbox.call(
+        "x11_drag",
+        {
+            "code": "AAAA1111",
+            "window_id": 11,
+            "start": [120, 240],
+            "end": [140, 260],
+            "button": "right",
+            "steps": 4,
+            "duration": 0.1,
+            "expect_fingerprint": "fp1",
+            "timeout": 2.0,
+        },
+    )
+    hovered = toolbox.call(
+        "x11_hover",
+        {
+            "code": "AAAA1111",
+            "window_id": 11,
+            "x": 120,
+            "y": 240,
+            "duration": 0.05,
+            "expect_fingerprint": "fp1",
+            "timeout": 2.0,
+        },
+    )
+    activated = toolbox.call(
+        "x11_activate_window",
+        {"code": "AAAA1111", "window_id": 11, "timeout": 2.0},
+    )
+
+    for reply in (active, text, clicked, scrolled, dragged, hovered, activated):
+        assert reply.is_error is False
+        assert reply.structured["delivered"] is True
+        assert reply.structured["verification"] == "unchanged"
+
+    x11 = backend.clients[0].x11_sessions[-1]
+    actions = [(name, kwargs) for name, kwargs in x11.calls if name != "diagnose"]
+    assert [name for name, _ in actions] == [
+        "key_active",
+        "type_text",
+        "click",
+        "scroll",
+        "drag",
+        "hover",
+        "activate_window",
+    ]
+    assert actions[0][1] == {
+        "key": "Tab",
+        "modifiers": ["shift"],
+        "timeout": 2.0,
+    }
+    assert actions[1][1] == {"text": "abc\n", "interval": 0.0, "timeout": 2.0}
+    assert actions[2][1]["clicks"] == 2
+    assert actions[2][1]["interval"] == 0.2
+    assert actions[2][1]["modifiers"] == ["ctrl"]
+    assert actions[3][1]["direction"] == "up"
+    assert actions[3][1]["amount"] == 2
+    assert actions[4][1]["start"] == (120, 240)
+    assert actions[4][1]["end"] == (140, 260)
+    assert actions[4][1]["button"] == "right"
+    assert actions[4][1]["steps"] == 4
+    assert actions[4][1]["duration"] == 0.1
+    assert actions[5][1]["duration"] == 0.05
+    assert actions[6][1] == {"window_id": 11, "timeout": 2.0}
+
+
+def test_x11_wait_tools_return_structured_results_and_timeouts() -> None:
+    toolbox, backend = make_toolbox()
+
+    found = toolbox.call(
+        "x11_wait_window",
+        {
+            "code": "AAAA1111",
+            "title": "Warning",
+            "wm_class": "virtuoso",
+            "timeout": 2.0,
+            "interval": 0.1,
+        },
+    )
+    assert found.is_error is False
+    assert found.structured["status"] == "ok"
+    assert found.structured["window"]["window_id"] == 11
+
+    modal = toolbox.call(
+        "x11_wait_modal",
+        {"code": "AAAA1111", "timeout": 2.0},
+    )
+    assert modal.is_error is False
+    assert modal.structured["status"] == "ok"
+    assert modal.structured["window"]["window_id"] == 11
+
+    closed = toolbox.call(
+        "x11_wait_window_closed",
+        {"code": "AAAA1111", "window_id": 11, "timeout": 2.0, "interval": 0.1},
+    )
+    assert closed.is_error is False
+    assert closed.structured["status"] == "closed"
+    assert closed.structured["closed"] is True
+    assert closed.structured["window_id"] == 11
+
+    backend.wait_window_result = None
+    timed_out = toolbox.call(
+        "x11_wait_window",
+        {"code": "AAAA1111", "title": "Missing", "timeout": 2.0},
+    )
+    assert timed_out.structured["status"] == "timeout"
+    assert timed_out.structured["window"] is None
+
+    backend.wait_window_closed_result = False
+    still_open = toolbox.call(
+        "x11_wait_window_closed",
+        {"code": "AAAA1111", "title": "Warning", "timeout": 2.0},
+    )
+    assert still_open.structured["status"] == "timeout"
+    assert still_open.structured["closed"] is False
+    assert still_open.structured["title"] == "Warning"
+
+    x11 = backend.clients[0].x11_sessions[-1]
+    wait_calls = [
+        (name, kwargs)
+        for name, kwargs in x11.calls
+        if name in {"wait_window", "wait_modal", "wait_window_closed"}
+    ]
+    assert wait_calls[0][0] == "wait_window"
+    assert wait_calls[0][1]["title"] == "Warning"
+    assert wait_calls[0][1]["wm_class"] == "virtuoso"
+    assert wait_calls[0][1]["interval"] == 0.1
+    assert wait_calls[1] == ("wait_modal", {"timeout": 2.0})
+    assert wait_calls[2][1]["target"] == 11
+    assert wait_calls[4][1]["title"] == "Warning"
+
+
+def test_x11_wait_tool_validation() -> None:
+    toolbox, _ = make_toolbox()
+
+    no_filter = toolbox.call("x11_wait_window", {"code": "AAAA1111"})
+    assert no_filter.is_error is True
+    assert no_filter.structured["error"]["code"] == "INVALID_ARGUMENT"
+
+    mixed = toolbox.call(
+        "x11_wait_window_closed",
+        {"code": "AAAA1111", "window_id": 11, "title": "Warning"},
+    )
+    assert mixed.is_error is True
+    assert mixed.structured["error"]["code"] == "INVALID_ARGUMENT"
+
+    missing = toolbox.call("x11_wait_window_closed", {"code": "AAAA1111"})
+    assert missing.is_error is True
+    assert missing.structured["error"]["code"] == "INVALID_ARGUMENT"
+
+    bad_clicks = toolbox.call(
+        "x11_click",
+        {
+            "code": "AAAA1111",
+            "window_id": 11,
+            "x": 120,
+            "y": 240,
+            "clicks": 11,
+            "expect_fingerprint": "fp1",
+        },
+    )
+    assert bad_clicks.is_error is True
+    assert bad_clicks.structured["error"]["code"] == "INVALID_ARGUMENT"
+
+    bad_start = toolbox.call(
+        "x11_drag",
+        {
+            "code": "AAAA1111",
+            "window_id": 11,
+            "start": [120],
+            "end": [140, 260],
+            "expect_fingerprint": "fp1",
+        },
+    )
+    assert bad_start.is_error is True
+    assert bad_start.structured["error"]["code"] == "INVALID_ARGUMENT"
 
 
 def test_x11_action_observation_reports_observed_and_target_gone() -> None:

@@ -157,8 +157,9 @@ X11 诊断与截图侧路：分别为截图总开关、是否允许 `scope="scre
 `X11Unavailable`。安装该 extra 时使用与服务端 `run-python.sh` 相同的 Python 解释器
 （无需重新执行 `install`）。
 
-`x11_actions` 控制 `close_window()` / `click()` / `key()` 等输入注入动作，默认 `false`
-并在生成的配置模板中显式写出；需要输入注入时改为 `true` 并重启 Agent/Bridge。
+`x11_actions` 控制 `close_window()`、`click()`、`key()`、`key_active()`、`type_text()`、
+`scroll()`、`drag()`、`hover()`、`activate_window()` 等受控动作，默认 `false` 并在生成的
+配置模板中显式写出；需要输入注入或窗口激活动作时改为 `true` 并重启 Agent/Bridge。
 已有安装的 `config.toml` 不会被覆盖，旧模板写入的 `x11_actions = true` 如需关闭请手动
 改为 `false`。
 

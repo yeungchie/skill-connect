@@ -6,6 +6,7 @@ import threading
 import time
 import zlib
 from pathlib import Path
+from typing import Any
 
 import pytest
 from agent_support import wait_for_registry
@@ -31,6 +32,7 @@ from skill_connect.errors import (
     X11NotActive,
     X11OwnershipMismatch,
     X11TargetGone,
+    X11Timeout,
     X11Unavailable,
 )
 
@@ -48,6 +50,13 @@ class FakeX11Backend:
         self.image_rects: list[tuple[int, int, int, int]] = []
         self.clicks: list[tuple[int, int, str]] = []
         self.keys: list[str] = []
+        self.click_options: list[dict[str, Any]] = []
+        self.key_options: list[dict[str, Any]] = []
+        self.type_calls: list[tuple[str, float]] = []
+        self.scrolls: list[tuple[int, int, str, int]] = []
+        self.drags: list[dict[str, Any]] = []
+        self.hovers: list[tuple[int, int, float]] = []
+        self.activated: list[int] = []
         self.close_requests: list[int] = []
         self.snapshot_calls = 0
         self.solid_rgb = solid_rgb
@@ -71,11 +80,61 @@ class FakeX11Backend:
     def cursor(self) -> CursorImage | None:
         return self.cursor_image
 
-    def click(self, x: int, y: int, button: str = "left") -> None:
+    def click(
+        self,
+        x: int,
+        y: int,
+        button: str = "left",
+        *,
+        clicks: int = 1,
+        interval: float = 0.1,
+        modifiers: tuple[str, ...] = (),
+    ) -> None:
         self.clicks.append((x, y, button))
+        self.click_options.append(
+            {
+                "clicks": clicks,
+                "interval": interval,
+                "modifiers": tuple(modifiers),
+            }
+        )
 
-    def key(self, name: str) -> None:
+    def key(self, name: str, *, modifiers: tuple[str, ...] = ()) -> None:
         self.keys.append(name)
+        self.key_options.append({"modifiers": tuple(modifiers)})
+
+    def type_text(self, text: str, *, interval: float = 0.01) -> None:
+        self.type_calls.append((text, interval))
+
+    def scroll(self, x: int, y: int, direction: str, amount: int) -> None:
+        self.scrolls.append((x, y, direction, amount))
+
+    def drag(
+        self,
+        start_x: int,
+        start_y: int,
+        end_x: int,
+        end_y: int,
+        *,
+        button: str,
+        steps: int,
+        duration: float,
+    ) -> None:
+        self.drags.append(
+            {
+                "start": (start_x, start_y),
+                "end": (end_x, end_y),
+                "button": button,
+                "steps": steps,
+                "duration": duration,
+            }
+        )
+
+    def hover(self, x: int, y: int, *, duration: float) -> None:
+        self.hovers.append((x, y, duration))
+
+    def activate_window(self, window_id: int) -> None:
+        self.activated.append(window_id)
 
     def request_close(self, window_id: int) -> None:
         self.close_requests.append(window_id)
@@ -997,6 +1056,177 @@ def test_client_x11_click_and_key_inject_single_actions(
         ciw.stop()
 
 
+def test_client_x11_gestures_forward_options(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":99")
+    backend = FakeX11Backend(_action_snapshot(os.getpid()))
+    agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
+    client = Client.local(runtime=tmp_path)
+    try:
+        x11 = client.x11("AAAA0001")
+        dialog = x11.diagnose(timeout=2.0).windows[0]
+
+        x11.click(
+            dialog,
+            25,
+            30,
+            clicks=2,
+            interval=0.2,
+            modifiers=("ctrl", "Shift"),
+            timeout=2.0,
+        )
+        x11.key(dialog, "Tab", modifiers=["shift"], timeout=2.0)
+        x11.key_active("a", modifiers=["alt", "meta"], timeout=2.0)
+        x11.type_text("Hi!\n\t\b", interval=0.0, timeout=2.0)
+        x11.scroll(dialog, 25, 30, direction="up", amount=2, timeout=2.0)
+        x11.drag(
+            dialog,
+            (25, 30),
+            (70, 75),
+            button="middle",
+            steps=4,
+            duration=0.0,
+            timeout=2.0,
+        )
+        x11.hover(dialog, 25, 30, duration=0.0, timeout=2.0)
+        x11.activate_window(dialog, timeout=2.0)
+
+        assert backend.clicks == [(25, 30, "left")]
+        assert backend.click_options == [
+            {
+                "clicks": 2,
+                "interval": 0.2,
+                "modifiers": ("Control_L", "Shift_L"),
+            }
+        ]
+        assert backend.keys == ["Tab", "a"]
+        assert backend.key_options == [
+            {"modifiers": ("Shift_L",)},
+            {"modifiers": ("Alt_L", "Meta_L")},
+        ]
+        assert backend.type_calls == [("Hi!\n\t\b", 0.0)]
+        assert backend.scrolls == [(25, 30, "up", 2)]
+        assert backend.drags == [
+            {
+                "start": (25, 30),
+                "end": (70, 75),
+                "button": "middle",
+                "steps": 4,
+                "duration": 0.0,
+            }
+        ]
+        assert backend.hovers == [(25, 30, 0.0)]
+        assert backend.activated == [dialog.window_id]
+    finally:
+        client.close()
+        agent._cleanup()
+        ciw.stop()
+
+
+def test_client_x11_gestures_validate_focus_points_and_targets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":99")
+    pid = os.getpid()
+    snapshot = _action_snapshot(pid)
+    backend = FakeX11Backend(snapshot)
+    agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
+    client = Client.local(runtime=tmp_path)
+    try:
+        x11 = client.x11("AAAA0001")
+        dialog = x11.diagnose(timeout=2.0).windows[0]
+
+        with pytest.raises(X11InvalidPoint):
+            x11.scroll(dialog, 2, 2, timeout=2.0)
+        with pytest.raises(X11InvalidPoint):
+            x11.hover(dialog, 2, 2, timeout=2.0)
+        with pytest.raises(X11InvalidPoint):
+            x11.drag(dialog, (2, 2), (70, 75), duration=0.0, timeout=2.0)
+        with pytest.raises(X11InvalidPoint):
+            x11.drag(dialog, (25, 30), (100, 75), duration=0.0, timeout=2.0)
+        assert backend.scrolls == []
+        assert backend.hovers == []
+        assert backend.drags == []
+
+        backend.snapshot_value = _action_snapshot(pid, active=None, focused=None)
+        with pytest.raises(X11NotActive):
+            x11.key_active("a", timeout=2.0)
+        with pytest.raises(X11NotActive):
+            x11.type_text("a", timeout=2.0)
+        with pytest.raises(X11NotActive):
+            x11.scroll(dialog, 25, 30, timeout=2.0)
+        assert backend.keys == []
+        assert backend.type_calls == []
+        x11.activate_window(dialog, timeout=2.0)
+        assert backend.activated == [dialog.window_id]
+
+        foreign = _window(0x3A00001, pid=pid + 12345, rect=(0, 0, 50, 50))
+        backend.snapshot_value = X11Snapshot(
+            screen_width=100,
+            screen_height=80,
+            active_window_id=0x3A00001,
+            focused_window_id=0x3A00001,
+            windows=(foreign,),
+        )
+        with pytest.raises(X11NotActive):
+            x11.key_active("a", timeout=2.0)
+        with pytest.raises(X11OwnershipMismatch):
+            x11.activate_window(foreign.window_id, timeout=2.0)
+        with pytest.raises(X11TargetGone):
+            x11.activate_window(0xDEADBEEF, timeout=2.0)
+        assert backend.keys == []
+        assert backend.activated == [dialog.window_id]
+    finally:
+        client.close()
+        agent._cleanup()
+        ciw.stop()
+
+
+def test_client_x11_gestures_reject_plan_exceeding_timeout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DISPLAY", ":99")
+    backend = FakeX11Backend(_action_snapshot(os.getpid()))
+    agent, ciw = _start_agent(tmp_path, "AAAA0001", backend)
+    client = Client.local(runtime=tmp_path)
+    try:
+        x11 = client.x11("AAAA0001")
+        dialog = x11.diagnose(timeout=2.0).windows[0]
+        with pytest.raises(X11Timeout):
+            x11.click(
+                dialog,
+                25,
+                30,
+                clicks=3,
+                interval=2.0,
+                timeout=1.0,
+            )
+        with pytest.raises(X11Timeout):
+            x11.type_text("abc", interval=2.0, timeout=1.0)
+        with pytest.raises(X11Timeout):
+            x11.drag(
+                dialog,
+                (25, 30),
+                (70, 75),
+                duration=2.0,
+                timeout=1.0,
+            )
+        with pytest.raises(X11Timeout):
+            x11.hover(dialog, 25, 30, duration=2.0, timeout=1.0)
+        assert backend.clicks == []
+        assert backend.type_calls == []
+        assert backend.drags == []
+        assert backend.hovers == []
+    finally:
+        client.close()
+        agent._cleanup()
+        ciw.stop()
+
+
 def test_client_x11_action_rejects_stale_or_invalid_target(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1172,7 +1402,7 @@ def test_client_x11_actions_disabled_and_failure_not_retried(
     failing = FakeX11Backend(snapshot)
     calls = []
 
-    def fail_click(x: int, y: int, button: str = "left") -> None:
+    def fail_click(x: int, y: int, button: str = "left", **kwargs: Any) -> None:
         calls.append((x, y, button))
         raise X11ActionFailed("injected failure")
 

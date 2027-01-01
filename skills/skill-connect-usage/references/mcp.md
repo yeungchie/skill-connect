@@ -21,8 +21,8 @@ MCP 不是 skill-connect 的必需入口：批处理脚本、一次性自动化�
 | 函数发现 | `lookup_skill`、`describe_skill` |
 | 执行/查询 | `skill_exec`、`query_request` |
 | 后台长任务 | `skill_submit`、`job_status`、`job_result`、`job_close` |
-| X11 侧路只读 | `x11_diagnose`、`x11_screenshot`、`x11_keys` |
-| X11 受控动作 | `x11_close_window`、`x11_key`、`x11_click` |
+| X11 侧路只读 | `x11_diagnose`、`x11_screenshot`、`x11_keys`、`x11_wait_window`、`x11_wait_modal`、`x11_wait_window_closed` |
+| X11 受控动作 | `x11_close_window`、`x11_key`、`x11_key_active`、`x11_type_text`、`x11_click`、`x11_scroll`、`x11_drag`、`x11_hover`、`x11_activate_window` |
 
 未暴露能力：`headless` 启动、`exit` 退出、服务端 shell（`run`）、文件 `open`；需要这些操作时使用 Python API。
 
@@ -65,19 +65,23 @@ MCP 不是 skill-connect 的必需入口：批处理脚本、一次性自动化�
 
 CIW 被模态弹窗阻塞时，普通 `skill_exec` 会等待或超时，但 X11 侧路不进入 CIW 队列，也不取 `Instance` 锁：
 
-1. 先调用 `x11_diagnose`（只读）：查看 `agent_alive`、`ciw_alive`、`queue_depth`、`running_request`、`x11_state`、`hint`、顶层窗口的 `title` / `wm_class` / `states` / `protocols` / `fingerprint`。`hint` 可能是 `suspected_modal_dialog` / `operation_in_progress` / `null`。`x11_keys` 可查询当前可用于 `x11_key` 的无修饰键名。
+1. 先调用 `x11_diagnose`（只读）：查看 `agent_alive`、`ciw_alive`、`queue_depth`、`running_request`、`x11_state`、`hint`、顶层窗口的 `title` / `wm_class` / `states` / `protocols` / `fingerprint`。`hint` 可能是 `suspected_modal_dialog` / `operation_in_progress` / `null`。等待新弹窗出现可用 `x11_wait_modal` 或 `x11_wait_window(title=..., wm_class=...)`；等待目标消失用 `x11_wait_window_closed`。三者只轮询 `diagnose`，超时分别返回 `status="timeout"` 和 `window=null` / `closed=false`。`x11_keys` 可查询当前基础键名。
 2. 属性不足以判断提示内容或按钮含义时，才用 `x11_screenshot(scope="window", window_id=...)` 获取图像。结果包含 `image`（PNG）内容块和 `capture_rect`、`window_id`、`window_fingerprint` 等结构化元数据；不提供 OCR 或按钮标签。
-3. 根据窗口属性和截图内容决定动作，动作每次只执行一步且需要 `expect_fingerprint`（取自 `WindowInfo.fingerprint` 或截图 `window_fingerprint`）：
+3. 根据窗口属性和截图内容每次选择一个显式动作。除 `x11_activate_window` 外，带窗口目标的动作需要 `expect_fingerprint`（取自 `WindowInfo.fingerprint` 或截图 `window_fingerprint`）：
    - `x11_close_window(window_id, expect_fingerprint=...)`：发送 `WM_DELETE_WINDOW` 关闭请求（不是强杀，要求窗口声明该协议，不等价于 OK/Yes）。
-   - `x11_key(window_id, key, expect_fingerprint=...)`：注入单个无修饰 keysym（如 `Escape`、`Tab`、`Return`）。
-   - `x11_click(window_id, x, y, button=..., expect_fingerprint=...)`：按屏幕根坐标点击活动/聚焦窗口；若坐标来自截图，换算为 `x = capture_rect[0] + px`、`y = capture_rect[1] + py`。
+   - `x11_key(window_id, key, expect_fingerprint=..., modifiers=[...])`：注入一个 keysym（如 `Escape`、`Tab`、`Return`）；`modifiers` 接受 keysym 名及 `ctrl`/`shift`/`alt`/`meta`/`super` 别名。
+   - `x11_key_active(key, modifiers=[...])`：注入当前聚焦且属于本 CIW 的窗口，不需要 `window_id`；失焦时返回 `X11NotActive`，不抢焦点。
+   - `x11_type_text(text, interval=...)`：向当前聚焦的 CIW 窗口输入可打印 ASCII 与 `\n`/`\t`/`\b`；不支持 Unicode/IME，失败不重试。
+   - `x11_click(window_id, x, y, button=..., clicks=..., interval=..., modifiers=[...], expect_fingerprint=...)`：按屏幕根坐标点击活动/聚焦窗口；多击与修饰键在单请求内完成；若坐标来自截图，换算为 `x = capture_rect[0] + px`、`y = capture_rect[1] + py`。
+   - `x11_scroll` / `x11_drag` / `x11_hover`：分别发送滚轮、按下-分步移动-释放、移动并停留；坐标均为屏幕根坐标，带 `expect_fingerprint`。
+   - `x11_activate_window(window_id)`：仅发送 EWMH `_NET_ACTIVE_WINDOW`，不需要指纹；WM 不支持时返回明确错误，不强行设置输入焦点。
 4. 动作返回 `delivered=true` 只表示事件已投递；同时带有短且有上限的 X11 属性观察：`observed_change`（`true`/`false`/`null`）、`verification`（`observed` / `unchanged` / `target_gone` / `unverified`）和 `observation`（前后目标是否存在/可见、指纹、标题、活动与聚焦状态、活动/聚焦窗口 ID、窗口集合差异、观察窗长度与检查次数）。这只是 X11 属性对比，不是语义成功：`unchanged` 不代表按键或点击无效，`observed` 也不证明因果；观察失败或超时为 `unverified` 且仍保持 `delivered=true`，不会抛观察错误或自动重试。需要更确定的事实或画面时，再调用 `x11_diagnose` / `x11_screenshot`，不要盲目重复动作。动作失败不会自动重试；指纹过期、非活动/聚焦、越界、目标消失等都会返回对应 `X11*` 错误。
 
 服务端还需要安装 `skill-connect[x11]` 且显式设置 `x11_actions = true`（默认 `false`，新安装模板显式关闭）；否则 `x11_state` 可能是 `unavailable` 或动作返回 `X11_UNAVAILABLE` / `X11_DISABLED`。
 
 ## 限流与错误
 
-- 默认限流：`skill_exec` 120 次/分钟、`skill_submit` 60、`x11_screenshot` 60、`x11_click` / `x11_key` 240、`x11_close_window` 120；超限返回 `status="rate_limited"`、`error.code="RATE_LIMITED"` 和 `error.details.retry_after_ms`。收到限流后等待冷却再调用，不要立刻重试。
+- 默认限流：`skill_exec` 120 次/分钟、`skill_submit` 60、`x11_screenshot` 60、`x11_click` / `x11_key` / `x11_key_active` 240、`x11_type_text` 60、`x11_scroll` / `x11_drag` / `x11_hover` / `x11_activate_window` / `x11_close_window` 120、`x11_wait_window` / `x11_wait_modal` / `x11_wait_window_closed` 60；超限返回 `status="rate_limited"`、`error.code="RATE_LIMITED"` 和 `error.details.retry_after_ms`。收到限流后等待冷却再调用，不要立刻重试。
 - 参数缺失、未知参数、类型/范围/枚举不符、非法正则等返回 `isError=true` 与 `INVALID_ARGUMENT`；不要通过构造越界参数绕过 schema。
 - 实例不存在（`INSTANCE_NOT_FOUND`）、标签歧义（`AMBIGUOUS_INSTANCE`）、实例失联（`INSTANCE_GONE`）不会自动切换或重试；先重新查询 `list_instances` 并明确选择目标。
 - 任意工具的 `error` 若带 `request_id`，保留它用于后续核对；不要把超时或 `uncertain` 当作失败而自动重新执行。

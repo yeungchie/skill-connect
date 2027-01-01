@@ -243,6 +243,8 @@ class Screenshot:
         py: int,
         *,
         button: str = "left",
+        clicks: int = 1,
+        interval: float = 0.1,
         timeout: float = 5.0,
     ) -> None:
         """Click at screenshot pixel coordinates on this screenshot's target window."""
@@ -266,6 +268,8 @@ class Screenshot:
             self.capture_rect[0] + px,
             self.capture_rect[1] + py,
             button=button,
+            clicks=clicks,
+            interval=interval,
             expect_fingerprint=self.window_fingerprint,
             timeout=timeout,
         )

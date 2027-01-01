@@ -31,6 +31,15 @@ DEFAULT_RATE_LIMITS: dict[str, int] = {
     "x11_screenshot": 60,
     "x11_click": 240,
     "x11_key": 240,
+    "x11_key_active": 240,
+    "x11_type_text": 60,
+    "x11_scroll": 120,
+    "x11_drag": 120,
+    "x11_hover": 120,
+    "x11_activate_window": 120,
+    "x11_wait_window": 60,
+    "x11_wait_modal": 60,
+    "x11_wait_window_closed": 60,
     "x11_close_window": 120,
 }
 _X11_OBSERVE_WINDOW = 0.5
@@ -99,6 +108,17 @@ def _target_properties() -> dict[str, Any]:
             "maxLength": 256,
             "description": "Live instance label. Provide exactly one of code or label.",
         },
+    }
+
+
+def _modifier_property() -> dict[str, Any]:
+    return {
+        "type": "array",
+        "items": {"type": "string", "minLength": 1, "maxLength": 64},
+        "maxItems": 8,
+        "uniqueItems": True,
+        "default": [],
+        "description": ("Modifier keysym names or aliases (ctrl/control/shift/alt/meta/super)."),
     }
 
 
@@ -432,14 +452,16 @@ def _build_definitions() -> list[dict[str, Any]]:
     )
     add(
         "x11_key",
-        "Inject one unmodified keysym (for example Escape or Return) into the active/focused "
-        "window (single step, requires expect_fingerprint; requires server x11_actions=true, "
-        "default false). Returns delivered plus a short bounded attribute observation "
-        "(observed_change/verification); unchanged is not proof of failure. Never auto-repeat.",
+        "Inject one keysym (for example Escape or Return), optionally with modifiers, into "
+        "the active/focused window (single step, requires expect_fingerprint; requires server "
+        "x11_actions=true, default false). Returns delivered plus a short bounded attribute "
+        "observation (observed_change/verification); unchanged is not proof of failure. "
+        "Never auto-repeat.",
         _schema(
             {
                 "window_id": {"type": "integer", "minimum": 1},
                 "key": {"type": "string", "minLength": 1, "maxLength": 64},
+                "modifiers": _modifier_property(),
                 "expect_fingerprint": {"type": "string", "minLength": 1, "maxLength": 256},
                 "timeout": {
                     "type": "number",
@@ -456,9 +478,65 @@ def _build_definitions() -> list[dict[str, Any]]:
         idempotent=False,
     )
     add(
+        "x11_key_active",
+        "Inject one keysym with optional modifiers into the currently focused window owned "
+        "by this CIW, resolved by the server at action time (no window_id; requires server "
+        "x11_actions=true, default false). Returns delivered plus an attribute observation "
+        "against the baseline focused window; unchanged is not proof of failure. Never "
+        "auto-repeat.",
+        _schema(
+            {
+                "key": {"type": "string", "minLength": 1, "maxLength": 64},
+                "modifiers": _modifier_property(),
+                "timeout": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 60,
+                    "default": 5,
+                },
+            },
+            required=("key",),
+            target=True,
+        ),
+        read_only=False,
+        destructive=False,
+        idempotent=False,
+    )
+    add(
+        "x11_type_text",
+        "Type printable ASCII text plus newline/tab/backspace into the currently focused "
+        "window owned by this CIW (no window_id; Unicode/IME unsupported; requires server "
+        "x11_actions=true, default false). The whole text is sent in one sideband request, "
+        "with an optional per-character interval. Returns delivered plus a short bounded "
+        "attribute observation; unchanged is not proof of failure. Never auto-repeat.",
+        _schema(
+            {
+                "text": {"type": "string", "maxLength": 4000},
+                "interval": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "default": 0.01,
+                },
+                "timeout": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 60,
+                    "default": 10,
+                },
+            },
+            required=("text",),
+            target=True,
+        ),
+        read_only=False,
+        destructive=False,
+        idempotent=False,
+    )
+    add(
         "x11_click",
-        "Click at screen ROOT coordinates in the active/focused window (single step, requires "
-        "expect_fingerprint; requires server x11_actions=true, default false). Returns delivered "
+        "Click at screen ROOT coordinates in the active/focused window; optional clicks, "
+        "interval, button and modifiers are completed in one server request (requires "
+        "expect_fingerprint and server x11_actions=true, default false). Returns delivered "
         "plus a short bounded attribute observation (observed_change/verification); unchanged "
         "is not proof of failure. For screenshot pixel (px, py) use "
         "x = capture_rect[0] + px, y = capture_rect[1] + py. Never auto-repeat.",
@@ -471,6 +549,57 @@ def _build_definitions() -> list[dict[str, Any]]:
                     "type": "string",
                     "enum": ["left", "middle", "right"],
                     "default": "left",
+                },
+                "clicks": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10,
+                    "default": 1,
+                },
+                "interval": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 5,
+                    "default": 0.1,
+                },
+                "modifiers": _modifier_property(),
+                "expect_fingerprint": {"type": "string", "minLength": 1, "maxLength": 256},
+                "timeout": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 60,
+                    "default": 5,
+                },
+            },
+            required=("window_id", "x", "y", "expect_fingerprint"),
+            target=True,
+        ),
+        read_only=False,
+        destructive=False,
+        idempotent=False,
+    )
+    add(
+        "x11_scroll",
+        "Move the pointer to screen ROOT coordinates and send mouse-wheel events in one "
+        "server request (requires expect_fingerprint; requires server x11_actions=true, "
+        "default false). amount is the number of wheel clicks. Returns delivered plus a "
+        "short bounded attribute observation; unchanged is not proof of failure. Never "
+        "auto-repeat.",
+        _schema(
+            {
+                "window_id": {"type": "integer", "minimum": 1},
+                "x": {"type": "integer", "minimum": 0},
+                "y": {"type": "integer", "minimum": 0},
+                "direction": {
+                    "type": "string",
+                    "enum": ["up", "down", "left", "right"],
+                    "default": "down",
+                },
+                "amount": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100,
+                    "default": 3,
                 },
                 "expect_fingerprint": {"type": "string", "minLength": 1, "maxLength": 256},
                 "timeout": {
@@ -486,6 +615,191 @@ def _build_definitions() -> list[dict[str, Any]]:
         read_only=False,
         destructive=False,
         idempotent=False,
+    )
+    add(
+        "x11_drag",
+        "Press, move in steps, and release the mouse from start to end in one server "
+        "request; start and end are [x, y] screen ROOT coordinates (requires "
+        "expect_fingerprint; requires server x11_actions=true, default false). Returns "
+        "delivered plus a short bounded attribute observation; unchanged is not proof of "
+        "failure. Never auto-repeat.",
+        _schema(
+            {
+                "window_id": {"type": "integer", "minimum": 1},
+                "start": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": {"type": "integer", "minimum": 0},
+                },
+                "end": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": {"type": "integer", "minimum": 0},
+                },
+                "button": {
+                    "type": "string",
+                    "enum": ["left", "middle", "right"],
+                    "default": "left",
+                },
+                "steps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000,
+                    "default": 12,
+                },
+                "duration": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 60,
+                    "default": 0.25,
+                },
+                "expect_fingerprint": {"type": "string", "minLength": 1, "maxLength": 256},
+                "timeout": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 60,
+                    "default": 5,
+                },
+            },
+            required=("window_id", "start", "end", "expect_fingerprint"),
+            target=True,
+        ),
+        read_only=False,
+        destructive=False,
+        idempotent=False,
+    )
+    add(
+        "x11_hover",
+        "Move the pointer to screen ROOT coordinates and leave it there for duration "
+        "(requires expect_fingerprint; requires server x11_actions=true, default false). "
+        "Returns delivered plus a short bounded attribute observation; unchanged is not "
+        "proof of failure. Never auto-repeat.",
+        _schema(
+            {
+                "window_id": {"type": "integer", "minimum": 1},
+                "x": {"type": "integer", "minimum": 0},
+                "y": {"type": "integer", "minimum": 0},
+                "duration": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 60,
+                    "default": 0.2,
+                },
+                "expect_fingerprint": {"type": "string", "minLength": 1, "maxLength": 256},
+                "timeout": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 60,
+                    "default": 5,
+                },
+            },
+            required=("window_id", "x", "y", "expect_fingerprint"),
+            target=True,
+        ),
+        read_only=False,
+        destructive=False,
+        idempotent=False,
+    )
+    add(
+        "x11_activate_window",
+        "Send an EWMH _NET_ACTIVE_WINDOW request for a window owned by this CIW (no "
+        "fingerprint; requires server x11_actions=true, default false). Does not force "
+        "XSetInputFocus and returns an error if the window manager does not advertise "
+        "EWMH activation support. Returns delivered plus a short bounded attribute "
+        "observation. Never auto-repeat.",
+        _schema(
+            {
+                "window_id": {"type": "integer", "minimum": 1},
+                "timeout": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 60,
+                    "default": 5,
+                },
+            },
+            required=("window_id",),
+            target=True,
+        ),
+        read_only=False,
+        destructive=False,
+        idempotent=False,
+    )
+    add(
+        "x11_wait_window",
+        "Poll x11_diagnose until an owned top-level window matching title substring or "
+        "wm_class appears (provide at least one filter). Returns status='ok' with the "
+        "window, or status='timeout' with window=null. Bounded polling, no busy loop.",
+        _schema(
+            {
+                "title": {"type": "string", "minLength": 1, "maxLength": 256},
+                "wm_class": {"type": "string", "minLength": 1, "maxLength": 256},
+                "timeout": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 60,
+                    "default": 8,
+                },
+                "interval": {
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 5,
+                    "default": 0.05,
+                },
+            },
+            target=True,
+        ),
+        read_only=True,
+        idempotent=True,
+    )
+    add(
+        "x11_wait_modal",
+        "Poll x11_diagnose until a modal window owned by this CIW appears. Returns "
+        "status='ok' with the window, or status='timeout' with window=null. Bounded "
+        "polling, no busy loop.",
+        _schema(
+            {
+                "timeout": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 60,
+                    "default": 8,
+                }
+            },
+            target=True,
+        ),
+        read_only=True,
+        idempotent=True,
+    )
+    add(
+        "x11_wait_window_closed",
+        "Poll x11_diagnose until the specified window_id or a window matching title "
+        "substring/wm_class is gone (provide either window_id or filter criteria, not "
+        "both). Returns status='closed', or status='timeout' when still present. Bounded "
+        "polling, no busy loop.",
+        _schema(
+            {
+                "window_id": {"type": "integer", "minimum": 1},
+                "title": {"type": "string", "minLength": 1, "maxLength": 256},
+                "wm_class": {"type": "string", "minLength": 1, "maxLength": 256},
+                "timeout": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 60,
+                    "default": 8,
+                },
+                "interval": {
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 5,
+                    "default": 0.05,
+                },
+            },
+            target=True,
+        ),
+        read_only=True,
+        idempotent=True,
     )
     entries.sort(key=lambda item: item[0])
     return [
@@ -717,6 +1031,16 @@ def _x11_action_target(diagnosis: Any, window_id: int) -> Any | None:
     for window in diagnosis.windows:
         if window.window_id == window_id or window.frame_window_id == window_id:
             return window
+    return None
+
+
+def _x11_focused_window_id(diagnosis: Any) -> int | None:
+    focused_id = diagnosis.focused_window_id
+    for window in diagnosis.windows:
+        if window.focused or (
+            focused_id is not None and focused_id in {window.window_id, window.frame_window_id}
+        ):
+            return window.window_id
     return None
 
 
@@ -1125,7 +1449,7 @@ class Toolbox:
     def _x11_observe_action(
         self,
         x11: Any,
-        window_id: int,
+        window_id: int | None,
         action: Callable[[], None],
         *,
         timeout: float,
@@ -1140,10 +1464,13 @@ class Toolbox:
         except Exception as exc:  # noqa: BLE001 - observation must not block the action
             baseline_error = _x11_error_text(exc)
         action()
+        observed_id = window_id
+        if observed_id is None and baseline is not None:
+            observed_id = _x11_focused_window_id(baseline)
         try:
             return self._x11_observation_after(
                 x11,
-                window_id=window_id,
+                window_id=observed_id if observed_id is not None else 0,
                 baseline=baseline,
                 baseline_error=baseline_error,
             )
@@ -1341,6 +1668,7 @@ class Toolbox:
             lambda: x11.key(
                 window_id,
                 args["key"],
+                modifiers=args["modifiers"],
                 expect_fingerprint=args["expect_fingerprint"],
                 timeout=timeout,
             ),
@@ -1353,6 +1681,57 @@ class Toolbox:
             "instance": code,
             "window_id": args["window_id"],
             "key": args["key"],
+            "modifiers": args["modifiers"],
+            "delivered": True,
+            "note": _X11_OBSERVE_NOTE,
+        }
+        payload.update(observed)
+        return self._reply(payload)
+
+    def _tool_x11_key_active(self, args: dict[str, Any]) -> ToolReply:
+        effective, code, x11 = self._x11(args)
+        timeout = float(args["timeout"])
+        observed = self._x11_observe_action(
+            x11,
+            None,
+            lambda: x11.key_active(
+                args["key"],
+                modifiers=args["modifiers"],
+                timeout=timeout,
+            ),
+            timeout=timeout,
+        )
+        payload = {
+            "ok": True,
+            "status": "delivered",
+            "profile": effective,
+            "instance": code,
+            "key": args["key"],
+            "modifiers": args["modifiers"],
+            "delivered": True,
+            "note": _X11_OBSERVE_NOTE,
+        }
+        payload.update(observed)
+        return self._reply(payload)
+
+    def _tool_x11_type_text(self, args: dict[str, Any]) -> ToolReply:
+        effective, code, x11 = self._x11(args)
+        timeout = float(args["timeout"])
+        interval = float(args["interval"])
+        text = args["text"]
+        observed = self._x11_observe_action(
+            x11,
+            None,
+            lambda: x11.type_text(text, interval=interval, timeout=timeout),
+            timeout=timeout,
+        )
+        payload = {
+            "ok": True,
+            "status": "delivered",
+            "profile": effective,
+            "instance": code,
+            "text_characters": len(text),
+            "interval": interval,
             "delivered": True,
             "note": _X11_OBSERVE_NOTE,
         }
@@ -1371,6 +1750,9 @@ class Toolbox:
                 int(args["x"]),
                 int(args["y"]),
                 button=args["button"],
+                clicks=int(args["clicks"]),
+                interval=float(args["interval"]),
+                modifiers=args["modifiers"],
                 expect_fingerprint=args["expect_fingerprint"],
                 timeout=timeout,
             ),
@@ -1385,8 +1767,207 @@ class Toolbox:
             "x": args["x"],
             "y": args["y"],
             "button": args["button"],
+            "clicks": args["clicks"],
+            "interval": args["interval"],
+            "modifiers": args["modifiers"],
             "delivered": True,
             "note": _X11_OBSERVE_NOTE,
         }
         payload.update(observed)
+        return self._reply(payload)
+
+    def _tool_x11_scroll(self, args: dict[str, Any]) -> ToolReply:
+        effective, code, x11 = self._x11(args)
+        window_id = int(args["window_id"])
+        timeout = float(args["timeout"])
+        observed = self._x11_observe_action(
+            x11,
+            window_id,
+            lambda: x11.scroll(
+                window_id,
+                int(args["x"]),
+                int(args["y"]),
+                direction=args["direction"],
+                amount=int(args["amount"]),
+                expect_fingerprint=args["expect_fingerprint"],
+                timeout=timeout,
+            ),
+            timeout=timeout,
+        )
+        payload = {
+            "ok": True,
+            "status": "delivered",
+            "profile": effective,
+            "instance": code,
+            "window_id": args["window_id"],
+            "x": args["x"],
+            "y": args["y"],
+            "direction": args["direction"],
+            "amount": args["amount"],
+            "delivered": True,
+            "note": _X11_OBSERVE_NOTE,
+        }
+        payload.update(observed)
+        return self._reply(payload)
+
+    def _tool_x11_drag(self, args: dict[str, Any]) -> ToolReply:
+        effective, code, x11 = self._x11(args)
+        window_id = int(args["window_id"])
+        timeout = float(args["timeout"])
+        observed = self._x11_observe_action(
+            x11,
+            window_id,
+            lambda: x11.drag(
+                window_id,
+                tuple(args["start"]),
+                tuple(args["end"]),
+                button=args["button"],
+                steps=int(args["steps"]),
+                duration=float(args["duration"]),
+                expect_fingerprint=args["expect_fingerprint"],
+                timeout=timeout,
+            ),
+            timeout=timeout,
+        )
+        payload = {
+            "ok": True,
+            "status": "delivered",
+            "profile": effective,
+            "instance": code,
+            "window_id": args["window_id"],
+            "start": args["start"],
+            "end": args["end"],
+            "button": args["button"],
+            "steps": args["steps"],
+            "duration": args["duration"],
+            "delivered": True,
+            "note": _X11_OBSERVE_NOTE,
+        }
+        payload.update(observed)
+        return self._reply(payload)
+
+    def _tool_x11_hover(self, args: dict[str, Any]) -> ToolReply:
+        effective, code, x11 = self._x11(args)
+        window_id = int(args["window_id"])
+        timeout = float(args["timeout"])
+        observed = self._x11_observe_action(
+            x11,
+            window_id,
+            lambda: x11.hover(
+                window_id,
+                int(args["x"]),
+                int(args["y"]),
+                duration=float(args["duration"]),
+                expect_fingerprint=args["expect_fingerprint"],
+                timeout=timeout,
+            ),
+            timeout=timeout,
+        )
+        payload = {
+            "ok": True,
+            "status": "delivered",
+            "profile": effective,
+            "instance": code,
+            "window_id": args["window_id"],
+            "x": args["x"],
+            "y": args["y"],
+            "duration": args["duration"],
+            "delivered": True,
+            "note": _X11_OBSERVE_NOTE,
+        }
+        payload.update(observed)
+        return self._reply(payload)
+
+    def _tool_x11_activate_window(self, args: dict[str, Any]) -> ToolReply:
+        effective, code, x11 = self._x11(args)
+        window_id = int(args["window_id"])
+        timeout = float(args["timeout"])
+        observed = self._x11_observe_action(
+            x11,
+            window_id,
+            lambda: x11.activate_window(window_id, timeout=timeout),
+            timeout=timeout,
+        )
+        payload = {
+            "ok": True,
+            "status": "delivered",
+            "profile": effective,
+            "instance": code,
+            "window_id": args["window_id"],
+            "delivered": True,
+            "note": _X11_OBSERVE_NOTE,
+        }
+        payload.update(observed)
+        return self._reply(payload)
+
+    def _tool_x11_wait_window(self, args: dict[str, Any]) -> ToolReply:
+        effective, code, x11 = self._x11(args)
+        title = args.get("title")
+        wm_class = args.get("wm_class")
+        if title is None and wm_class is None:
+            raise InvalidArguments("x11_wait_window needs title or wm_class")
+        window = x11.wait_window(
+            title=title,
+            wm_class=wm_class,
+            timeout=float(args["timeout"]),
+            interval=float(args["interval"]),
+        )
+        payload: dict[str, Any] = {
+            "ok": True,
+            "profile": effective,
+            "instance": code,
+            "title": title,
+            "wm_class": wm_class,
+            "window": _window_payload(window) if window is not None else None,
+        }
+        if window is None:
+            payload["status"] = "timeout"
+        else:
+            payload["status"] = "ok"
+        return self._reply(payload)
+
+    def _tool_x11_wait_modal(self, args: dict[str, Any]) -> ToolReply:
+        effective, code, x11 = self._x11(args)
+        window = x11.wait_modal(timeout=float(args["timeout"]))
+        payload: dict[str, Any] = {
+            "ok": True,
+            "profile": effective,
+            "instance": code,
+            "window": _window_payload(window) if window is not None else None,
+        }
+        payload["status"] = "timeout" if window is None else "ok"
+        return self._reply(payload)
+
+    def _tool_x11_wait_window_closed(self, args: dict[str, Any]) -> ToolReply:
+        effective, code, x11 = self._x11(args)
+        window_id = args.get("window_id")
+        title = args.get("title")
+        wm_class = args.get("wm_class")
+        has_filter = title is not None or wm_class is not None
+        if window_id is not None and has_filter:
+            raise InvalidArguments(
+                "x11_wait_window_closed takes either window_id or title/wm_class, not both"
+            )
+        if window_id is None and not has_filter:
+            raise InvalidArguments("x11_wait_window_closed needs window_id, title, or wm_class")
+        closed = x11.wait_window_closed(
+            window_id,
+            title=title,
+            wm_class=wm_class,
+            timeout=float(args["timeout"]),
+            interval=float(args["interval"]),
+        )
+        payload: dict[str, Any] = {
+            "ok": True,
+            "profile": effective,
+            "instance": code,
+            "closed": bool(closed),
+            "status": "closed" if closed else "timeout",
+        }
+        if window_id is not None:
+            payload["window_id"] = window_id
+        if title is not None:
+            payload["title"] = title
+        if wm_class is not None:
+            payload["wm_class"] = wm_class
         return self._reply(payload)

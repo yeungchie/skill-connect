@@ -1819,6 +1819,11 @@ class Agent:
             protocol.X11_CLICK,
             protocol.X11_KEY,
             protocol.X11_CLOSE_WINDOW,
+            protocol.X11_TYPE_TEXT,
+            protocol.X11_SCROLL,
+            protocol.X11_DRAG,
+            protocol.X11_HOVER,
+            protocol.X11_ACTIVATE_WINDOW,
         }:
             request_id = str(message.get("request_id") or protocol.new_request_id())
             try:

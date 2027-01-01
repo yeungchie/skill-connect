@@ -32,7 +32,7 @@
 | `TransportError` / `ConnectionClosed` / `HandshakeError` | SSH、本地 socket 或连接握手失败 | 报告具体传输错误；由用户检查网络/服务；不要静默切换连接或重放副作用操作 |
 | `X11Unavailable` / `X11Disabled` | 服务端无可用 X display/缺依赖，或截屏/动作被配置禁用 | 报告用户检查服务端 `x11` 可选依赖、`DISPLAY`/`XAUTHORITY` 与 `config.toml` 的 `x11_*` 开关 |
 | `X11Busy` / `X11Timeout` | X11 侧路队列满或操作超时 | 稍后重试诊断；不要因此判断 CIW 已死 |
-| `X11FingerprintMismatch` / `X11NotActive` / `X11InvalidPoint` / `X11TargetGone` / `X11OwnershipMismatch` / `X11ActionFailed` | 动作前校验失败（窗口变化、失焦、坐标越界、目标不属于当前 CIW、未声明 `WM_DELETE_WINDOW`）或事件注入失败 | 重新 `diagnose()` 后再决定下一步；不要盲目重试同一动作 |
+| `X11FingerprintMismatch` / `X11NotActive` / `X11InvalidPoint` / `X11TargetGone` / `X11OwnershipMismatch` / `X11ActionFailed` | 动作前校验失败（窗口变化、失焦、坐标越界、目标不属于当前 CIW、未声明 `WM_DELETE_WINDOW`、WM 不支持 EWMH 激活）或事件注入失败 | 重新 `diagnose()` 后再决定下一步；不要盲目重试同一动作 |
 | SKILL 执行出错或出现模态弹窗 | 函数报错、参数不符、权限不足或其它状态提示 | 读取异常信息或弹窗内容（`WindowInfo.title`、必要时 `screenshot()`）确认原因，再调整调用或按需使用 X11 侧路 |
 
 `timeout` / `uncertain` 只在为 `Instance`（或 `exec`）配置了有限超时时出现；默认不设超时，CIW 阻塞会一直等待。X11 侧路独立于 CIW 队列；`inst.close()` / `client.close()` 会结束等待。
@@ -55,10 +55,10 @@
 
 ## 已知限制
 
-- X11 只提供侧路只读 `diagnose()` / `screenshot()` 与显式单步 `close_window()` / `key()` / `click()`（服务端默认 `x11_actions=false` 禁用，需要时显式开启）；没有自动恢复、图像识别、语义按钮或自动重试。`WindowInfo` 仅含顶层窗口，`title` 等属性可能不包含提示正文或按钮文字；`screenshot()` 返回像素图像。`close_window()` 是 `WM_DELETE_WINDOW` 关闭请求，不等价于 OK/Yes 等语义按钮；动作异步生效，可用 `diagnose()` / `screenshot()` 观察状态。
+- X11 只提供侧路只读 `diagnose()` / `screenshot()` / `keys()` / `wait_*()` 与显式动作 `close_window()` / `key()` / `key_active()` / `type_text()` / `click()` / `scroll()` / `drag()` / `hover()` / `activate_window()`（服务端默认 `x11_actions=false` 禁用，需要时显式开启）；没有自动恢复、图像识别、语义按钮或自动重试。`WindowInfo` 仅含顶层窗口，`title` 等属性可能不包含提示正文或按钮文字；`screenshot()` 返回像素图像。`close_window()` 是 `WM_DELETE_WINDOW` 关闭请求，不等价于 OK/Yes 等语义按钮；动作异步生效，可用 `diagnose()` / `wait_*()` / `screenshot()` 观察状态。
 - 没有变量成员枚举，也没有所有命名空间的函数枚举；`ns.search_functions(pattern)` 与 `dir(ns.func)` 只覆盖本地 IL 官方函数补全缓存且不发远端请求。缓存外需要完整搜索时用 `ns.func.listFunctions("prefix")` 并配合 `SkillListIter(..., page_size=N)` 或 `to_list()`；查签名用 `fn.help()` / `fn.__doc__`（返回 `None` 也可能表示函数不存在）、`fn.describe()`、`fn.arglist()`。
 - 同一 `Instance` 的公开请求串行；没有按 `request_id` 阻塞等待或取消已投递请求的能力，也没有流式输出 API。`client.submit()` 的 `Job` 只管理当前进程内的后台调用，不能取消任务。
-- `x11.keys()` 只列当前 keymap 的基础层键名；`x11.key()` 不支持 Shift 和组合键。需要其他键名时先 `x11.keys()` 确认当前 Agent display 的可用集合。
+- `x11.keys()` 列出当前 keymap 的基础层键名；`x11.key(..., modifiers=[...])` / `x11.click(..., modifiers=[...])` 支持 keysym 名与 `ctrl`/`shift`/`alt`/`meta`/`super` 别名；`type_text()` 只支持可打印 ASCII 与 `\n`/`\t`/`\b`，不支持 Unicode/IME。
 - 远程 `Client` 同时最多一个活跃实例；本地 `Client` 可多实例。需要多个远程实例时使用多个 Client。
 - `SkillTable` 的 `key in tb` 查找是 O(n)；活列表按索引访问是 O(n) 级别；`to_list()` / `list()` / `sort()` 会物化完整外层列表，`to_list(deep=True)` 还会物化嵌套列表。`SkillListIter`、`to_list()` 与 SKILL 侧批量处理适用于不同数据规模。
 - 对象属性每次读写都是一次远端请求（`__db__` 同理）；`SkillListIter(..., page_size=N)` 只批量读取对象引用，不批量读取每个对象的属性。遍历大量对象逐属性扫描会产生往返开销；可寻找一次返回整表数据的 SKILL 函数，或在 SKILL 侧一次性执行。

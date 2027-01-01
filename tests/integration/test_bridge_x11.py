@@ -131,6 +131,11 @@ class BridgeFakeAgent:
                     protocol.X11_CLICK,
                     protocol.X11_KEY,
                     protocol.X11_CLOSE_WINDOW,
+                    protocol.X11_TYPE_TEXT,
+                    protocol.X11_SCROLL,
+                    protocol.X11_DRAG,
+                    protocol.X11_HOVER,
+                    protocol.X11_ACTIVATE_WINDOW,
                 }:
                     self.actions.append(message)
                     writer.write(
@@ -346,6 +351,61 @@ def test_bridge_forwards_x11_keymap_query(tmp_path: Path) -> None:
         assert client.x11("ABCD2345").keys(timeout=2.0) == ("Escape", "Tab")
         assert len(agent_server.keymaps) == 1
         assert agent_server.keymaps[0]["instance"] == "ABCD-2345"
+    finally:
+        client.close()
+        agent_server.close()
+
+
+def test_bridge_forwards_x11_gesture_frames(tmp_path: Path) -> None:
+    agent_server = BridgeFakeAgent("ok")
+    transport, _ = _start_bridge(tmp_path, agent_server)
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("ABCD2345")
+        x11.key_active("Tab", modifiers=["shift"], timeout=2.0)
+        x11.type_text("A\n", interval=0.0, timeout=2.0)
+        x11.scroll(
+            0x2E00008,
+            10,
+            20,
+            direction="up",
+            amount=2,
+            expect_fingerprint="fp",
+            timeout=2.0,
+        )
+        x11.drag(
+            0x2E00008,
+            (10, 20),
+            (30, 40),
+            steps=4,
+            duration=0.0,
+            expect_fingerprint="fp",
+            timeout=2.0,
+        )
+        x11.hover(
+            0x2E00008,
+            10,
+            20,
+            duration=0.0,
+            expect_fingerprint="fp",
+            timeout=2.0,
+        )
+        x11.activate_window(0x2E00008, timeout=2.0)
+        assert [item["type"] for item in agent_server.actions] == [
+            protocol.X11_KEY,
+            protocol.X11_TYPE_TEXT,
+            protocol.X11_SCROLL,
+            protocol.X11_DRAG,
+            protocol.X11_HOVER,
+            protocol.X11_ACTIVATE_WINDOW,
+        ]
+        assert "window_id" not in agent_server.actions[0]
+        assert agent_server.actions[0]["modifiers"] == ["Shift_L"]
+        assert agent_server.actions[1]["text"] == "A\n"
+        assert agent_server.actions[2]["direction"] == "up"
+        assert agent_server.actions[3]["start"] == [10, 20]
+        assert agent_server.actions[4]["duration"] == 0.0
+        assert agent_server.actions[5]["window_id"] == 0x2E00008
     finally:
         client.close()
         agent_server.close()

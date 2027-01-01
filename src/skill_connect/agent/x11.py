@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import math
 import os
 import queue
 import struct
@@ -17,7 +18,7 @@ import time
 import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from .. import protocol
 from .._internal import jsoncodec
@@ -37,6 +38,208 @@ from ..errors import (
 
 X11_QUEUE_SIZE = 8
 _RESOURCE_BASE_MASK = ~0x1FFFFF
+_ACTION_KINDS = frozenset(
+    {
+        protocol.X11_CLICK,
+        protocol.X11_KEY,
+        protocol.X11_CLOSE_WINDOW,
+        protocol.X11_TYPE_TEXT,
+        protocol.X11_SCROLL,
+        protocol.X11_DRAG,
+        protocol.X11_HOVER,
+        protocol.X11_ACTIVATE_WINDOW,
+    }
+)
+_MOUSE_BUTTON_DETAILS = {"left": 1, "middle": 2, "right": 3}
+_MOUSE_BUTTONS = frozenset(_MOUSE_BUTTON_DETAILS)
+_WHEEL_DIRECTIONS = {"up": 4, "down": 5, "left": 6, "right": 7}
+_TEXT_CONTROLS = {"\n": "Return", "\t": "Tab", "\b": "BackSpace"}
+_MODIFIER_ALIASES = {
+    "ctrl": "Control_L",
+    "control": "Control_L",
+    "shift": "Shift_L",
+    "alt": "Alt_L",
+    "meta": "Meta_L",
+    "super": "Super_L",
+}
+_MODIFIER_NAMES = frozenset(
+    {
+        "Shift_L",
+        "Shift_R",
+        "Control_L",
+        "Control_R",
+        "Alt_L",
+        "Alt_R",
+        "Meta_L",
+        "Meta_R",
+        "Super_L",
+        "Super_R",
+        "Hyper_L",
+        "Hyper_R",
+    }
+)
+
+
+class _ActionProtocolError(ValueError):
+    pass
+
+
+def _parse_int(message: Mapping[str, Any], name: str, *, default: Any, minimum: int) -> int:
+    value = message.get(name, default)
+    if value is None or value is _MISSING:
+        raise _ActionProtocolError(f"{name} is required")
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise _ActionProtocolError(f"{name} must be an integer")
+    if value < minimum:
+        raise _ActionProtocolError(f"{name} must be >= {minimum}")
+    return value
+
+
+def _parse_number(
+    message: Mapping[str, Any],
+    name: str,
+    *,
+    default: Any,
+    allow_zero: bool,
+) -> float:
+    value = message.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _ActionProtocolError(f"{name} must be a finite number")
+    number = float(value)
+    if not math.isfinite(number) or (number < 0 if allow_zero else number <= 0):
+        raise _ActionProtocolError(
+            f"{name} must be {'non-negative' if allow_zero else 'positive'} and finite"
+        )
+    return number
+
+
+def _parse_point(message: Mapping[str, Any], name: str) -> tuple[int, int]:
+    raw = message.get(name)
+    if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+        raise _ActionProtocolError(f"{name} must be an [x, y] pair")
+    x, y = raw
+    if (
+        isinstance(x, bool)
+        or not isinstance(x, int)
+        or isinstance(y, bool)
+        or not isinstance(y, int)
+    ):
+        raise _ActionProtocolError(f"{name} coordinates must be integers")
+    if x < 0 or y < 0:
+        raise _ActionProtocolError(f"{name} coordinates must be non-negative")
+    return x, y
+
+
+def _parse_modifiers(message: Mapping[str, Any]) -> tuple[str, ...]:
+    raw = message.get("modifiers")
+    if raw is None:
+        return ()
+    if not isinstance(raw, (list, tuple)):
+        raise _ActionProtocolError("modifiers must be a list of keysym names")
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str) or not item:
+            raise _ActionProtocolError("modifiers must contain non-empty keysym names")
+        canonical = _MODIFIER_ALIASES.get(item.casefold(), item)
+        if canonical not in _MODIFIER_NAMES:
+            raise _ActionProtocolError(f"{item!r} is not a supported modifier keysym")
+        if canonical not in seen:
+            seen.add(canonical)
+            result.append(canonical)
+    return tuple(result)
+
+
+_MISSING = object()
+
+
+def _parse_action_fields(kind: str, message: Mapping[str, Any]) -> dict[str, Any]:
+    fields: dict[str, Any] = {"kind": kind}
+    if kind in {protocol.X11_CLOSE_WINDOW, protocol.X11_ACTIVATE_WINDOW}:
+        return fields
+    if kind == protocol.X11_CLICK:
+        fields["x"] = _parse_int(message, "x", default=_MISSING, minimum=0)
+        fields["y"] = _parse_int(message, "y", default=_MISSING, minimum=0)
+        button = message.get("button", "left")
+        if not isinstance(button, str) or button not in _MOUSE_BUTTONS:
+            raise _ActionProtocolError("button must be 'left', 'middle', or 'right'")
+        fields["button"] = button
+        fields["clicks"] = _parse_int(message, "clicks", default=1, minimum=1)
+        fields["interval"] = _parse_number(message, "interval", default=0.1, allow_zero=True)
+        fields["modifiers"] = _parse_modifiers(message)
+        return fields
+    if kind == protocol.X11_KEY:
+        key = message.get("key")
+        if not isinstance(key, str) or not key:
+            raise _ActionProtocolError("key must be a non-empty string")
+        fields["key"] = key
+        fields["modifiers"] = _parse_modifiers(message)
+        return fields
+    if kind == protocol.X11_TYPE_TEXT:
+        text = message.get("text")
+        if not isinstance(text, str):
+            raise _ActionProtocolError("text must be a string")
+        for char in text:
+            if char in _TEXT_CONTROLS or " " <= char <= "~":
+                continue
+            raise _ActionProtocolError(
+                f"unsupported character {char!r}; "
+                "only printable ASCII and \\n/\\t/\\b are supported"
+            )
+        fields["text"] = text
+        fields["interval"] = _parse_number(message, "interval", default=0.01, allow_zero=True)
+        return fields
+    if kind == protocol.X11_SCROLL:
+        fields["x"] = _parse_int(message, "x", default=_MISSING, minimum=0)
+        fields["y"] = _parse_int(message, "y", default=_MISSING, minimum=0)
+        direction = message.get("direction", "down")
+        if not isinstance(direction, str) or direction not in _WHEEL_DIRECTIONS:
+            raise _ActionProtocolError("direction must be 'up', 'down', 'left', or 'right'")
+        fields["direction"] = direction
+        fields["amount"] = _parse_int(message, "amount", default=3, minimum=1)
+        return fields
+    if kind == protocol.X11_DRAG:
+        fields["start"] = _parse_point(message, "start")
+        fields["end"] = _parse_point(message, "end")
+        button = message.get("button", "left")
+        if not isinstance(button, str) or button not in _MOUSE_BUTTONS:
+            raise _ActionProtocolError("button must be 'left', 'middle', or 'right'")
+        fields["button"] = button
+        fields["steps"] = _parse_int(message, "steps", default=12, minimum=1)
+        fields["duration"] = _parse_number(message, "duration", default=0.25, allow_zero=True)
+        return fields
+    if kind == protocol.X11_HOVER:
+        fields["x"] = _parse_int(message, "x", default=_MISSING, minimum=0)
+        fields["y"] = _parse_int(message, "y", default=_MISSING, minimum=0)
+        fields["duration"] = _parse_number(message, "duration", default=0.2, allow_zero=True)
+        return fields
+    raise _ActionProtocolError(f"unsupported X11 action: {kind}")
+
+
+def _check_point_in_window(
+    snapshot: X11Snapshot,
+    window: RawWindow,
+    x: int,
+    y: int,
+) -> None:
+    rect = window.frame_rect or window.client_rect
+    if rect is None:
+        raise X11TargetGone("target window has no rectangle")
+    rx, ry, rw, rh = rect
+    if not (rx <= x < rx + rw and ry <= y < ry + rh):
+        raise X11InvalidPoint(f"point ({x}, {y}) is outside window {window.window_id} bounds")
+    if not (0 <= x < snapshot.screen_width and 0 <= y < snapshot.screen_height):
+        raise X11InvalidPoint(f"point ({x}, {y}) is outside the screen")
+
+
+def _planned_action_seconds(kind: str, fields: Mapping[str, Any]) -> float:
+    if kind == protocol.X11_CLICK:
+        return max(0, fields["clicks"] - 1) * fields["interval"]
+    if kind == protocol.X11_TYPE_TEXT:
+        return max(0, len(fields["text"]) - 1) * fields["interval"]
+    if kind in {protocol.X11_DRAG, protocol.X11_HOVER}:
+        return float(fields["duration"])
+    return 0.0
 
 
 @dataclass(frozen=True)
@@ -520,12 +723,7 @@ class X11Service:
             target = self._diagnose_queue
         elif kind == protocol.X11_SCREENSHOT:
             target = self._screenshot_queue
-        elif kind in {
-            protocol.X11_KEYMAP,
-            protocol.X11_CLICK,
-            protocol.X11_KEY,
-            protocol.X11_CLOSE_WINDOW,
-        }:
+        elif kind == protocol.X11_KEYMAP or kind in _ACTION_KINDS:
             target = self._action_queue
         else:
             session.send(
@@ -594,12 +792,7 @@ class X11Service:
                 if not task.session.closed.is_set():
                     code = (
                         "X11_ACTION_FAILED"
-                        if task.kind
-                        in {
-                            protocol.X11_CLICK,
-                            protocol.X11_KEY,
-                            protocol.X11_CLOSE_WINDOW,
-                        }
+                        if task.kind in _ACTION_KINDS
                         else (
                             "X11_UNAVAILABLE"
                             if task.kind == protocol.X11_KEYMAP
@@ -959,6 +1152,12 @@ class X11Service:
             },
         )
 
+    def _send_protocol_error(self, task: _Task, message: str) -> None:
+        self._send(
+            task,
+            _error_frame(task.request_id, "PROTOCOL_ERROR", message),
+        )
+
     def _run_action(self, task: _Task) -> None:
         if time.monotonic() > task.deadline:
             self._send(
@@ -983,142 +1182,108 @@ class X11Service:
             return
 
         kind = task.kind
-        window_id = task.message.get("window_id")
-        if isinstance(window_id, bool) or not isinstance(window_id, int) or window_id <= 0:
-            self._send(
-                task,
-                _error_frame(
-                    task.request_id,
-                    "PROTOCOL_ERROR",
-                    "window_id must be a positive integer",
-                ),
-            )
+        if kind not in _ACTION_KINDS:
+            self._send_protocol_error(task, f"unsupported X11 action: {kind}")
             return
-        expect = task.message.get("expect_fingerprint")
-        if not isinstance(expect, str) or not expect:
-            self._send(
-                task,
-                _error_frame(
-                    task.request_id,
-                    "PROTOCOL_ERROR",
-                    "expect_fingerprint must be a non-empty string",
-                ),
-            )
-            return
+        message = task.message
+        raw_window = message.get("window_id")
+        raw_expect = message.get("expect_fingerprint")
+        active_target = False
+        need_fingerprint = True
+        if kind == protocol.X11_TYPE_TEXT:
+            active_target = True
+            need_fingerprint = False
+            if raw_window is not None or raw_expect is not None:
+                self._send_protocol_error(task, "X11_TYPE_TEXT does not take a window target")
+                return
+        elif kind == protocol.X11_KEY and raw_window is None and raw_expect is None:
+            active_target = True
+            need_fingerprint = False
+        elif kind == protocol.X11_ACTIVATE_WINDOW:
+            need_fingerprint = False
 
-        x: int | None = None
-        y: int | None = None
-        button: str | None = None
-        key: str | None = None
-        if kind == protocol.X11_CLICK:
-            raw_x = task.message.get("x")
-            raw_y = task.message.get("y")
-            if (
-                isinstance(raw_x, bool)
-                or not isinstance(raw_x, int)
-                or isinstance(raw_y, bool)
-                or not isinstance(raw_y, int)
-                or raw_x < 0
-                or raw_y < 0
-            ):
-                self._send(
-                    task,
-                    _error_frame(
-                        task.request_id,
-                        "PROTOCOL_ERROR",
-                        "x and y must be non-negative integers",
-                    ),
-                )
+        window_id: int | None = None
+        expect: str | None = None
+        if not active_target:
+            if isinstance(raw_window, bool) or not isinstance(raw_window, int) or raw_window <= 0:
+                self._send_protocol_error(task, "window_id must be a positive integer")
                 return
-            x, y = raw_x, raw_y
-            button_value = task.message.get("button", "left")
-            if not isinstance(button_value, str) or button_value not in {
-                "left",
-                "middle",
-                "right",
-            }:
-                self._send(
-                    task,
-                    _error_frame(
-                        task.request_id,
-                        "PROTOCOL_ERROR",
-                        "button must be 'left', 'middle', or 'right'",
-                    ),
-                )
+            window_id = raw_window
+        if need_fingerprint:
+            if not isinstance(raw_expect, str) or not raw_expect:
+                self._send_protocol_error(task, "expect_fingerprint must be a non-empty string")
                 return
-            button = button_value
-        elif kind == protocol.X11_KEY:
-            key_value = task.message.get("key")
-            if not isinstance(key_value, str) or not key_value:
-                self._send(
-                    task,
-                    _error_frame(
-                        task.request_id,
-                        "PROTOCOL_ERROR",
-                        "key must be a non-empty string",
-                    ),
-                )
-                return
-            key = key_value
-        elif kind != protocol.X11_CLOSE_WINDOW:
-            self._send(
-                task,
-                _error_frame(
-                    task.request_id,
-                    "PROTOCOL_ERROR",
-                    f"unsupported X11 action: {kind}",
-                ),
-            )
+            expect = raw_expect
+
+        try:
+            fields = _parse_action_fields(kind, message)
+        except _ActionProtocolError as exc:
+            self._send_protocol_error(task, str(exc))
             return
 
         try:
             backend = self._ensure_backend("_action_backend")
             snapshot = backend.snapshot()
-            found = None
-            for item in snapshot.windows:
-                if item.window_id == window_id or item.frame_window_id == window_id:
-                    found = item
-                    break
-            if found is None or not found.viewable:
-                raise X11TargetGone(f"window {window_id} is not a viewable target")
-            owned = {item.window_id for item in owned_windows(snapshot, self.ciw_pid)}
-            if found.window_id not in owned:
-                raise X11OwnershipMismatch(f"window {window_id} does not belong to this CIW")
-            current_fingerprint = window_fingerprint(found)
-            if current_fingerprint != expect:
-                raise X11FingerprintMismatch(
-                    f"window {window_id} fingerprint changed: "
-                    f"expected {expect}, got {current_fingerprint}"
-                )
+            owned = owned_windows(snapshot, self.ciw_pid)
+            owned_ids = {item.window_id for item in owned}
+            found: RawWindow | None = None
+            if active_target:
+                focused_id = snapshot.focused_window_id
+                if focused_id is None:
+                    raise X11NotActive("no focused window owned by this CIW")
+                for item in owned:
+                    if item.window_id == focused_id or item.frame_window_id == focused_id:
+                        found = item
+                        break
+                if found is None or not found.viewable:
+                    raise X11NotActive("focused window is not owned by this CIW")
+            else:
+                assert window_id is not None
+                for item in snapshot.windows:
+                    if item.window_id == window_id or item.frame_window_id == window_id:
+                        found = item
+                        break
+                if found is None or not found.viewable:
+                    raise X11TargetGone(f"window {window_id} is not a viewable target")
+                if found.window_id not in owned_ids:
+                    raise X11OwnershipMismatch(f"window {window_id} does not belong to this CIW")
+                if expect is not None:
+                    current_fingerprint = window_fingerprint(found)
+                    if current_fingerprint != expect:
+                        raise X11FingerprintMismatch(
+                            f"window {window_id} fingerprint changed: "
+                            f"expected {expect}, got {current_fingerprint}"
+                        )
+
             if kind == protocol.X11_CLOSE_WINDOW:
                 if "WM_DELETE_WINDOW" not in found.protocols:
                     raise X11ActionFailed(
                         f"window {found.window_id} does not support WM_DELETE_WINDOW"
                     )
-            else:
+            elif kind != protocol.X11_ACTIVATE_WINDOW:
                 active_ids = {found.window_id, found.frame_window_id}
-                active_id = snapshot.active_window_id
-                focused_id = snapshot.focused_window_id
-                is_active = active_id is not None and active_id in active_ids
-                is_focused = focused_id is not None and focused_id in active_ids
-                if kind == protocol.X11_KEY:
+                is_active = snapshot.active_window_id in active_ids
+                is_focused = snapshot.focused_window_id in active_ids
+                if kind in {protocol.X11_KEY, protocol.X11_TYPE_TEXT}:
                     if not is_focused:
-                        raise X11NotActive(f"window {window_id} does not have input focus")
+                        raise X11NotActive(f"window {found.window_id} does not have input focus")
                 elif not (is_active or is_focused):
-                    raise X11NotActive(f"window {window_id} is not the active or focused window")
-                if kind == protocol.X11_CLICK:
-                    assert x is not None and y is not None
-                    rect = found.frame_rect or found.client_rect
-                    if rect is None:
-                        raise X11TargetGone("target window has no rectangle")
-                    rx, ry, rw, rh = rect
-                    if not (rx <= x < rx + rw and ry <= y < ry + rh):
-                        raise X11InvalidPoint(
-                            f"point ({x}, {y}) is outside window {found.window_id} bounds"
-                        )
-                    if not (0 <= x < snapshot.screen_width and 0 <= y < snapshot.screen_height):
-                        raise X11InvalidPoint(f"point ({x}, {y}) is outside the screen")
-            if time.monotonic() > task.deadline:
+                    raise X11NotActive(
+                        f"window {found.window_id} is not the active or focused window"
+                    )
+                if kind in {protocol.X11_CLICK, protocol.X11_SCROLL, protocol.X11_HOVER}:
+                    _check_point_in_window(snapshot, found, fields["x"], fields["y"])
+                elif kind == protocol.X11_DRAG:
+                    start_x, start_y = fields["start"]
+                    _check_point_in_window(snapshot, found, start_x, start_y)
+                    end_x, end_y = fields["end"]
+                    if not (
+                        0 <= end_x < snapshot.screen_width and 0 <= end_y < snapshot.screen_height
+                    ):
+                        raise X11InvalidPoint(f"point ({end_x}, {end_y}) is outside the screen")
+
+            remaining = task.deadline - time.monotonic()
+            if remaining <= 0 or _planned_action_seconds(kind, fields) > remaining:
                 self._send(
                     task,
                     _error_frame(
@@ -1129,14 +1294,46 @@ class X11Service:
                     ),
                 )
                 return
+
+            target_window_id = found.window_id
             if kind == protocol.X11_CLOSE_WINDOW:
-                backend.request_close(found.window_id)
+                backend.request_close(target_window_id)
+            elif kind == protocol.X11_ACTIVATE_WINDOW:
+                backend.activate_window(target_window_id)
             elif kind == protocol.X11_CLICK:
-                assert x is not None and y is not None and button is not None
-                backend.click(x, y, button)
-            else:
-                assert key is not None
-                backend.key(key)
+                backend.click(
+                    fields["x"],
+                    fields["y"],
+                    fields["button"],
+                    clicks=fields["clicks"],
+                    interval=fields["interval"],
+                    modifiers=fields["modifiers"],
+                )
+            elif kind == protocol.X11_KEY:
+                backend.key(fields["key"], modifiers=fields["modifiers"])
+            elif kind == protocol.X11_TYPE_TEXT:
+                backend.type_text(fields["text"], interval=fields["interval"])
+            elif kind == protocol.X11_SCROLL:
+                backend.scroll(
+                    fields["x"],
+                    fields["y"],
+                    fields["direction"],
+                    fields["amount"],
+                )
+            elif kind == protocol.X11_DRAG:
+                start_x, start_y = fields["start"]
+                end_x, end_y = fields["end"]
+                backend.drag(
+                    start_x,
+                    start_y,
+                    end_x,
+                    end_y,
+                    button=fields["button"],
+                    steps=fields["steps"],
+                    duration=fields["duration"],
+                )
+            elif kind == protocol.X11_HOVER:
+                backend.hover(fields["x"], fields["y"], duration=fields["duration"])
         except X11Error as exc:
             if not isinstance(
                 exc,
@@ -1590,40 +1787,203 @@ class XlibBackend:
         self._xtest_module = xtest
         return xtest
 
-    def click(self, x: int, y: int, button: str = "left") -> None:
+    def click(
+        self,
+        x: int,
+        y: int,
+        button: str = "left",
+        *,
+        clicks: int = 1,
+        interval: float = 0.1,
+        modifiers: Sequence[str] = (),
+    ) -> None:
         xtest = self._ensure_xtest()
-        detail = {"left": 1, "middle": 2, "right": 3}.get(button)
+        detail = _MOUSE_BUTTON_DETAILS.get(button)
         if detail is None:
             raise X11ActionFailed(f"unsupported mouse button: {button!r}")
+        pressed: list[int] = []
+        button_down = False
         try:
+            modifier_codes = [self._keycode_for_name(name) for name in modifiers]
             xtest.fake_input(self._display, self._X.MotionNotify, x=int(x), y=int(y))
             self._display.sync()
-            xtest.fake_input(self._display, self._X.ButtonPress, detail)
-            self._display.sync()
-            xtest.fake_input(self._display, self._X.ButtonRelease, detail)
-            self._display.sync()
+            for code in modifier_codes:
+                xtest.fake_input(self._display, self._X.KeyPress, code)
+                pressed.append(code)
+                self._display.sync()
+            for index in range(clicks):
+                xtest.fake_input(self._display, self._X.ButtonPress, detail)
+                button_down = True
+                self._display.sync()
+                xtest.fake_input(self._display, self._X.ButtonRelease, detail)
+                button_down = False
+                self._display.sync()
+                if interval > 0 and index + 1 < clicks:
+                    time.sleep(interval)
+        except X11Error:
+            raise
         except Exception as exc:  # noqa: BLE001 - Xlib transport errors
             raise X11ActionFailed(f"XTest click failed: {exc}") from exc
+        finally:
+            if button_down:
+                with contextlib.suppress(Exception):
+                    xtest.fake_input(self._display, self._X.ButtonRelease, detail)
+                    self._display.sync()
+            self._release_keys(xtest, pressed)
 
-    def key(self, name: str) -> None:
+    def key(self, name: str, *, modifiers: Sequence[str] = ()) -> None:
         xtest = self._ensure_xtest()
+        pressed: list[int] = []
         try:
-            from Xlib import XK
-
-            keysym = XK.string_to_keysym(name)
-            if not keysym:
-                raise X11ActionFailed(f"unknown X11 keysym: {name!r}")
-            keycode = self._keycode_for_keysym(keysym)
-            if not keycode:
-                raise X11ActionFailed(f"no keycode for X11 keysym: {name!r}")
+            keycode = self._keycode_for_name(name)
+            modifier_codes = [self._keycode_for_name(item) for item in modifiers]
+            for code in modifier_codes:
+                xtest.fake_input(self._display, self._X.KeyPress, code)
+                pressed.append(code)
+                self._display.sync()
             xtest.fake_input(self._display, self._X.KeyPress, keycode)
+            pressed.append(keycode)
             self._display.sync()
             xtest.fake_input(self._display, self._X.KeyRelease, keycode)
             self._display.sync()
+            pressed.pop()
         except X11Error:
             raise
         except Exception as exc:  # noqa: BLE001 - Xlib transport errors
             raise X11ActionFailed(f"XTest key failed: {exc}") from exc
+        finally:
+            self._release_keys(xtest, pressed)
+
+    def type_text(self, text: str, *, interval: float = 0.01) -> None:
+        xtest = self._ensure_xtest()
+        pressed: list[int] = []
+        shift_code: int | None = None
+        try:
+            for index, char in enumerate(text):
+                if char in _TEXT_CONTROLS:
+                    code = self._keycode_for_name(_TEXT_CONTROLS[char])
+                    shifted = False
+                elif " " <= char <= "~":
+                    code, shifted = self._character_keycode(char)
+                else:
+                    raise X11ActionFailed(f"unsupported character for X11 input: {char!r}")
+                if shifted:
+                    if shift_code is None:
+                        shift_code = self._keycode_for_name("Shift_L")
+                    xtest.fake_input(self._display, self._X.KeyPress, shift_code)
+                    pressed.append(shift_code)
+                    self._display.sync()
+                xtest.fake_input(self._display, self._X.KeyPress, code)
+                pressed.append(code)
+                self._display.sync()
+                xtest.fake_input(self._display, self._X.KeyRelease, code)
+                self._display.sync()
+                pressed.pop()
+                if shifted:
+                    xtest.fake_input(self._display, self._X.KeyRelease, shift_code)
+                    self._display.sync()
+                    pressed.pop()
+                if interval > 0 and index + 1 < len(text):
+                    time.sleep(interval)
+        except X11Error:
+            raise
+        except Exception as exc:  # noqa: BLE001 - Xlib transport errors
+            raise X11ActionFailed(f"XTest text input failed: {exc}") from exc
+        finally:
+            self._release_keys(xtest, pressed)
+
+    def scroll(
+        self,
+        x: int,
+        y: int,
+        direction: str = "down",
+        amount: int = 3,
+    ) -> None:
+        xtest = self._ensure_xtest()
+        detail = _WHEEL_DIRECTIONS.get(direction)
+        if detail is None:
+            raise X11ActionFailed(f"unsupported scroll direction: {direction!r}")
+        button_down = False
+        try:
+            xtest.fake_input(self._display, self._X.MotionNotify, x=int(x), y=int(y))
+            self._display.sync()
+            for _ in range(amount):
+                xtest.fake_input(self._display, self._X.ButtonPress, detail)
+                button_down = True
+                self._display.sync()
+                xtest.fake_input(self._display, self._X.ButtonRelease, detail)
+                button_down = False
+                self._display.sync()
+        except X11Error:
+            raise
+        except Exception as exc:  # noqa: BLE001 - Xlib transport errors
+            raise X11ActionFailed(f"XTest scroll failed: {exc}") from exc
+        finally:
+            if button_down:
+                with contextlib.suppress(Exception):
+                    xtest.fake_input(self._display, self._X.ButtonRelease, detail)
+                    self._display.sync()
+
+    def drag(
+        self,
+        start_x: int,
+        start_y: int,
+        end_x: int,
+        end_y: int,
+        *,
+        button: str = "left",
+        steps: int = 12,
+        duration: float = 0.25,
+    ) -> None:
+        xtest = self._ensure_xtest()
+        detail = _MOUSE_BUTTON_DETAILS.get(button)
+        if detail is None:
+            raise X11ActionFailed(f"unsupported mouse button: {button!r}")
+        button_down = False
+        try:
+            xtest.fake_input(
+                self._display,
+                self._X.MotionNotify,
+                x=int(start_x),
+                y=int(start_y),
+            )
+            self._display.sync()
+            xtest.fake_input(self._display, self._X.ButtonPress, detail)
+            button_down = True
+            self._display.sync()
+            delay = duration / steps if duration > 0 else 0.0
+            for step in range(1, steps + 1):
+                ratio = step / steps
+                x = int(round(start_x + (end_x - start_x) * ratio))
+                y = int(round(start_y + (end_y - start_y) * ratio))
+                xtest.fake_input(self._display, self._X.MotionNotify, x=x, y=y)
+                self._display.sync()
+                if delay > 0:
+                    time.sleep(delay)
+            xtest.fake_input(self._display, self._X.ButtonRelease, detail)
+            button_down = False
+            self._display.sync()
+        except X11Error:
+            raise
+        except Exception as exc:  # noqa: BLE001 - Xlib transport errors
+            raise X11ActionFailed(f"XTest drag failed: {exc}") from exc
+        finally:
+            if button_down:
+                with contextlib.suppress(Exception):
+                    xtest.fake_input(self._display, self._X.ButtonRelease, detail)
+                    self._display.sync()
+
+    def hover(self, x: int, y: int, *, duration: float = 0.2) -> None:
+        xtest = self._ensure_xtest()
+        try:
+            xtest.fake_input(self._display, self._X.MotionNotify, x=int(x), y=int(y))
+            self._display.sync()
+            if duration > 0:
+                time.sleep(duration)
+        except X11Error:
+            raise
+        except Exception as exc:  # noqa: BLE001 - Xlib transport errors
+            raise X11ActionFailed(f"XTest pointer hover failed: {exc}") from exc
 
     def keymap(self) -> tuple[str, ...]:
         """Return keysym names mapped at the base level of the current keymap."""
@@ -1668,6 +2028,63 @@ class XlibBackend:
                 if best is None or candidate < best:
                     best = candidate
         return 0 if best is None else best[1]
+
+    def _keycode_for_name(self, name: str) -> int:
+        from Xlib import XK
+
+        keysym = int(XK.string_to_keysym(name))
+        if not keysym:
+            raise X11ActionFailed(f"unknown X11 keysym: {name!r}")
+        keycode = self._keycode_for_keysym(keysym)
+        if not keycode:
+            raise X11ActionFailed(f"X11 keysym {name!r} is not mapped on the current keyboard")
+        return keycode
+
+    def _character_keycode(self, char: str) -> tuple[int, bool]:
+        keysym = ord(char)
+        first, mapping = self._keyboard_mapping()
+        best: tuple[int, int] | None = None
+        for offset, syms in enumerate(mapping):
+            for index, sym in enumerate(syms[:2]):
+                if int(sym) != keysym:
+                    continue
+                candidate = (index, first + offset)
+                if best is None or candidate < best:
+                    best = candidate
+        if best is None:
+            raise X11ActionFailed(f"character {char!r} is not mapped on the current keyboard")
+        return best[1], best[0] == 1
+
+    def _release_keys(self, xtest: Any, codes: Sequence[int]) -> None:
+        for code in reversed(codes):
+            with contextlib.suppress(Exception):
+                xtest.fake_input(self._display, self._X.KeyRelease, code)
+                self._display.sync()
+
+    def activate_window(self, window_id: int) -> None:
+        try:
+            supported = self._read_atom_names(self._root, "_NET_SUPPORTED", "")
+            if "_NET_ACTIVE_WINDOW" not in supported:
+                raise X11ActionFailed(
+                    "window manager does not advertise _NET_ACTIVE_WINDOW support"
+                )
+            from Xlib.protocol import event as xevent
+
+            message = xevent.ClientMessage(
+                window=int(window_id),
+                client_type=self._atom("_NET_ACTIVE_WINDOW"),
+                data=(32, [1, self._X.CurrentTime, 0, 0, 0]),
+            )
+            self._root.send_event(
+                message,
+                event_mask=(self._X.SubstructureRedirectMask | self._X.SubstructureNotifyMask),
+                propagate=False,
+            )
+            self._display.sync()
+        except X11Error:
+            raise
+        except Exception as exc:  # noqa: BLE001 - Xlib transport errors
+            raise X11ActionFailed(f"X11 activate request failed: {exc}") from exc
 
     def request_close(self, window_id: int) -> None:
         try:

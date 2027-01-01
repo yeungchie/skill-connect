@@ -44,7 +44,45 @@ Client ↔ Bridge、Bridge ↔ Agent 都使用同一种帧：
 | `ERROR` | 双向 | 协议/执行错误 |
 | `BUSY` | 双向 | 忙状态查询与排队通知 |
 | `QUERY` | Client → Agent | 按 `request_id` 查回执 |
+| `X11_DIAGNOSE` / `X11_SCREENSHOT` / `X11_KEYMAP` | Client ↔ Agent/Bridge | X11 侧路只读诊断、截图与 keymap |
+| `X11_CLOSE_WINDOW` / `X11_KEY` / `X11_CLICK` / `X11_TYPE_TEXT` / `X11_SCROLL` / `X11_DRAG` / `X11_HOVER` / `X11_ACTIVATE_WINDOW` | Client ↔ Agent/Bridge | X11 侧路受控动作 |
 | `BYE` | 双向 | 优雅关闭 |
+
+## X11 侧路
+
+`X11_*` 请求由 Agent 的独立 sideband worker 处理，不进入 CIW 请求队列、不获取
+`Instance` 锁；Bridge 只做转发与请求归属校验。请求通用字段为 `type`、`request_id`、
+`instance`、`timeout`。`X11_DIAGNOSE` 与 `X11_KEYMAP` 返回 `RES_DATA`；截图返回
+`RES_BINARY_BEGIN` / `RES_BINARY_CHUNK` / `RES_BINARY_END`。只读接口失败或超时仍不影响
+后续诊断。
+
+动作返回 `RES_DATA`（`value=null`）；服务端在动作开始时重新解析顶层窗口、当前 CIW
+归属、活动/聚焦窗口与目标矩形，成功才投递，失败返回 `X11_*` 错误且不重试。除
+`X11_ACTIVATE_WINDOW` 外，带目标的动作要求 `window_id` 与 `expect_fingerprint`；涉及
+活动/聚焦窗口的动作还校验对应状态。`X11_KEY` 在省略 `window_id` 与
+`expect_fingerprint` 时、以及 `X11_TYPE_TEXT`，由服务端解析当前拥有输入焦点且属于本
+CIW 的窗口（`key_active` / `type_text`），不自动抢焦点。
+
+动作字段：
+
+| type | 字段 |
+| --- | --- |
+| `X11_CLOSE_WINDOW` | `window_id`、`expect_fingerprint` |
+| `X11_KEY` | `key`、`modifiers`，以及可选的 `window_id` / `expect_fingerprint` |
+| `X11_CLICK` | `window_id`、`x`、`y`、`button`、`clicks`、`interval`、`modifiers`、`expect_fingerprint` |
+| `X11_TYPE_TEXT` | `text`、`interval` |
+| `X11_SCROLL` | `window_id`、`x`、`y`、`direction`、`amount`、`expect_fingerprint` |
+| `X11_DRAG` | `window_id`、`start`、`end`、`button`、`steps`、`duration`、`expect_fingerprint` |
+| `X11_HOVER` | `window_id`、`x`、`y`、`duration`、`expect_fingerprint` |
+| `X11_ACTIVATE_WINDOW` | `window_id`（不要求指纹） |
+
+`x`/`y` 为 X screen 根坐标；`start`/`end` 为 `[x, y]` 根坐标；`button` 为
+`left`/`middle`/`right`；`direction` 为 `up`/`down`/`left`/`right`，映射滚轮按钮
+4/5/6/7；`modifiers` 为 keysym 名序列，支持别名 `ctrl`/`control`/`shift`/`alt`/`meta`/
+`super`。`X11_CLICK` 的多次点击、`X11_KEY` 的修饰键组合、`X11_DRAG` 的按下-移动-释放
+都在单个请求内完成，服务端异常路径负责释放已按下的键与按钮。`X11_TYPE_TEXT` 只接受
+可打印 ASCII 与 `\n`/`\t`/`\b`。`X11_ACTIVATE_WINDOW` 仅发送 EWMH
+`_NET_ACTIVE_WINDOW` ClientMessage，窗口管理器未声明该能力时返回明确错误。
 
 ## 握手与版本
 
