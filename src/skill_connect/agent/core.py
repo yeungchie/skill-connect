@@ -1071,6 +1071,7 @@ class Agent:
         # 任一命中就清理注册表/socket 并退出，避免留下孤儿 Agent。
         while not self.stopping.is_set():
             self._watch_wake.wait(2.0)
+            self._watch_wake.clear()
             if self.stopping.is_set():
                 return
             self._clean_transfers()
@@ -1090,7 +1091,6 @@ class Agent:
                         self.server.shutdown(socket.SHUT_RDWR)
                 self._cleanup(reason=reason)
                 return
-            self._watch_wake.clear()
 
     def _serve(self) -> None:
         assert self.server is not None

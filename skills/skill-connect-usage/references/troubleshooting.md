@@ -14,7 +14,7 @@
 | `JobClosed` | 对已关闭的 Job 取结果 | 结果已释放；需要时重新执行原任务 |
 | `TimeoutError`（`Job.result`）或 `Job.wait()` 返回 `False` | 本地等待时间到期，后台任务仍未完成 | 任务未取消；继续轮询 `job.status()` / `job.wait()`，或先检查 X11 弹窗 |
 | `SessionGone` / `SESSION_GONE` | 连接会话已断开或实例绑定已释放 | 重新建立 Client/Instance；原引用和游标不可续用 |
-| `result.value` 是 `SkillList()` | SKILL 的 `nil` 与空 list 同值，不是 `None` | 判空用 `not value` / `len(value) == 0` / `value.to_list() == []`；需要文本断言时在 SKILL 侧用 `sprintf("%L" ...)`；`x in items` 是元素 membership，不是子串匹配 |
+| `result.value` 是 `SkillList()` | SKILL 的 `nil` 与空 list 同值，不是 `None` | 判空用 `not value` / `len(value) == 0` / `value.to_list() == []`；需要文本断言时在 SKILL 侧用 `lsprintf("%L" nil)`；`x in items` 是元素 membership，不是子串匹配 |
 | `InstanceGone` / `INSTANCE_GONE` | CIW 或 Agent 在请求完成前消失 | 不要自动重试；向用户报告实例失联 |
 | `BusyError` / `status == "busy"` | 队列忙（`queue=False` 快速失败或队列达到上限） | 该结果表示未执行；确认无副作用冲突后可显式重试或改用 `queue=True` |
 | `SkillTimeout` / `status == "timeout"` | 设置了有限超时且 deadline 前未执行（`executed=False`） | 明确未执行；用户确认仍要执行时可显式重发，不要当成未知结果卡住 |

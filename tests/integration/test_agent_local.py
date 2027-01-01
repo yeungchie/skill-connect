@@ -961,6 +961,25 @@ def test_agent_stays_alive_until_ciw_closes_after_exit_go(stack, monkeypatch) ->
         client.close()
 
 
+def test_ciw_watch_does_not_lose_wakeup_during_poll(stack, monkeypatch) -> None:
+    agent, _ = stack
+    calls = []
+    second_call = threading.Event()
+    original = agent._clean_transfers
+
+    def clean_transfers() -> None:
+        calls.append(time.monotonic())
+        original()
+        if len(calls) == 1:
+            agent._watch_wake.set()
+        elif len(calls) >= 2:
+            second_call.set()
+
+    monkeypatch.setattr(agent, "_clean_transfers", clean_transfers)
+    agent._watch_wake.set()
+    assert second_call.wait(1.0)
+
+
 def test_instance_exit_timeout_keeps_instance_usable(stack) -> None:
     agent, ciw = stack
     ciw.ignore_exit = True

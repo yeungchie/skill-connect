@@ -77,7 +77,7 @@ items.to_list(deep=True)
 list(items)  # 返回原生 list
 ```
 
-- 所有 list 都返回 `SkillList`；SKILL 的 `nil` 和空 list 是同一个值，都返回 `SkillList()`（假值，不是 `None`），Python 侧无法区分。`inst.exec("nil")` 与 `inst.exec("list()")` 的 `result.value` 都是 `SkillList()`；判空用 `not value` / `len(value) == 0` / `value.to_list() == []`，需要文本断言时在 SKILL 侧用 `sprintf("%L" ...)` 取得 `nil` 字面量，不要依赖 `repr(SkillList())`。
+- 所有 list 都返回 `SkillList`；SKILL 的 `nil` 和空 list 是同一个值，都返回 `SkillList()`（假值，不是 `None`），Python 侧无法区分。`inst.exec("nil")` 与 `inst.exec("list()")` 的 `result.value` 都是 `SkillList()`；判空用 `not value` / `len(value) == 0` / `value.to_list() == []`，需要文本断言时在 SKILL 侧用 `lsprintf("%L" nil)` 取得 `"nil"` 字符串，不要依赖 `repr(SkillList())`。
 - 索引与原地修改作用于原链表槽位；`reverse()`、`sort()`、`insert()`、`del`、切片赋值保持原链表头身份，其他指向同一链表的变量能看到修改。
 - 非空链表不能通过原地修改变成空表：`del` 最后一个元素、`pop()` 唯一元素、切片清空、`*= 0` 等会抛 `ValueError`；需要清空时给槽位显式赋 `[]`。不提供 `clear()`。如果有其他变量共享同一链表，给一个槽位赋 `[]` 只会断开该槽位，其他变量仍指向旧链表；没有既保持共享关系又原地清空的 API。
 - 切片、`to_list()`、`list(...)`、`+`、`*` 返回原生外层 `list`；其中嵌套元素仍可能是 `SkillList`，可继续读写。`to_list(deep=True)` 与迭代器的 `deep=True` 递归把嵌套列表转为原生 list；对象、table 仍是活引用，递归最多展开 32 层，更深处的列表保留为 `SkillList`。

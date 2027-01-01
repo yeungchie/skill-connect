@@ -15,7 +15,7 @@
 | 枚举结果（切片、`table_items` 等） | 原生 `list`；默认嵌套列表仍是 `SkillList`，`deep` 变体递归转原生 list |
 | 不可序列化对象 | `RemoteRef`（CIW 中的活引用） |
 
-所有 list 都返回活引用；SKILL 中 `nil` 与空 list 是同一个值，都呈现为 `SkillList()`（假值，不是 `None`），Python 侧无法区分。`inst.exec("nil")` / `inst.exec("list()")` 的 `result.value` 都是 `SkillList()`；判空用 `not value` / `to_list() == []`，需要文本断言时在 SKILL 侧用 `sprintf("%L" ...)` 取得 `nil` 字面量。
+所有 list 都返回活引用；SKILL 中 `nil` 与空 list 是同一个值，都呈现为 `SkillList()`（假值，不是 `None`），Python 侧无法区分。`inst.exec("nil")` / `inst.exec("list()")` 的 `result.value` 都是 `SkillList()`；判空用 `not value` / `to_list() == []`，需要文本断言时在 SKILL 侧用 `lsprintf("%L" nil)` 取得 `"nil"` 字符串。
 客户端不会为了判断真假而静默复制列表，只有切片、`to_list()`、`list(...)`、`+`、`*`
 等显式派生操作才返回原生 `list`；`to_list(deep=True)` 与迭代器的 `deep=True` 会递归
 把嵌套列表也转成原生 list。

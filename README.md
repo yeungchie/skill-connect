@@ -390,7 +390,7 @@ cfg["count"] = 3
 - SKILL 的 `nil` 与空 list 是同一个值，Python 侧都呈现为 `SkillList()`（假值，不是
   `None`）：`inst.exec("nil")` 与 `inst.exec("list()")` 的 `result.value` 没有区别，
   只能按空列表判断。判空用 `not value`、`len(value) == 0` 或 `value.to_list() == []`；
-  需要文本断言时在 SKILL 侧用 `sprintf("%L" ...)` 等取得 `"nil"` 字面量，不要依赖
+  需要文本断言时在 SKILL 侧用 `lsprintf("%L" nil)` 取得 `"nil"` 字符串，不要依赖
   `repr(SkillList())` 的显示文本。
 - `value in items` 对 `SkillList` 是按元素 `equal` 的 membership 判断，不是子串或模式
   匹配；字符串包含判断使用字符串本身的操作，列表元素存在于 SKILL 侧用 `member` 等函数。
@@ -605,9 +605,9 @@ with Client.host("eda-01", user="virtuoso-user") as client:
   执行，启动脚本会先把 Virtuoso 工作目录恢复到调用方的 `cwd`；原项目目录中的 `.cdsinit`
   不参与该启动流程。命令模板不要带 `-nograph`/`-nocdsinit`，不要自行 `cd` 或依赖相对路径；
   路径参数请使用绝对路径或通过 `cwd=` 指定。
-- `headless_gui` 不会自动继承原工程的 `cds.lib`；使用隔离 `cwd=` 时在该目录放一份
-  `cds.lib`，用绝对路径 `INCLUDE` 原工程 `cds.lib` 即可让 PDK 与工程库可见（默认行为
-  不变）：
+- `headless_gui` 不会自动继承原工程的 `cds.lib`；使用隔离 `cwd=` 时在服务端该目录放
+  一份 `cds.lib`，用绝对路径 `INCLUDE` 原工程 `cds.lib` 即可让 PDK 与工程库可见（默认
+  行为不变；`cwd` 与包含路径均为服务端路径）：
 
   ```text
   INCLUDE /abs/path/to/project/cds.lib

@@ -276,21 +276,19 @@ with Client.host("eda-01", user="virtuoso-user") as client:
 
 ### 隔离 `cwd` 的 `cds.lib` 夹具
 
-`headless_gui(cwd=...)` 不会自动继承原项目的 `cds.lib`。在隔离目录放置一份 `cds.lib`，以绝对路径 `INCLUDE` 原工程 `cds.lib`；Cadence 会按原文件位置继续解析其中的相对路径，PDK 与工程库即可见：
+`headless_gui(cwd=...)` 不会自动继承原项目的 `cds.lib`。在服务端隔离目录放置一份 `cds.lib`，以绝对路径 `INCLUDE` 原工程 `cds.lib`；Cadence 会按原文件位置继续解析其中的相对路径，PDK 与工程库即可见。`cwd` 与以下路径都是服务端路径，远程 Client 通过 `Client.run`/`Client.open` 操作目标机：
 
 ```text
 INCLUDE /abs/path/to/project/cds.lib
 ```
 
 ```python
-from pathlib import Path
-
-
-def prepare_isolated_cwd(workdir, project_dir):
-    target = Path(workdir).expanduser().resolve()
-    source = Path(project_dir).expanduser().resolve() / "cds.lib"
-    target.mkdir(parents=True, exist_ok=True)
-    (target / "cds.lib").write_text(f"INCLUDE {source}\n", encoding="utf-8")
+def prepare_isolated_cwd(client, workdir, project_dir):
+    target = workdir.rstrip("/") or "/"
+    source = f"{project_dir.rstrip('/') or '/'}/cds.lib"
+    client.run(["mkdir", "-p", target], check=True)
+    with client.open(f"{target}/cds.lib", "w", encoding="utf-8") as handle:
+        handle.write(f"INCLUDE {source}\n")
     return target
 ```
 
