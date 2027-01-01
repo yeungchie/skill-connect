@@ -205,7 +205,7 @@ with sessions[0].instance(timeout=600) as inst:
 保留各自的有限超时。
 
 设置了执行超时且已投递给 CIW 的请求得到 `uncertain` 后，可用
-`inst.wait_receipt(request_id, timeout=30.0, interval=0.2)` 继续等待同一请求的迟到回执：
+`inst.wait_receipt(request_id, *, timeout=30.0, interval=0.2)` 继续等待同一请求的迟到回执：
 它只轮询 `query()`，不会重放原请求；`uncertain` 或暂未找到回执会继续轮询，返回
 `ok` / 最终错误结果，超时抛 `SkillTimeout`。`query(request_id)` 仍是单次只读查询；
 回执由 Agent 在内存中保留约 10 分钟、每实例最多 100 条，Agent 重启即丢失。
@@ -664,7 +664,7 @@ CIW 被模态弹窗阻塞时，可通过 Agent 的 X11 侧路查看和操作现�
 `Instance` 时显式设置较短 `timeout`，把 `UncertainError`（结构化调用）或
 `Result.status == "uncertain"`（`inst.exec`）当作归还控制权，输出 `request_id` 结束本次
 调用；下一次调用用 `session.x11()` 查看并处置弹窗，最后用 `wait_receipt(request_id, ...)`
-或 `query(request_id)` 获取最终回执。
+有界等待终态，或用 `query(request_id)` 查询当前回执。
 Agent Skill 的 `references/recipes.md` 给出了完整三步示例。下面的片段演示 CIW 已阻塞时的
 X11 操作：
 
