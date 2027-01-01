@@ -231,3 +231,10 @@ def test_agent_records_origin_from_environment(
 
     monkeypatch.setenv("SKILL_CONNECT_HEADLESS_ORIGIN", "unexpected")
     assert Agent(runtime=tmp_path, transport="tcp", code="ABCD2345").origin == "manual"
+
+
+def test_agent_cleanup_wakes_ciw_watch(tmp_path: Path) -> None:
+    agent = Agent(runtime=tmp_path, transport="tcp", code="ABCD2345")
+    agent._cleanup()
+    assert agent.stopping.is_set()
+    assert agent._watch_wake.is_set()

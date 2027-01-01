@@ -6,6 +6,10 @@ from skill_connect import Client
 from skill_connect.errors import SkillConnectError
 
 
+def _code_key(code):
+    return code.replace("-", "").replace(" ", "").upper()
+
+
 def run_skill(instance, code):
     return instance.exec(code)
 
@@ -45,7 +49,7 @@ def build_parser():
 def find_session(client, args):
     sessions = client.sessions
     if args.code is not None:
-        matches = [item for item in sessions if item.code == args.code]
+        matches = [item for item in sessions if item.code == _code_key(args.code)]
     else:
         matches = [item for item in sessions if item.label == args.label]
     if not matches:

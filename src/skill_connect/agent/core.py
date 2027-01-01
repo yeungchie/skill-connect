@@ -1011,6 +1011,7 @@ class Agent:
             if self.stopping.is_set():
                 return
             self.stopping.set()
+            self._watch_wake.set()
             self.x11.close()
             # 先摘掉实例注册，Bridge/CLI 之后就不会再发现这个 Agent。
             self._remove_runtime_files()

@@ -5,6 +5,10 @@ import argparse
 from skill_connect import Client
 
 
+def _code_key(code):
+    return code.replace("-", "").replace(" ", "").upper()
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         description="Run SKILL expressions against an existing session without restarting Virtuoso."
@@ -32,7 +36,7 @@ def build_parser():
 def select_session(client, args):
     sessions = client.sessions
     if args.code is not None:
-        matches = [item for item in sessions if item.code == args.code]
+        matches = [item for item in sessions if item.code == _code_key(args.code)]
     elif args.label is not None:
         matches = [item for item in sessions if item.label == args.label]
     elif len(sessions) == 1:

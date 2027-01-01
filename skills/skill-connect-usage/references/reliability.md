@@ -22,7 +22,7 @@
 - 未设置超时时不会因等待时间产生 `timeout` 或 `uncertain`。CIW 被模态框或死锁阻塞时会一直等待；`inst.close()` / `client.close()` 会结束等待，等待中的客户端调用收到 `SessionGone`。实例/CIW 本身消失会返回 `INSTANCE_GONE` / `InstanceGone`。
 - `inst.query(request_id)` 查询同一请求的已有迟到回执（不阻塞、不重放）；仍为 `uncertain` 表示尚未完成，最终回执为 `ok` / `error`。回执保留约 10 分钟、每实例最多 100 条，过期或不存在时 `query` 返回 `status == "rejected"` 且 `error.code == "RECEIPT_NOT_FOUND"`。
 - `inst.wait_receipt(request_id, *, timeout=30.0, interval=0.2)` 有界轮询 `query()` 直到终态：`uncertain` 与暂未找到回执会继续轮询，`ok` 或最终错误结果原样返回，超时抛 `SkillTimeout`；不重放原请求。`wait_receipt()` 超时只说明在给定观察窗内没有拿到终态，不表示原请求失败或未执行。
-- `Result` 字段包括 `status`、`executed`、`retryable`、`request_id`。`retryable` 是信息字段，不构成自动重试。`UncertainError`、`SkillTimeout` 等异常同样带 `request_id`；`SkillTimeout` 表示未执行，没有可查的迟到回执，`uncertain` 对应可查询的迟到回执。
+- `Result` 字段包括 `status`、`executed`、`retryable`、`request_id`。`retryable` 是信息字段，不构成自动重试。`UncertainError`、`SkillTimeout` 等异常同样带 `request_id`；执行路径的 `SkillTimeout`（`status == "timeout"`、`executed=False`）表示未执行，`uncertain` 对应可查询的迟到回执；`wait_receipt()` 抛出的 `SkillTimeout` 只表示观察窗内未拿到终态。
 - `inst.query(request_id)` 只读已有回执；Agent 只在内存中保留最近回执：约 10 分钟、每实例最多 100 条，Agent 重启即丢失。
 - 没有取消已投递给 CIW 的在途请求的能力；客户端断开只能取消尚未被 Worker 取出的排队请求。`wait_receipt()` 是只读等待，不会修改或重放原请求。进程内的 `Job.wait()` / `Job.result()` 只等待本地后台任务，不改变这一语义。
 - 分块传输的大结果只发送一次；完成后 `query()` 的回执带 `chunked=True` 且 `value=None`，不会重放内容。
