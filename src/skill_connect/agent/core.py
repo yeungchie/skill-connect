@@ -1600,6 +1600,7 @@ class Agent:
             if self.stopping.is_set():
                 return
             self.stopping.set()
+            self._watch_wake.set()
             if self.log is not None:
                 self.log.event(
                     "event_agent_stop",

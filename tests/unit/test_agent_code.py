@@ -238,3 +238,8 @@ def test_agent_cleanup_wakes_ciw_watch(tmp_path: Path) -> None:
     agent._cleanup()
     assert agent.stopping.is_set()
     assert agent._watch_wake.is_set()
+
+    other = Agent(runtime=tmp_path, transport="tcp", code="EFGH6789")
+    other._finish_exit_shutdown()
+    assert other.stopping.is_set()
+    assert other._watch_wake.is_set()
