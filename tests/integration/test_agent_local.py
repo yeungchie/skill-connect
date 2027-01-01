@@ -872,6 +872,21 @@ def test_instance_exit_graceful_local(stack, monkeypatch) -> None:
         client.close()
 
 
+def test_agent_stays_alive_until_ciw_closes_after_exit_go(stack, monkeypatch) -> None:
+    agent, ciw = stack
+    ciw.exit_delay = 0.4
+    monkeypatch.setattr("skill_connect.client.instance.process_alive", lambda pid: False)
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        assert inst.exit(timeout=2.0) is None
+        # EXIT_GO 已发出但 CIW 尚未消失：Agent 保持服务，供退出超时期间侧路诊断。
+        assert not agent.stopping.is_set()
+        assert agent.stopping.wait(2.0)
+    finally:
+        client.close()
+
+
 def test_instance_exit_timeout_keeps_instance_usable(stack) -> None:
     agent, ciw = stack
     ciw.ignore_exit = True

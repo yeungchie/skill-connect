@@ -587,6 +587,14 @@ with Client.host("eda-01", user="virtuoso-user") as client:
 - 返回的 `Instance` 由 Client/启动器托管：正常退出、超时或失败都会按
   CIW → 可选 WM → Xvfb 清理本次进程；失败信息包含日志路径和尾部。Agent 作为 CIW
   子进程继承 `DISPLAY`，因此 `client.x11(code=...)` 可直接截图与操作窗口。
+- `exit_timeout`（默认 `30.0`）只在 `with` 退出时传给 `inst.exit(timeout=...)`；
+  显式调用 `inst.exit(timeout=...)` 的参数语义不变。
+- `headless_gui` 启动脚本设置 `envSetVal("layout" "drmSuppressSaveDialogBox" 'boolean t)`：
+  退出时自动丢弃显示资源改动，不再被 `Save Display Information` 模态框阻塞。
+- 退出等待超时时，先尝试通过 X11 旁路收集 `diagnose()` 文本、整屏或窗口截图和启动日志
+  尾部，写到客户端临时目录并在 `SkillTimeout` 消息中给出路径，再按进程组兜底清理；
+  `with` 主体无异常但退出超时时，错误信息会额外标明
+  `with-block completed without error (exit/teardown timeout)`。
 - 返回时 Agent 已就绪并可执行请求；GUI 窗口可能稍后才完成映射，首次截图或点击前可先用
   `x11.diagnose()` 确认目标窗口已出现。
 - `skill-connect-server status` 会报告 `python-xlib`、`DISPLAY`/`XAUTHORITY`、`Xvfb`、

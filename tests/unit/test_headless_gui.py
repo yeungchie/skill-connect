@@ -79,6 +79,7 @@ def test_local_headless_gui_uses_wrapper_and_passes_gui_environment(
             screen="1600x1000x24",
             window_manager="metacity --sm-disable",
             display=99,
+            exit_timeout=12.5,
         )
         try:
             template = captured["template"]
@@ -90,6 +91,7 @@ def test_local_headless_gui_uses_wrapper_and_passes_gui_environment(
             assert captured["env"][headless.ENV_GUI_COMMAND] == "virtuoso"
             assert captured["script_path"].name == "headless_gui.il"
             assert inst.code == captured["env"][headless.ENV_CODE]
+            assert inst._exit_timeout == 12.5
         finally:
             inst._closed = True
     finally:
@@ -170,6 +172,12 @@ def test_headless_gui_validates_display_and_input_options(
             ({"display": "99"}, TypeError),
             ({"display": -1}, ValueError),
             ({"display": 1.5}, TypeError),
+            ({"exit_timeout": True}, TypeError),
+            ({"exit_timeout": "30"}, TypeError),
+            ({"exit_timeout": 0}, ValueError),
+            ({"exit_timeout": -1}, ValueError),
+            ({"exit_timeout": float("nan")}, ValueError),
+            ({"exit_timeout": float("inf")}, ValueError),
         )
         for kwargs, error in cases:
             with pytest.raises(error):

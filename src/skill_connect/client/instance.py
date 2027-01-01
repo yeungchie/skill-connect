@@ -71,6 +71,7 @@ class Instance:
         self.label = label
         self.agent_version = ""
         self._timeout = _validate_timeout(timeout)
+        self._exit_timeout = 30.0
         # 同一 Instance 的请求、上传与 namespace 缓存共用这把可重入锁。
         self._lock = threading.RLock()
         self._closed = False
@@ -624,12 +625,22 @@ class Instance:
         return self
 
     def __exit__(self, *exc: object) -> None:
+        body_failed = bool(exc) and exc[0] is not None
         if self._headless is not None and not self._exited:
             try:
                 if self._closed:
                     self._force_headless_cleanup()
                 else:
-                    self.exit()
+                    try:
+                        self.exit(timeout=self._exit_timeout)
+                    except SkillTimeout as exit_exc:
+                        if body_failed:
+                            raise
+                        raise SkillTimeout(
+                            f"{exit_exc}; the with-block completed without error "
+                            "(exit/teardown timeout)",
+                            request_id=getattr(exit_exc, "request_id", None),
+                        ) from exit_exc
             finally:
                 self.close()
         else:
@@ -672,7 +683,10 @@ class Instance:
                     from .headless import finish_headless_exit
 
                     finish_headless_exit(self.client, launch)
-            except BaseException:
+            except BaseException as exc:
+                evidence = None
+                if isinstance(exc, SkillTimeout):
+                    evidence = self._collect_exit_evidence()
                 if launch is not None:
                     from .headless import fail_headless_exit
 
@@ -682,6 +696,12 @@ class Instance:
                     with contextlib.suppress(Exception):
                         self.close()
                     self.client._forget_headless_instance(self)
+                if evidence is not None:
+                    raise SkillTimeout(
+                        f"{exc}; diagnostics saved to {evidence}",
+                        request_id=getattr(exc, "request_id", None),
+                        details=getattr(exc, "details", None),
+                    ) from exc
                 raise
             self._exited = True
             # 实例已退出，不再尝试向对端发送积压的引用释放。
@@ -692,6 +712,75 @@ class Instance:
             finally:
                 if launch is not None:
                     self.client._forget_headless_instance(self)
+
+    def _collect_exit_evidence(self) -> str | None:
+        """Best-effort X11 diagnosis/screenshot capture for an exit timeout."""
+
+        import shutil
+        import tempfile
+
+        try:
+            directory = tempfile.mkdtemp(prefix=f"skill-connect-exit-{self.code}-")
+        except OSError:
+            return None
+        saved = False
+
+        def _write(name: str, payload: bytes) -> bool:
+            try:
+                with open(os.path.join(directory, name), "wb") as handle:
+                    handle.write(payload)
+                return True
+            except OSError:
+                return False
+
+        try:
+            from .x11 import X11Session
+
+            x11 = X11Session(self.client, self.code)
+            try:
+                try:
+                    diagnosis = x11.diagnose(timeout=2.0)
+                    saved = (
+                        _write(
+                            "diagnosis.txt",
+                            repr(diagnosis).encode("utf-8", "backslashreplace"),
+                        )
+                        or saved
+                    )
+                except Exception:
+                    pass
+                shot = None
+                for scope in ("screen", "window"):
+                    try:
+                        shot = x11.screenshot(scope=scope, timeout=2.0)
+                        break
+                    except Exception:
+                        continue
+                if shot is not None:
+                    saved = _write("screenshot.png", shot.png) or saved
+            finally:
+                x11.close()
+        except Exception:
+            pass
+
+        launch = self._headless
+        if launch is not None:
+            with contextlib.suppress(Exception):
+                tail = launch.read_log_tail(self.client)
+                if tail:
+                    saved = (
+                        _write(
+                            "headless.log.tail",
+                            tail.encode("utf-8", "backslashreplace"),
+                        )
+                        or saved
+                    )
+
+        if not saved:
+            with contextlib.suppress(OSError):
+                shutil.rmtree(directory, ignore_errors=True)
+            return None
+        return directory
 
     def _force_headless_cleanup(self) -> None:
         """Client.close() 级联清理：兜底终止并解除绑定。"""

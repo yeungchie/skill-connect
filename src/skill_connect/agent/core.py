@@ -273,6 +273,7 @@ class CiwChannel:
         self.on_code: Callable[[str, dict[str, Any]], None] = lambda *a: None
         self.on_status: Callable[[str], None] = lambda *a: None
         self.on_shutdown: Callable[[], None] = lambda: None
+        self.on_eof: Callable[[], None] = lambda: None
 
     def start(self) -> None:
         threading.Thread(target=self._read_loop, name="ciw-reader", daemon=True).start()
@@ -294,6 +295,7 @@ class CiwChannel:
                     waiter.put(False)
                 for waiter in self._arg_waiters.values():
                     waiter.put({"_closed": True})
+            self.on_eof()
 
     def _dispatch(self, line: str) -> None:
         kind, _, rest = line.partition(" ")
@@ -681,6 +683,7 @@ class Agent:
         self._state_lock = threading.Lock()
         self._cleanup_lock = threading.Lock()
         self.stopping = threading.Event()
+        self._watch_wake = threading.Event()
         # EXIT_GO 已发出后，CIW 退出信号不能打断 Agent 的收尾流程。
         self._exit_go_sent = threading.Event()
         self.receipts: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
@@ -707,6 +710,7 @@ class Agent:
         self._open_instance()
         self._start_logger()
         self.ciw.on_shutdown = self._shutdown
+        self.ciw.on_eof = self._watch_wake.set
         self.ciw.on_xfer_begin = self._xfer_begin
         self.ciw.on_xfer_data = self._xfer_data
         self.ciw.on_xfer_end = self._xfer_end
@@ -1058,7 +1062,10 @@ class Agent:
     def _watch_ciw(self) -> None:
         # Virtuoso 退出时内核会关闭 CIW 管道；PID 检查是管道未及时断开的兜底。
         # 任一命中就清理注册表/socket 并退出，避免留下孤儿 Agent。
-        while not self.stopping.wait(2.0):
+        while not self.stopping.is_set():
+            self._watch_wake.wait(2.0)
+            if self.stopping.is_set():
+                return
             self._clean_transfers()
             if self.ciw._closed.is_set() or not self._ciw_alive():
                 with self.lock:
@@ -1066,10 +1073,17 @@ class Agent:
                     exiting = running is not None and running.message.get("type") == protocol.EXIT
                 if exiting:
                     # EXIT 任务还要先把成功回复冲刷给客户端并有序收尾，
-                    # 看门狗不能抢先 os._exit() 导致回复丢失。
+                    # 看门狗不能抢先清理导致回复丢失；保持唤醒立即复查。
+                    time.sleep(0.02)
+                    self._watch_wake.set()
                     continue
-                self._cleanup(reason="ciw_gone")
-                os._exit(0)
+                reason = "instance_exit" if self._exit_go_sent.is_set() else "ciw_gone"
+                if self.server is not None:
+                    with contextlib.suppress(OSError):
+                        self.server.shutdown(socket.SHUT_RDWR)
+                self._cleanup(reason=reason)
+                return
+            self._watch_wake.clear()
 
     def _serve(self) -> None:
         assert self.server is not None
@@ -1529,7 +1543,8 @@ class Agent:
         self._exit_go_sent.set()
         with contextlib.suppress(OSError):
             self.ciw.send_line(f"EXIT_GO {request_id}")
-        self._finish_exit_shutdown()
+        # 发出 EXIT_GO 后暂留 Agent：CIW 若被退出对话框阻塞，客户端仍可通过
+        # X11 侧路诊断/截图；CIW 真正退出（管道关闭）后由 ciw-watch 线程收尾。
 
     def _exit_timeout_frame(self, request_id: str, timeout: float) -> dict[str, Any]:
         return self._error_frame(

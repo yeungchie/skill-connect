@@ -38,6 +38,7 @@ from ..server.config import (
     HEADLESS_SCRIPT_NAME,
     VIRTUAL_GUI_LAUNCHER_NAME,
 )
+from .instance import _validate_exit_timeout
 from .instance import _validate_timeout as _validate_instance_timeout
 
 if TYPE_CHECKING:
@@ -792,6 +793,7 @@ def _bind_headless(
     launch: Any,
     *,
     timeout: float | None = None,
+    exit_timeout: float = 30.0,
 ) -> Instance:
     with client._bind_lock:
         if client._closed:
@@ -802,6 +804,7 @@ def _bind_headless(
         client._reject_other_active(session.code)
         instance = client._bind_session(session, timeout=timeout)
         instance._headless = launch
+        instance._exit_timeout = exit_timeout
         with client._instances_lock:
             client._headless_instances.add(instance)
         return instance
@@ -822,6 +825,7 @@ def _start_headless_locked(
     startup_timeout: float,
     timeout: float | None,
     gui: _GuiLaunchOptions | None = None,
+    exit_timeout: float = 30.0,
 ) -> Instance:
     extra_env: dict[str, str] = {}
     if gui is not None:
@@ -896,7 +900,13 @@ def _start_headless_locked(
             startup_timeout,
             launch_kind=launch_kind,
         )
-        return _bind_headless(client, session, launch, timeout=timeout)
+        return _bind_headless(
+            client,
+            session,
+            launch,
+            timeout=timeout,
+            exit_timeout=exit_timeout,
+        )
     except BaseException:
         _terminate_silently(client, launch)
         raise
@@ -955,9 +965,11 @@ def start_headless_gui(
     display: int | None = None,
     startup_timeout: float = 60.0,
     timeout: float | None = None,
+    exit_timeout: float = 30.0,
 ) -> Instance:
     startup_value = _validate_startup_timeout(startup_timeout)
     instance_timeout = _validate_instance_timeout(timeout)
+    exit_value = _validate_exit_timeout(exit_timeout)
     screen_value = _validate_screen(screen)
     window_manager_value = _validate_window_manager(window_manager)
     display_value = _validate_display(display)
@@ -983,6 +995,7 @@ def start_headless_gui(
             cwd=cwd,
             startup_timeout=startup_value,
             timeout=instance_timeout,
+            exit_timeout=exit_value,
             gui=_GuiLaunchOptions(
                 screen=screen_value,
                 window_manager=window_manager_value,

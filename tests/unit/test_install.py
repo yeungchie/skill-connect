@@ -440,6 +440,7 @@ def test_install_creates_entrypoint_skill_loader_and_config(
     assert f'load("{install_module._skill_escape(str(load_file))}")' in headless_text
     assert "SKILL_CONNECT_HEADLESS_CODE" in headless_text
     assert "ycSkillConnect::Serve()" in headless_text
+    assert "drmSuppressSaveDialogBox" not in headless_text
     assert headless_file.stat().st_mode & 0o777 == 0o640
     virtual_gui_file = server / "run-virtual-gui.sh"
     assert virtual_gui_file.is_file()
@@ -455,6 +456,7 @@ def test_install_creates_entrypoint_skill_loader_and_config(
     assert "ycSkillConnect::Stop()" in gui_text
     assert "ycSkillConnect::Start(" in gui_text
     assert "ycSkillConnect::Serve()" not in gui_text
+    assert 'envSetVal("layout" "drmSuppressSaveDialogBox" \'boolean t)' in gui_text
     assert not (server / "bash").exists()
     assert result["toml_created"] is True
     assert result["load"] == install_module.load_line(prefix)

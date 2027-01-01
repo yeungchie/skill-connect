@@ -74,7 +74,10 @@
 - `Instance.exit(timeout)` 发送专用 `EXIT` 请求；Agent 将其排入与 `EXEC`/`OP` 相同的
   队列，先发 `EXIT_PREPARE <request_id>`；SKILL bootstrap 回 `EXIT_READY <request_id>`
   后，Agent 立即清理注册表/socket、冲刷带 CIW PID 的成功回复，再发 `EXIT_GO` 并唤醒
-  SKILL 侧 `exit()`。这样即使 CIW 退出立即向子进程发信号，回复和资源回收也已完成。
+  SKILL 侧 `exit()`。发出 `EXIT_GO` 后 Agent 保持存活并继续提供 X11 侧路服务，直到
+  CIW 管道关闭/进程消失才由看门狗完成清理并退出；这样即使 CIW 退出立即向子进程发信号，
+  回复和资源回收也已完成，退出阻塞期间客户端仍可诊断/截图。`Instance.exit()` 超时时
+  会先尽力收集这些诊断与日志尾部留证，再执行 headless 进程组兜底清理。
   随后客户端按 CIW PID 等待进程真正消失（local 检查进程存活，远程经 `Client.run`
   等待 `/proc/<pid>` 消失），成功后才摘除 `active_instances` 并关闭本地 transport；
   重复调用幂等。

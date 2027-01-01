@@ -1422,6 +1422,7 @@ class Client:
         display: int | None = None,
         startup_timeout: float = 60.0,
         timeout: float | None = None,
+        exit_timeout: float = 30.0,
     ) -> Instance:
         """在隔离的虚拟 X11 显示上启动 GUI Virtuoso/CIW。"""
         from .headless import start_headless_gui
@@ -1442,6 +1443,7 @@ class Client:
             display=display,
             startup_timeout=startup_timeout,
             timeout=timeout,
+            exit_timeout=exit_timeout,
         )
 
     def _reuse_instance(

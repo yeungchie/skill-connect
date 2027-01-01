@@ -491,13 +491,151 @@ def test_headless_instance_with_calls_exit() -> None:
     client = Client.local()
     inst = Instance(client, "ABCD2345")
     calls: list[str] = []
+    timeouts: list[float] = []
     inst._headless = object()
-    inst.exit = lambda: calls.append("exit")  # type: ignore[method-assign]
+    inst._exit_timeout = 12.5
+    inst.exit = lambda *, timeout=30.0: (  # type: ignore[method-assign]
+        timeouts.append(timeout),
+        calls.append("exit"),
+    )
     inst.close = lambda: calls.append("close")  # type: ignore[method-assign]
     inst.__exit__(None, None, None)
     assert calls == ["exit", "close"]
+    assert timeouts == [12.5]
     inst._closed = True
     client.close()
+
+
+def test_headless_with_success_but_exit_timeout_is_marked() -> None:
+    client = Client.local()
+    inst = Instance(client, "ABCD2345")
+
+    def fail_exit(*, timeout: float) -> None:
+        raise SkillTimeout(f"instance {inst.display} did not exit within {timeout:g}s")
+
+    inst._headless = object()
+    inst._exit_timeout = 1.5
+    inst.exit = fail_exit  # type: ignore[method-assign]
+    try:
+        with pytest.raises(SkillTimeout, match="with-block completed without error"):
+            inst.__exit__(None, None, None)
+        inst._closed = False
+        inst._exited = False
+        with pytest.raises(SkillTimeout, match="did not exit within 1.5s") as info:
+            inst.__exit__(ValueError, ValueError("boom"), None)
+        assert "with-block completed" not in str(info.value)
+    finally:
+        inst._closed = True
+        client.close()
+
+
+def test_exit_timeout_collects_evidence_before_headless_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = Client.local()
+    inst = Instance(client, "ABCD2345")
+    launch = _FakeLaunch()
+    inst._headless = launch
+    client._headless_instances.add(inst)
+    order: list[str] = []
+    monkeypatch.setattr(
+        Instance,
+        "_request_locked",
+        lambda self, message, *, timeout: (_ for _ in ()).throw(
+            SkillTimeout("instance ABCX-2345 did not exit within 0.1s")
+        ),
+    )
+    monkeypatch.setattr(
+        Instance,
+        "_collect_exit_evidence",
+        lambda self: (order.append("capture"), "/tmp/skill-connect-evidence")[1],
+    )
+    monkeypatch.setattr(
+        headless,
+        "fail_headless_exit",
+        lambda c, p: order.append("cleanup"),
+    )
+    try:
+        with pytest.raises(SkillTimeout, match="diagnostics saved to .*skill-connect-evidence"):
+            inst.exit(timeout=0.1)
+        assert order == ["capture", "cleanup"]
+        assert inst._exited and inst._closed
+        assert inst not in client._headless_instances
+    finally:
+        client.close()
+
+
+def test_exit_timeout_without_evidence_keeps_cleanup_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = Client.local()
+    inst = Instance(client, "ABCD2345")
+    inst._headless = _FakeLaunch()
+    client._headless_instances.add(inst)
+    order: list[str] = []
+    monkeypatch.setattr(
+        Instance,
+        "_request_locked",
+        lambda self, message, *, timeout: (_ for _ in ()).throw(
+            SkillTimeout("instance ABCX-2345 did not exit within 0.1s")
+        ),
+    )
+    monkeypatch.setattr(
+        Instance,
+        "_collect_exit_evidence",
+        lambda self: order.append("capture") or None,
+    )
+    monkeypatch.setattr(
+        headless,
+        "fail_headless_exit",
+        lambda c, p: order.append("cleanup"),
+    )
+    try:
+        with pytest.raises(SkillTimeout, match="did not exit within 0.1s") as info:
+            inst.exit(timeout=0.1)
+        assert "diagnostics saved" not in str(info.value)
+        assert order == ["capture", "cleanup"]
+    finally:
+        client.close()
+
+
+def test_collect_exit_evidence_saves_diagnosis_screenshot_and_log_tail(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tempfile
+
+    client = Client.local()
+    inst = Instance(client, "ABCD2345")
+    inst._headless = _FakeLaunch(tail="log tail")
+    evidence_dir = tmp_path / "evidence"
+    evidence_dir.mkdir()
+    monkeypatch.setattr(tempfile, "mkdtemp", lambda prefix: str(evidence_dir))
+
+    class _FakeX11:
+        def __init__(self, client: Client, code: str) -> None:
+            self.closed = False
+
+        def diagnose(self, timeout: float = 5.0) -> str:
+            return "diagnosis"
+
+        def screenshot(self, *, scope: str = "window", timeout: float = 10.0) -> Any:
+            if scope == "screen":
+                raise RuntimeError("screen disabled")
+            return type("Shot", (), {"png": b"png-bytes"})()
+
+        def close(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr("skill_connect.client.x11.X11Session", _FakeX11)
+    try:
+        result = inst._collect_exit_evidence()
+        assert result == str(evidence_dir)
+        assert (evidence_dir / "diagnosis.txt").read_text(encoding="utf-8") == "'diagnosis'"
+        assert (evidence_dir / "screenshot.png").read_bytes() == b"png-bytes"
+        assert (evidence_dir / "headless.log.tail").exists()
+    finally:
+        client.close()
 
 
 def test_instance_exit_headless_success_and_failure_fallback(
