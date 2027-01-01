@@ -209,3 +209,25 @@ def test_open_instance_publishes_active_state(tmp_path: Path) -> None:
         assert "ciw_start_ticks" in data
     finally:
         agent._cleanup()
+
+
+def test_agent_records_origin_from_environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SKILL_CONNECT_HEADLESS_ORIGIN", raising=False)
+    manual = Agent(runtime=tmp_path, transport="tcp", code="ABCD2345")
+    assert manual.origin == "manual"
+
+    monkeypatch.setenv("SKILL_CONNECT_HEADLESS_ORIGIN", "headless_gui")
+    agent = Agent(runtime=tmp_path, transport="tcp", code="ABCD2345")
+    assert agent.origin == "headless_gui"
+    agent._open_instance()
+    try:
+        data = json.loads(agent._instance_file.read_text(encoding="utf-8"))
+        assert data["origin"] == "headless_gui"
+    finally:
+        agent._cleanup()
+
+    monkeypatch.setenv("SKILL_CONNECT_HEADLESS_ORIGIN", "unexpected")
+    assert Agent(runtime=tmp_path, transport="tcp", code="ABCD2345").origin == "manual"

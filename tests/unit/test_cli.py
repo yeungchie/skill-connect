@@ -687,7 +687,14 @@ def test_cli_sessions_without_config_uses_host(
 
         @property
         def sessions(self) -> tuple[SessionInfo, ...]:
-            return (SessionInfo(code="ABCD2345", label="main#1", workdir="/work"),)
+            return (
+                SessionInfo(
+                    code="ABCD2345",
+                    label="main#1",
+                    workdir="/work",
+                    origin="headless_gui",
+                ),
+            )
 
         def close(self) -> None:
             seen["closed"] = True
@@ -707,6 +714,7 @@ def test_cli_sessions_without_config_uses_host(
     assert main(["sessions", "--host", "eda-01", "--user", "virtuoso-user", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload[0]["code"] == "ABCD2345"
+    assert payload[0]["origin"] == "headless_gui"
     assert payload[0]["client_version"] == "0.2.0"
     assert payload[0]["bridge_version"] == "0.3.0"
     assert seen["host"] == "eda-01"

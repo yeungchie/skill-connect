@@ -37,7 +37,7 @@ class LocalClient(Client):
     def current(
         self,
         *,
-        lazy_init: bool = False,
+        lazy_init: bool = True,
         timeout: float | None = None,
     ) -> Instance:
         """在 RunPython/RunPythonCode 中返回当前 CIW 对应的 Instance。"""

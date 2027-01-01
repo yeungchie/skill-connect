@@ -143,12 +143,12 @@ def test_remote_client_reuses_one_transport() -> None:
     transport = GateTransport()
     client = Client._for_transport(transport)
 
-    first = client.instance("AAAA0001")
+    first = client.instance("AAAA0001", lazy_init=False)
     with pytest.raises(InstanceAlreadyActive):
         client.instance("BBBB0002")
     assert first._transport() is transport
     first.close()
-    second = client.instance("BBBB0002")
+    second = client.instance("BBBB0002", lazy_init=False)
 
     assert second._transport() is transport
     # 第二个实例先经过 sessions() 校验（此时仍未 close），随后才报 InstanceAlreadyActive。
@@ -167,7 +167,7 @@ def test_instance_execution_timeout_defaults_to_none() -> None:
     transport = GateTransport()
     client = Client._for_transport(transport)
     try:
-        instance = client.instance("AAAA0001")
+        instance = client.instance("AAAA0001", lazy_init=False)
         assert instance.timeout is None
         ops = [
             item
@@ -187,7 +187,7 @@ def test_instance_timeout_config_and_call_override() -> None:
     transport = GateTransport()
     client = Client._for_transport(transport)
     try:
-        instance = client.instance("AAAA0001", timeout=2.5)
+        instance = client.instance("AAAA0001", lazy_init=False, timeout=2.5)
         assert instance.timeout == 2.5
         ops = [
             item
@@ -228,7 +228,7 @@ def test_instance_timeout_validation() -> None:
 def test_close_wakes_unbounded_exec_waiter() -> None:
     transport = SilentExecTransport()
     client = Client._for_transport(transport)
-    instance = client.instance("AAAA0001")
+    instance = client.instance("AAAA0001", lazy_init=False)
     results: list[Any] = []
     errors: list[BaseException] = []
     try:
@@ -493,7 +493,7 @@ def test_close_during_first_connect_does_not_leak_transport() -> None:
 def test_same_instance_requests_are_serialized() -> None:
     transport = GateTransport(block_exec=True, value=7)
     client = Client._for_transport(transport)
-    instance = client.instance("AAAA0001")
+    instance = client.instance("AAAA0001", lazy_init=False)
     results: list[Any] = []
     errors: list[BaseException] = []
     first = threading.Thread(target=_run, args=(instance, "1", results, errors))
@@ -521,7 +521,7 @@ def test_same_instance_requests_are_serialized() -> None:
 def test_client_close_fails_in_flight_request() -> None:
     transport = GateTransport(block_exec=True, value=1)
     client = Client._for_transport(transport)
-    instance = client.instance("AAAA0001")
+    instance = client.instance("AAAA0001", lazy_init=False)
     errors: list[BaseException] = []
     thread = threading.Thread(target=_run, args=(instance, "1", [], errors))
     try:
@@ -538,7 +538,7 @@ def test_client_close_fails_in_flight_request() -> None:
 def test_instance_close_keeps_remote_transport_open() -> None:
     transport = GateTransport(value=3)
     client = Client._for_transport(transport)
-    instance = client.instance("AAAA0001")
+    instance = client.instance("AAAA0001", lazy_init=False)
     try:
         assert instance.exec("1").value == 3
         instance.close()
@@ -775,7 +775,7 @@ class SilentExitTransport(ExitTransport):
 def test_remote_instance_exit_cleans_instance_but_keeps_client() -> None:
     transport = ExitTransport(value=3)
     client = Client._for_transport(transport)
-    instance = client.instance("AAAA0001")
+    instance = client.instance("AAAA0001", lazy_init=False)
     try:
         assert instance.exec("1").value == 3
         assert instance.exit(timeout=1.0) is None

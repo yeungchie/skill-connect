@@ -995,6 +995,7 @@ def _session_payload(session: SessionInfo) -> dict[str, Any]:
         "ciw_alive": bool(session.ciw_alive),
         "agent_version": session.agent_version,
         "last_seen": session.last_seen,
+        "origin": session.origin,
     }
 
 

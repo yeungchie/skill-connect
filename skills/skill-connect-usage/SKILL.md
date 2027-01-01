@@ -30,20 +30,20 @@ description: 通过 skill-connect 的 Python API 或 MCP 工具接口访问运�
 ```python
 from skill_connect import Client
 
-with Client.from_config() as client:          # 也可用 Client.local() 或 Client.host(...)
-    client.check_connection()                 # 需要时主动校验并建立连接
-    sessions = client.sessions                # 每次访问都是当前快照
+with Client.from_config() as client:  # 也可用 Client.local() 或 Client.host(...)
+    client.check_connection()         # 需要时主动校验并建立连接
+    sessions = client.sessions        # 每次访问都是当前快照
     for session in sessions:
         print(session.code, session.label, session.workdir)
 
-    with sessions[0].instance() as inst:      # 多实例时选择对应 session
+    with sessions[0].instance() as inst:  # 多实例时选择对应 session
         ...
 ```
 
-- `client.sessions` 返回当前存活实例的 `SessionInfo` 元组：`code`、`label`、`pid`、`workdir`、`hostname`、`agent_alive`、`ciw_alive`、`last_seen`、`agent_version`。`session.instance(lazy_init=..., timeout=...)` 等价于 `client.instance(session.code, ...)`；快照较旧时可重新读取 `sessions`。
+- `client.sessions` 返回当前存活实例的 `SessionInfo` 元组：`code`、`label`、`pid`、`workdir`、`hostname`、`agent_alive`、`ciw_alive`、`last_seen`、`agent_version`、`origin`。`origin` 为 `manual` / `headless` / `headless_gui` / `unknown`；读取会话只做观察，不会终止任何实例。`session.instance(lazy_init=..., timeout=...)` 等价于 `client.instance(session.code, ...)`；快照较旧时可重新读取 `sessions`。
 - 版本：`client.client_version` 是客户端版本，`client.bridge_version` 是远程 Bridge 版本（本地/未连接为 `None`），`session.agent_version` / 绑定后的 `inst.agent_version` 是 Agent 版本。协议兼容但包版本不一致时会发出 `version skew` 告警；按告警定位并统一升级组件。
-- `client.instance()` 用于已知 `code` 或 `label` 但尚未取得会话快照时，必须显式给出其一，不会自动使用 `[current].instance`。`label` 重名会抛 `AmbiguousInstance`，改用 `code`；无匹配抛 `InstanceNotFound`。`lazy_init=True` 跳过绑定阶段初始化（当前为 IL 官方函数补全列表预加载），默认 `False` 保持原行为；CIW 阻塞时不需要执行 SKILL 的控制句柄可用它。
-- `client.current(*, lazy_init=False, timeout=None)` 仅用于 `RunPython` / `RunPythonCode` 子进程中的 `LocalClient`：按环境注入的当前实例 `code` / `label` 调用 `instance()` 并返回 `Instance`；没有活动 Agent 或不在这些入口启动时抛 `SkillConnectError`。
+- `client.instance()` 用于已知 `code` 或 `label` 但尚未取得会话快照时，必须显式给出其一，不会自动使用 `[current].instance`。`label` 重名会抛 `AmbiguousInstance`，改用 `code`；无匹配抛 `InstanceNotFound`。默认懒加载：绑定阶段不预加载 IL 官方函数补全列表，留到首次函数发现时再加载；显式 `lazy_init=False` 会在绑定阶段预热。CIW 阻塞时获取 `Instance` 句柄不会进入 CIW 队列。
+- `client.current(*, lazy_init=True, timeout=None)` 仅用于 `RunPython` / `RunPythonCode` 子进程中的 `LocalClient`：按环境注入的当前实例 `code` / `label` 调用 `instance()` 并返回 `Instance`；没有活动 Agent 或不在这些入口启动时抛 `SkillConnectError`。
 - `code` 不区分大小写，连字符和空格会被规范化去掉，例如 `"7K4M-2XQ9"` 与 `"7K4M2XQ9"` 等价；传给 `client.instance()` 时可直接使用 `session.code`。
 - `client.active_instances` 查看当前绑定。远程 `Client` 已绑定实例时再绑定另一个会抛 `InstanceAlreadyActive`，先 `inst.close()`。
 - `Client` 与 `Instance` 都支持 `with`。`inst.close()` 只解除绑定，不关闭 CIW；`Client.close()` 关闭整条连接。
@@ -62,7 +62,7 @@ with Client.from_config() as client:          # 也可用 Client.local() 或 Cli
 | 对象 | `obj.attr`、`obj["attr"]`、`obj.__skill__`（`has` / `call` / `printself` / `attributes` / `refresh` / `release` 等）、`obj.__db__`；funobj 与绑定 symbol 可直接 `obj(...)` |
 | plist / DPL | `ns.plist`、`ns.dpl`、`Symbol("name")`；活映射的读写与辅助接口 |
 | 原始 SKILL 代码 | `inst.exec(code, *, timeout=None, queue=True, wrap=True)` → `Result` |
-| 忙闲与迟到回执 | `inst.busy(timeout=1.0)`、`inst.query(request_id)` |
+| 忙闲与迟到回执 | `inst.busy(timeout=1.0)`、`inst.query(request_id)`、`inst.wait_receipt(request_id, timeout=30.0, interval=0.2)` |
 | 后台任务 | `client.submit(fn, *args, **kwargs)` → `Job`（`status()` / `wait()` / `result()` / `close()`） |
 | X11 侧路 | `session.x11()` / `client.x11(...)`：`wait_modal()` / `wait_window()` / `wait_window_closed()` / `wait_until()`、`diagnose()`、`keys()`、`screenshot()`；`close_window()` / `key()` / `key_active()` / `type_text()` / `click()` / `scroll()` / `drag()` / `hover()` / `activate_window()`、`shot.click(x11, px, py)` |
 | 文件 | `client.open(path, ...)`（相对目标账号 HOME）、`inst.open(path, ...)`（相对 Virtuoso 当前工作目录） |
@@ -101,9 +101,10 @@ condition = x > 2
 - `inst.exec(code)` 返回 `Result` 包装，不会自动抛业务异常。先看 `result.ok` 或 `status`：`ok` / `error` / `busy` / `timeout` / `uncertain` / `rejected`；需要异常时调用 `result.raise_for_status()`。
   - 关键字段：`value`、`error`（`code`、`message`、`details`、`retryable`）、`request_id`、`executed`、`retryable`、耗时字段、`chunked`。
 - 执行超时按 `Instance` 配置：`session.instance(timeout=...)`、`client.instance(..., timeout=...)`、`client.headless(..., timeout=...)`；默认 `None` 不限制。`inst.exec(..., timeout=...)` 可单次覆盖；`timeout` 包含排队时间。`queue=True`（默认）等待队列，`queue=False` 在队列非空或 CIW 不空闲时立即返回 `busy`。Agent 队列上限 256。
+- `inst.exec()` 执行返回 `nil` 的表达式时，`result.value` 是 `SkillList()`（与空列表同值，不是 `None`）；SKILL 中 `nil` ≡ 空列表，无法从 Python 侧区分。判空用 `not value` / `len(value) == 0` / `value.to_list() == []`；`SkillList` 的 `in` 按元素 `equal` membership 判断，不是子串或模式匹配。
 - 未设置超时时，请求不会因等待时间产生 `timeout` / `uncertain`；CIW 被弹窗阻塞时会一直等待，直到有结果、连接关闭或实例失联。设置超时后：
   - `timeout` 且 `executed=False`：deadline 前尚未执行；
-  - `uncertain`（通常 `executed=True`）：已投递但结果未知，重试可能重复副作用；可用 `inst.query(request_id)` 查询同一请求的迟到回执（不阻塞、不重放）。回执由 Agent 保存在内存中（约 10 分钟、每实例最多 100 条），Agent 重启即丢失；回执不存在或过期时返回 `status == "rejected"` 且 `error.code == "RECEIPT_NOT_FOUND"`。当前没有按 `request_id` 阻塞等待或取消已投递请求的接口。
+  - `uncertain`（通常 `executed=True`）：已投递但结果未知，重试可能重复副作用；可用 `inst.query(request_id)` 单次查询，或用 `inst.wait_receipt(request_id, timeout=... , interval=...)` 有界轮询直到终态（超时抛 `SkillTimeout`），两者都不重放请求。回执由 Agent 保存在内存中（约 10 分钟、每实例最多 100 条），Agent 重启即丢失；回执不存在或过期时 `query()` 返回 `status == "rejected"` 且 `error.code == "RECEIPT_NOT_FOUND"`。没有取消已投递请求的接口。
 - `client.submit(fn, *args, **kwargs)` 返回 `Job`，在当前进程的后台线程执行 Python 可调用对象 `fn`（不是 SKILL 代码字符串）。`Job` 提供 `job_id`、`status()`、`wait(timeout=None)`、`result(timeout=None)`、`close()`；`wait` / `result` 的超时只限制本地等待，不取消任务；`close()` 仅释放已结束任务的结果与活引用，运行中调用抛 `JobRunning`。`Job` 仅存在于当前进程，需要保持 Client/Instance 存活；每次 SKILL 调用等待结果时持有 `Instance` 锁，普通请求与 `query()` / `busy()` 也需该锁，同一 Instance 的多个 Job 共享锁并可能相互等待。
 - `inst.busy()` 返回 `BusyStatus(state, queue_depth, running_request, waited_ms)`；`state` 为 `idle` / `busy` / `unknown`。`unknown` 表示 CIW 未在探测时限内响应，不代表进程已退出。
 - `INSTANCE_GONE` / `InstanceGone`：CIW 或 Agent 已失联；`exec()` 在 `Result` 中给出错误码，结构化接口直接抛异常，不会自动重绑或重试。
@@ -133,7 +134,7 @@ with session.x11() as x11:
 ```
 
 - `diagnose()` 的 `hint` 可取 `suspected_modal_dialog` / `operation_in_progress` / `None`；`WindowInfo` 字段见 `references/api.md`。
-- 若只需 `Instance` 句柄而不希望绑定阶段预加载官方函数，可用 `session.instance(lazy_init=True)`。
+- `session.instance()` 默认懒加载；只有需要显式预热官方函数缓存时才传 `lazy_init=False`。
 - 完整示例见 `references/recipes.md`；`ns.func` 结构化调用抛 `UncertainError`，`inst.exec` 返回 `Result`。
 
 ## 活引用与常见陷阱
@@ -167,10 +168,13 @@ with session.x11() as x11:
 以下只演示 skill-connect 公开 API 的调用方式；示例中的 SKILL 函数名与变量名为占位符，实际名称通过查询接口确定。
 
 ```python
-ns = inst.namespace()                  # 默认 IL；其他命名空间用 inst.namespace("...")
-fn = ns.func.some_skill_function       # 等价于 ns.func["some_skill_function"]
-value = fn(...)                        # 直接返回 SKILL 返回值或抛异常
-ns.var.some_variable = value           # 写入变量；赋值可传 Python 标量 / 列表 / 活引用
+ns = inst.namespace()  # 默认 IL；其他命名空间用 inst.namespace("...")
+
+# 等价于 ns.func["some_skill_function"]；fn(...) 直接返回 SKILL 值或抛异常
+fn = ns.func.some_skill_function
+value = fn(...)
+# 写入变量：赋值可传 Python 标量 / 列表 / 活引用
+ns.var.some_variable = value
 ```
 
 - 查找函数：`ns.search_functions("pattern")`、`dir(ns.func)`、`ns.func.listFunctions("prefix")`；查看文档：`fn.help()` / `fn.__doc__`、`fn.describe()`、`fn.arglist()`。

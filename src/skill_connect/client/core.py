@@ -1269,7 +1269,7 @@ class Client:
         code: str | None = None,
         *,
         label: str | None = None,
-        lazy_init: bool = False,
+        lazy_init: bool = True,
         timeout: float | None = None,
     ) -> Instance:
         if not isinstance(lazy_init, bool):
@@ -1476,13 +1476,13 @@ class Client:
         self,
         session: SessionInfo,
         *,
-        lazy_init: bool = False,
+        lazy_init: bool = True,
         timeout: float | None = None,
     ) -> Instance:
         instance = Instance(self, session.code, label=session.label, timeout=timeout)
         instance.agent_version = session.agent_version
         try:
-            # 默认在绑定阶段完成初始化；lazy_init=True 时留给首次使用按需完成。
+            # 默认把初始化留到首次使用；显式 lazy_init=False 时在绑定阶段预热。
             if not lazy_init:
                 instance._initialize()
         except BaseException:

@@ -11,7 +11,7 @@ MCP 不是 skill-connect 的必需入口：批处理脚本、一次性自动化�
 - `profile` 可选，缺省使用服务端启动时配置的当前 profile。需要其他 profile 时每次调用显式传入。
 - 实例类工具必须且只能传 `code` 或 `label` 之一；`code` 不区分大小写，连字符和空格会被忽略，`label` 重名时改传 `code`。
 - 不要假设存在隐式的“当前实例”。先调用 `list_instances` 获取最新快照（每次调用重新查询），找不到实例时报告 `INSTANCE_NOT_FOUND`，不要换一个实例重试。
-- `status` 只报告连接与实例可见性：连接失败时返回 `ok=false`、`connected=false` 和 `error`，本身不抛工具错误；配置/profile 错误才是工具错误。成功时 `status` / `list_instances` 含 `client_version`、`bridge_version`，每个实例含 `agent_version`。
+- `status` 只报告连接与实例可见性：连接失败时返回 `ok=false`、`connected=false` 和 `error`，本身不抛工具错误；配置/profile 错误才是工具错误。成功时 `status` / `list_instances` 含 `client_version`、`bridge_version`，每个实例含 `agent_version` 与 `origin`（`manual` / `headless` / `headless_gui` / `unknown`）；读取状态不会终止实例。
 
 ## 工具总览
 
@@ -42,7 +42,7 @@ MCP 不是 skill-connect 的必需入口：批处理脚本、一次性自动化�
 
 - `skill_exec` 在目标 CIW 执行原始 SKILL 代码，可能产生任意不可逆副作用。默认执行超时 60 秒（范围 1–600 秒，由 `timeout` 参数覆盖）。
 - `status` 为 `timeout` 或 `uncertain` 时保留 `request_id`，绝不自动重放同一请求；副作用可能已经发生。
-- `query_request(code=..., request_id=...)` 只查已有回执、不重放。`error.code == "RECEIPT_NOT_FOUND"` 可能表示请求仍在运行、回执已过期或未知，不等于请求失败；可结合 `instance_busy` / `x11_diagnose` 判断后再决定是否发起新请求。回执由 Agent 保存在内存中（约 10 分钟、每实例最多 100 条）。
+- `query_request(code=..., request_id=...)` 只查已有回执、不重放。`error.code == "RECEIPT_NOT_FOUND"` 可能表示请求仍在运行、回执已过期或未知，不等于请求失败；可结合 `instance_busy` / `x11_diagnose` 判断后再决定是否发起新请求。回执由 Agent 保存在内存中（约 10 分钟、每实例最多 100 条）。MCP 不提供阻塞等待回执的工具，可在后续调用中继续 `query_request`。
 - `instance_busy` 使用独立探测连接，返回 `state`（`idle` / `busy` / `unknown`）、`queue_depth`、`running_request`、`waited_ms`；`unknown` 只表示探测未得到响应，不等于进程退出。
 - 相同请求不要并发重复提交；多个工具调用由 MCP 服务端并行处理，但同一 `Instance` 上的普通执行仍按 `Instance` 锁串行。
 

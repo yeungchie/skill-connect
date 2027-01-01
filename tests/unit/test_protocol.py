@@ -54,6 +54,15 @@ def test_session_registry_normalizes_agent_version() -> None:
     )
 
 
+def test_session_registry_defaults_and_preserves_origin() -> None:
+    assert _session_from_registry({"instance_id": "ABCD2345"}).origin == "unknown"
+    assert _session_from_registry({"instance_id": "ABCD2345", "origin": " "}).origin == "unknown"
+    assert _session_from_registry({"instance_id": "ABCD2345", "origin": None}).origin == "unknown"
+    assert _session_from_registry({"instance_id": "ABCD2345", "origin": "headless_gui"}).origin == (
+        "headless_gui"
+    )
+
+
 def test_frame_roundtrip() -> None:
     message = {"type": "EXEC", "request_id": "r_1", "code": "1 + 2", "note": "中文"}
     data = encode_frame(message)

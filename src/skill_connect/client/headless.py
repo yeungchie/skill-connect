@@ -31,6 +31,7 @@ from ..server.config import (
     ENV_LOG_DIR,
     ENV_LOG_LEVEL,
     ENV_LOG_MAX_BYTES,
+    ENV_ORIGIN,
     ENV_PREFIX,
     ENV_RUNTIME,
     ENV_SCRIPT_NAME,
@@ -827,7 +828,9 @@ def _start_headless_locked(
     gui: _GuiLaunchOptions | None = None,
     exit_timeout: float = 30.0,
 ) -> Instance:
-    extra_env: dict[str, str] = {}
+    extra_env: dict[str, str] = {
+        ENV_ORIGIN: "headless_gui" if gui is not None else "headless",
+    }
     if gui is not None:
         extra_env[ENV_GUI_COMMAND] = _resolve_gui_command(client, command)
         extra_env[ENV_SCRIPT_NAME] = HEADLESS_GUI_SCRIPT_NAME

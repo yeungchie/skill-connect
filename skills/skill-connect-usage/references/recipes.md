@@ -14,14 +14,43 @@ with Client.from_config() as client:
     for session in sessions:
         print(session.code, session.label, session.workdir)
 
-    with sessions[0].instance() as inst:         # 多实例时选择对应 session
+    with sessions[0].instance() as inst:  # 多实例时选择对应 session
         ns = inst.namespace()
-        print(ns.name)                            # "IL"
+        print(ns.name)  # "IL"
 ```
 
 - `sessions` 每次读取都是当前快照；`session.instance()` 等价于 `client.instance(session.code)`；已知 `code` / `label` 也可直接调用 `client.instance(code, label=...)`。
+- `session.origin` 为 `manual` / `headless` / `headless_gui` / `unknown`；读取 `sessions` 只做只读观察，不会终止任何实例；不要自动清理不属于当前 Client 的会话。
 - 远程 Client 同时只能绑定一个活跃实例；绑定另一个前需 `inst.close()`。多个远程实例使用多个 Client。
 - `code` 不区分大小写，连字符和空格会被忽略；下面示例中的 `"7K4M-2XQ9"` 与 `"7K4M2XQ9"` 等价。
+
+## 复用已有会话（warm-start）
+
+已有运行中的 Virtuoso 时直接复用，不要重复调用 `headless_gui`：
+
+```python
+from skill_connect import Client, SkillConnectError
+
+with Client.from_config() as client:
+    session = next((item for item in client.sessions if item.label == "gui#123"), None)
+    if session is None:
+        raise SkillConnectError("no running session matched")
+    with session.instance() as inst:
+        print(inst.exec("1 + 2").value)
+```
+
+进程内需要连续执行多次调试时，启动一次 `headless_gui` 并复用同一个实例：
+
+```python
+with Client.from_config() as client:
+    with client.headless_gui("virtuoso") as inst:
+        for code in ["1 + 2", "3 + 4"]:
+            inst.exec(code).raise_for_status()
+```
+
+- 跨进程不提供常驻 warm-start 守护进程或显示池；`headless_gui` 每次调用都是一次新的隔离显示会话，退出后不保留。
+- 进程内测试复用单个实例即可避免每轮冷启动；需要复用时先查 `client.sessions`，没有才启动。可运行示例见 `examples/reuse_session.py`。
+- 不自动终止 `origin == "headless_gui"` 的残留会话；确认属于自己启动的进程后，按正常流程显式 `inst.exit()` 或结束对应进程。
 
 ## RunPython 中连接当前实例
 
@@ -44,12 +73,15 @@ with Client.local() as client:
 以下 SKILL 函数名与变量名为占位符；实际名称通过后文“函数发现与文档”接口获取。
 
 ```python
-ns = inst.namespace()                     # 默认 IL；其他命名空间：inst.namespace("SomeNamespace")
+ns = inst.namespace()  # 默认 IL；其他命名空间：inst.namespace("SomeNamespace")
 
-fn = ns.func.some_skill_function          # 等价于 ns.func["some_skill_function"]
-value = fn(1, 2)                          # 位置参数；关键字参数 fn(name=value) 对应 SKILL 的 ?name
-ns.var.some_variable = value              # 写入（Python 标量 / 列表 / 活引用）
-read_back = ns.var.some_variable          # 读取；未绑定抛 UnboundVariable
+# 等价于 ns.func["some_skill_function"]；fn(1, 2) 返回 SKILL 值或抛异常
+# 关键字参数 fn(name=value) 对应 SKILL 的 ?name
+fn = ns.func.some_skill_function
+value = fn(1, 2)
+# 写入可传 Python 标量 / 列表 / 活引用；读取未绑定抛 UnboundVariable
+ns.var.some_variable = value
+read_back = ns.var.some_variable
 del ns.var.some_variable
 if ns.var._is_bound("some_variable"):
     ...
@@ -73,9 +105,11 @@ items.append(6)
 items[1:3] = [20, 30]
 
 print(items[0], items[-1], len(items))
-print(items[1:4])                  # 原生 list 切片
-print(items.to_list())             # 原生外层 list 快照
-print(items.to_list(deep=True))    # 嵌套列表也转为原生 list
+print(items[1:4])  # 原生 list 切片
+
+# to_list() 返回原生外层 list 快照；deep=True 递归转换嵌套列表
+print(items.to_list())
+print(items.to_list(deep=True))
 
 for value in SkillListIter(items, page_size=256):
     print(value)
@@ -84,6 +118,7 @@ for value in SkillListIter(items, page_size=256):
 - `iter(items)`/`list(items)` 默认按服务端字节预算动态分页；固定页大小用 `SkillListIter(items, page_size=256)`，需要逐元素实时可见时用 `page_size=1`。
 - `to_list()` 返回原生外层 list（嵌套元素仍是活 `SkillList`）；`to_list(deep=True)` 递归转换嵌套列表，对象/table 仍保持活引用。大数据逐页处理用 `SkillListIter(..., deep=True)`。
 - `items.sort()`、`reverse()` 等原地操作保持链表头身份；非空链表原地改空会抛 `ValueError`，给槽位赋 `[]` 会断开该槽位与旧链表的关联。
+- SKILL 的 `nil` 与空 list 同值：`inst.exec("nil").value` 与 `inst.exec("list()").value` 都是 `SkillList()`（不是 `None`）；判空用 `not value` / `value.to_list() == []`。`x in items` 按元素 `equal` membership 判断，不是子串或模式匹配。
 
 ## 在 SKILL 代码中使用活引用（占位名）
 
@@ -92,8 +127,9 @@ for value in SkillListIter(items, page_size=256):
 ```python
 from skill_connect import skill_expr
 
-expr = skill_expr(ns.var.some_list)                 # 变量槽位 → 变量路径表达式
-result = inst.exec(f"some_skill_function({expr})")  # some_skill_function 为占位名
+# 变量槽位 → 变量路径表达式；some_skill_function 为占位名
+expr = skill_expr(ns.var.some_list)
+result = inst.exec(f"some_skill_function({expr})")
 result.raise_for_status()
 ```
 
@@ -142,11 +178,11 @@ ns.func.foreach(
 from skill_connect import Symbol, SkillTable
 
 ns = inst.namespace()
-tb = ns.var.some_table          # 已有 SKILL table 的活引用
-print(tb["missing"])            # 表默认值；默认 nil 时为 SkillList()
-tb["some_key"] = [10, 20]       # 写入 string key
+tb = ns.var.some_table     # 已有 SKILL table 的活引用
+print(tb["missing"])       # 表默认值；默认 nil 时为 SkillList()
+tb["some_key"] = [10, 20]  # 写入 string key
 tb["some_key"][1] = 99
-assert tb._get("missing", "fallback") == "fallback"   # _get 缺失时返回传入的默认参数
+assert tb._get("missing", "fallback") == "fallback"  # _get 缺失时返回传入的默认参数
 
 local = SkillTable([(Symbol("count"), 3), ("note", "created from Python")])
 ns.var.some_local_table = local  # 写入时创建新的 SKILL table（无默认值）
@@ -160,11 +196,11 @@ ns.var.some_local_table = local  # 写入时创建新的 SKILL table（无默认
 
 ```python
 ns = inst.namespace()
-plist = ns.plist(Symbol("some_plist"))    # 已有 plist 变量
+plist = ns.plist(Symbol("some_plist"))  # 已有 plist 变量
 print(plist.x, plist["y"])
 plist.x = 30
 
-dpl = ns.dpl.some_dpl                     # 已有合法 DPL 变量
+dpl = ns.dpl.some_dpl  # 已有合法 DPL 变量
 print(dpl.x, dpl["y"])
 dpl.x = 15
 ```
@@ -201,9 +237,9 @@ for name in SkillListIter(live_names, page_size=200):
 
 # 单个函数文档与参数（函数名用查到的实际名称）
 fn = ns.func.some_skill_function
-print(fn.help())        # 与 fn.__doc__ 相同；无文档 / 忙 / 超时可能为 None
-print(fn.describe())    # SKILL describe 输出，可能为 None
-print(fn.arglist())     # tuple[Symbol | str, ...]
+print(fn.help())      # 与 fn.__doc__ 相同；无文档 / 忙 / 超时可能为 None
+print(fn.describe())  # SKILL describe 输出，可能为 None
+print(fn.arglist())   # tuple[Symbol | str, ...]
 ```
 
 - `ns.search_functions(pattern)` 只查本地 IL 官方函数补全缓存，按正则 `re.search` 匹配，返回排序去重的 `tuple[FunctionCall, ...]`；空 pattern 匹配全部；仅默认 `IL` 命名空间可用，其他命名空间抛 `ValueError`。
@@ -218,10 +254,10 @@ print(fn.arglist())     # tuple[Symbol | str, ...]
 with Client.host("eda-01", user="virtuoso-user") as client:
     with client.instance("7K4M-2XQ9") as inst:
         with client.open("notes.txt", "w", encoding="utf-8") as fh:
-            fh.write("hello\n")                 # 相对目标账号 HOME
+            fh.write("hello\n")  # 相对目标账号 HOME
 
         with inst.open("result.txt", "w", encoding="utf-8") as fh:
-            fh.write("from Virtuoso cwd\n")     # 相对 Virtuoso 当前工作目录
+            fh.write("from Virtuoso cwd\n")  # 相对 Virtuoso 当前工作目录
 
     print(client.run(["uname", "-a"], text=True).stdout)
     print(client.run("ls -l | grep foo", shell=True, text=True, timeout=5.0).stdout)
@@ -237,6 +273,29 @@ with Client.host("eda-01", user="virtuoso-user") as client:
 
 - `Client.open()` / `Client.run()` 不经过 CIW 队列；`Instance.open()` 的相对路径会查询一次 Virtuoso 当前工作目录。
 - 需要真实 GUI 窗口时，把 `client.headless(...)` 换成 `client.headless_gui("virtuoso", screen="1600x1000x24", window_manager=None)`；`window_manager` 可选，服务器只有安装相应命令（如 `metacity`）时才填写。它会为 GUI 会话生成隔离的启动入口并把工作目录恢复到 `cwd`；返回的 `Instance` 配合 `client.x11(code=...)` 截图和点击。
+
+### 隔离 `cwd` 的 `cds.lib` 夹具
+
+`headless_gui(cwd=...)` 不会自动继承原项目的 `cds.lib`。在隔离目录放置一份 `cds.lib`，以绝对路径 `INCLUDE` 原工程 `cds.lib`；Cadence 会按原文件位置继续解析其中的相对路径，PDK 与工程库即可见：
+
+```text
+INCLUDE /abs/path/to/project/cds.lib
+```
+
+```python
+from pathlib import Path
+
+
+def prepare_isolated_cwd(workdir, project_dir):
+    target = Path(workdir).expanduser().resolve()
+    source = Path(project_dir).expanduser().resolve() / "cds.lib"
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "cds.lib").write_text(f"INCLUDE {source}\n", encoding="utf-8")
+    return target
+```
+
+- 这是夹具模板，不改变 `headless_gui` 默认行为；没有 `cds.lib` 时可能在 `techBindTechFile` 处静默失败，直到后续 `dbCreatePath` 才报 `Invalid layer/purpose`。
+- 可运行示例见 `examples/headless_gui_cdslib.py`。
 
 ## X11 侧路
 
@@ -263,7 +322,7 @@ with session.x11() as x11:
 - `screenshot()` 返回 `Screenshot`（`png`、`capture_rect`、`window_fingerprint` 等；`save(path)` 保存 PNG），仅提供像素图像，不做 OCR 或语义识别；`shot.click(x11, px, py)` 按截图内像素坐标点击。
 - 动作接口：`close_window(target, *, expect_fingerprint=None)` 发送 `WM_DELETE_WINDOW` ClientMessage（窗口需声明该协议）；`key(target, key, *, modifiers=(), expect_fingerprint=None)` 注入 keysym，`modifiers` 接受 keysym 名及 `ctrl`/`shift`/`alt`/`meta`/`super` 别名；`key_active(key, *, modifiers=())` 作用于当前聚焦的 CIW 窗口；`click(target, x, y, *, button="left", clicks=1, interval=0.1, modifiers=(), expect_fingerprint=None)` 按屏幕根坐标点击并可多击；`type_text(text, *, interval=0.01)` 向当前聚焦窗口输入可打印 ASCII 与 `\n`/`\t`/`\b`（无 Unicode/IME）；`scroll(target, x, y, *, direction="down", amount=3, expect_fingerprint=None)`、`drag(target, start, end, ...)`、`hover(target, x, y, *, duration=0.2, expect_fingerprint=None)` 按根坐标在单请求内完成；`activate_window(target)` 只发 EWMH `_NET_ACTIVE_WINDOW`。`target` 可传 `WindowInfo`（自动使用 `window_id` 与 `fingerprint`，不得再传 `expect_fingerprint`），或传整数 `window_id` 并显式传 `expect_fingerprint`。服务端需显式开启 `x11_actions=true`（默认 `false`），并重新校验归属、指纹、状态与范围，失败抛出对应 `X11*` 异常且不重试；动作异步生效，可再用 `diagnose()` / `wait_*()` / `screenshot()` 观察。`close_window()` 不等价于 OK/Yes 等语义按钮。
 - 截图坐标换算：`root_x = capture_rect[0] + px`、`root_y = capture_rect[1] + py`。
-- CIW 可能已阻塞时可用 `session.instance(lazy_init=True)` 跳过绑定阶段初始化；`ns.func` 结构化调用抛异常，`inst.exec` 返回 `Result`。
+- CIW 可能已阻塞时，`session.instance()` 默认懒加载，不会在绑定阶段进入 CIW 队列；`ns.func` 结构化调用抛异常，`inst.exec` 返回 `Result`。
 
 ## 后台 Job 与 X11 并行
 
@@ -298,21 +357,64 @@ else:
 - `Instance` 锁在阻塞期间由该 Job 的 SKILL 调用持有，同一 Instance 的普通 SKILL 请求与 `busy()` / `query()` 会等待；同一 Instance 的多个 Job 共享该锁。
 - 结果中的活引用仍属于原会话；MCP 适配层用常驻进程的 `skill_submit` / `job_*` 工具持有并释放 Job。
 
+## 模态表单自动化
+
+需要让 Python 后台执行 SKILL，同时在 CIW 被模态表单阻塞时通过 X11 侧路处理弹窗时，使用
+`client.submit(inst.exec, code)` 保留原请求，在另一线程/当前线程查看并执行显式动作，最后
+用 `job.result()` 取回原结果。不新增一键式专用 API，也不对未知弹窗做自动猜测或自动重放；
+服务端需显式开启 `x11_actions=true`：
+
+```python
+code = "some_blocking_function()"  # 会弹出模态表单的 SKILL 表达式（占位名）
+with Client.from_config() as client:
+    session = client.sessions[0]
+    with session.instance() as inst:
+        job = client.submit(inst.exec, code)
+        with session.x11() as x11:
+            dialog = x11.wait_modal(timeout=8.0)
+            if dialog is None:
+                dialog = x11.wait_window(title="...", timeout=2.0)
+            if dialog is not None:
+                # 先看低成本属性；属性不足以判断正文/按钮时才截图
+                print(dialog.window_id, dialog.title, dialog.protocols, dialog.states)
+                shot = x11.screenshot(scope="content", window_id=dialog.window_id)
+                shot.save("modal.png")
+                # 按弹窗内容选择一种显式动作（坐标来自 shot 内容像素；勿盲目重试）
+                px, py = 120, 84         # 根据截图确定按钮中心坐标（示例占位）
+                shot.click(x11, px, py)  # 或 x11.key_active("Return")
+                # 需要填写文本时先聚焦输入框，再：x11.type_text("value")
+                closed = x11.wait_window_closed(dialog, timeout=5.0)
+                if not closed:
+                    print("modal still open; inspect again before another action")
+        result = job.result(timeout=30.0)  # 超时只结束本地等待，不取消原任务
+        result.raise_for_status()
+        print(result.value)
+```
+
+- 动作接口可传 `WindowInfo`（自动使用 `window_id` 与 `fingerprint`）或整数 `window_id` 加
+  `expect_fingerprint`；`x11.key_active()` / `x11.type_text()` 作用于当前聚焦且属于本 CIW
+  的窗口。`shot.click(x11, px, py)` 直接按截图内容像素坐标点击截图目标窗口。
+- 先低成本查看（`diagnose()` / `WindowInfo` 属性）→ 必要时 `screenshot()` → 选择动作 →
+  再查看确认；不要看到弹窗就无条件 `close_window()`，也不要在 `observed_change` 未确认时
+  重复点击或按键。`job.wait()/result()` 超时只限制本地等待，不取消任务。
+- `Instance` 锁在后台 SKILL 调用等待期间由 Job 持有，同一 Instance 的普通 SKILL/`query()`/
+  `busy()` 会等待；`session.x11()` 不受该锁影响。可运行示例见 `examples/modal_form.py`。
+
 ## 忙闲、超时查询与退出
 
 ```python
 print(inst.busy())
 
-result = inst.exec(some_skill_code, timeout=10.0)   # some_skill_code 为示例占位
+result = inst.exec(some_skill_code, timeout=10.0)  # some_skill_code 为示例占位
 if result.status == "timeout" and not result.executed:
     print("未执行")
 elif result.status == "uncertain":
-    receipt = inst.query(result.request_id)         # 不重发原请求
+    receipt = inst.wait_receipt(result.request_id, timeout=60.0, interval=0.5)  # 不重发原请求
     print(receipt.status, receipt.value)
 
-inst.exit(timeout=30.0)                             # 会结束 CIW 进程
+inst.exit(timeout=30.0)  # 会结束 CIW 进程
 ```
 
 - `busy()` 返回 `idle` / `busy` / `unknown`；`unknown` 不等于进程已死。
 - `timeout` 只在创建 `Instance` 时显式设置（或 `exec` 单次覆盖）才生效；默认不限制。
-- `timeout` 且 `executed=False` 表示未执行；`uncertain` 表示已投递但结果未知，重试可能重复副作用，可用 `query()` 查询迟到回执。
+- `timeout` 且 `executed=False` 表示未执行；`uncertain` 表示已投递但结果未知，重试可能重复副作用，可用 `wait_receipt()` 有界等待或 `query()` 单次查询迟到回执；`wait_receipt()` 超时抛 `SkillTimeout`，不重放原请求。

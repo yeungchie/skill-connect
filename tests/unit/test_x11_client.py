@@ -832,7 +832,7 @@ def test_client_x11_does_not_take_remote_active_instance_slot() -> None:
     ]
     client = Client._for_transport(transport)
     try:
-        active = client.instance("AAAA0001")
+        active = client.instance("AAAA0001", lazy_init=False)
         op_count = sum(
             message.get("type") == protocol.OP and message.get("op") == "official_functions"
             for message in transport.sent

@@ -25,13 +25,14 @@ Client.host(host, *, user=None, password=None, key=None, port=None,
 常用属性与方法：
 
 ```python
-client.sessions -> tuple[SessionInfo, ...]        # 每次访问重新查询
-client.client_version -> str                      # 客户端包版本
-client.bridge_version -> str | None               # Bridge 包版本；本地/未连接为 None
-client.instance(code=None, *, label=None, lazy_init=False, timeout=None) -> Instance
-client.current(*, lazy_init=False, timeout=None) -> Instance  # 仅 LocalClient；RunPython 子进程
+client.sessions -> tuple[SessionInfo, ...]  # 每次访问重新查询
+
+client.client_version -> str         # 客户端包版本
+client.bridge_version -> str | None  # Bridge 包版本；本地/未连接为 None
+client.instance(code=None, *, label=None, lazy_init=True, timeout=None) -> Instance
+client.current(*, lazy_init=True, timeout=None) -> Instance  # 仅 LocalClient；RunPython 子进程
 client.active_instances -> tuple[Instance, ...]
-client.config -> dict | None                      # from_config 的配置快照（深拷贝）
+client.config -> dict | None  # from_config 的配置快照（深拷贝）
 client.check_connection(timeout=10.0) -> None
 client.run(args, *, input=None, timeout=None, check=False, text=None,
            encoding=None, errors=None, cwd=None, env=None, shell=False)
@@ -53,9 +54,9 @@ client.flush_releases(code=None) -> None
 client.close() -> None
 ```
 
-- `client.instance()` 至少给出 `code` 或 `label` 之一，不会读取 `[current].instance`。`session.instance()` 等价于 `client.instance(session.code, ...)`。远程 Client 同时只能有一个活跃 Instance；本地 Client 可多个。`lazy_init=True` 跳过绑定阶段初始化，留待首次需要时加载；默认 `False`。`timeout` 为该 Instance 的默认执行超时，默认 `None`（不限制）；已活跃实例只接受省略或相同值的 `timeout`，改值前先 `close()`。
+- `client.instance()` 至少给出 `code` 或 `label` 之一，不会读取 `[current].instance`。`session.instance()` 等价于 `client.instance(session.code, ...)`。远程 Client 同时只能有一个活跃 Instance；本地 Client 可多个。默认 `lazy_init=True`：绑定阶段不预加载官方函数，留到首次函数发现时再加载；显式 `lazy_init=False` 在绑定阶段预热。`timeout` 为该 Instance 的默认执行超时，默认 `None`（不限制）；已活跃实例只接受省略或相同值的 `timeout`，改值前先 `close()`。
 - `client.current()` 仅用于 `ycSkillConnect::RunPython` / `RunPythonCode` 子进程中的 `LocalClient`：从环境注入读取当前实例 `code` / `label`，等价于用它调用 `client.instance()` 并返回 `Instance`；无活动 Agent 或不在这些入口启动时抛 `SkillConnectError`。
-- `client.sessions` 已过滤确认不可用的实例，只返回当前存活实例；正常返回项中 `agent_alive` / `ciw_alive` 均为真，字段用于诊断和展示。`SessionInfo` 是查询时快照；重新查询 `sessions` 或使用 `session.instance()` 都会重新校验。
+- `client.sessions` 已过滤确认不可用的实例，只返回当前存活实例；正常返回项中 `agent_alive` / `ciw_alive` 均为真，`origin` 标识来源（`manual` / `headless` / `headless_gui` / `unknown`）。读取会话只做观察，不会终止实例。`SessionInfo` 是查询时快照；重新查询 `sessions` 或使用 `session.instance()` 都会重新校验。
 - 版本偏斜：协议兼容但客户端、Bridge、Agent 包版本不一致时，首次发现会发出 `version skew` 的 `RuntimeWarning`，消息列出相关组件、版本、目标与实例；告警不阻断连接，但应统一升级并重启。
 - `check_connection()` 首次会建立并完成连接握手；成功后保留连接。失败不会自动重连。
 - 远程首次操作才懒建连；一个远程 Client 共用一条 SSH/Bridge。`close()` 或退出 `with` 会使在途请求失败。
@@ -108,6 +109,7 @@ client.close() -> None
 - 只有显式调用时才检查 `Xvfb`；`Xvfb` 缺失只让本次调用失败并报告日志，不影响普通连接、无头模式或已有 X11 会话语义。`window_manager` 省略时不需要任何 WM；显式指定但命令不存在时只让本次调用失败。
 - 启动、超时、异常与退出均清理本次创建的 CIW、可选 WM 和 `Xvfb`；Agent 作为 CIW 子进程继承 `DISPLAY`，可配合 `client.x11(code=...)` 使用。
 - GUI Virtuoso 通过临时 `.cdsinit` 注入启动入口，命令模板在临时初始化目录中执行，启动脚本会把 Virtuoso 工作目录恢复到 `cwd`；原项目目录的 `.cdsinit` 不加载，命令模板不要依赖相对路径。
+- 隔离 `cwd` 不会自动继承原工程 `cds.lib`。在该目录放置一份 `cds.lib` 并以绝对路径 `INCLUDE` 原工程 `cds.lib`（或参考 `examples/headless_gui_cdslib.py`），即可让 PDK 与工程库可见；参考 `recipes.md` 的夹具模板。
 
 ## `SessionInfo`
 
@@ -123,9 +125,10 @@ agent_alive: bool
 ciw_alive: bool
 last_seen: float | None
 agent_version: str
+origin: str
 ```
 
-- `session.instance(lazy_init=False, timeout=None)` 等价于 `client.instance(session.code, lazy_init=..., timeout=...)`，并返回绑定的 `Instance`。
+- `session.instance(lazy_init=True, timeout=None)` 等价于 `client.instance(session.code, lazy_init=..., timeout=...)`，并返回绑定的 `Instance`。
 - `session.x11()` 返回该会话对应的 `X11Session`，等价于 `client.x11(session.code)`，不占用活跃 Instance 名额。
 - 这些是查询时快照；再次使用前若担心变化，重新读取 `client.sessions`。
 
@@ -142,6 +145,7 @@ inst.namespace -> NamespaceCollection
 inst.exec(code, *, timeout=None, queue=True, wrap=True) -> Result
 inst.busy(timeout=1.0) -> BusyStatus
 inst.query(request_id) -> Result
+inst.wait_receipt(request_id, *, timeout=30.0, interval=0.2) -> Result
 inst.open(file, mode="r", buffering=-1, encoding=None, errors=None,
           newline=None)
 inst.exit(timeout=30.0) -> None
@@ -156,9 +160,11 @@ inst.flush_releases() -> None
 - `inst.timeout` 是创建 `Instance` 时配置的默认执行超时，默认 `None` 表示不设 deadline。`inst.exec(..., timeout=None)` 继承该值，传正数可单次覆盖；结构化调用与活引用操作同样继承 Instance 超时。`busy(timeout=1.0)`、`exit(timeout=30.0)` 使用各自的超时；`query(request_id)` 只查询已有回执，不等待原请求完成。
 - `ns.func.xxx(...)` 等结构化调用直接返回 SKILL 函数返回值，失败或超时直接抛异常（如 `UncertainError`）。
 - `inst.exec(code)` 把 `code` 作为 SKILL 代码执行（默认用 `progn(...)` 包裹），返回 `Result`，不自动抛业务异常；可检查 `status` / `error` 或调用 `raise_for_status()`。`queue=False` 时队列忙或 CIW 不空闲会立即返回 `busy`。
+- `inst.exec()` 执行返回 `nil` 的表达式时 `result.value` 是 `SkillList()`，与空列表同值（不是 `None`）；`SkillList` 的 `in` 是按元素 `equal` membership 判断，不是子串或模式匹配。
 - `inst.exec(..., wrap=True)`（默认）会把代码包进 `progn(...)`；`wrap=False` 原样发送代码。
 - `inst.busy()` 返回 `BusyStatus`；会先向 CIW 发一次 `PING`，1 秒内无响应为 `unknown`。
 - `inst.query(request_id)` 查询同一请求的已有迟到回执；不阻塞等待，也不会重新执行。回执不存在或已过期时返回 `status == "rejected"`、`error.code == "RECEIPT_NOT_FOUND"` 的 `Result`。
+- `inst.wait_receipt(request_id, *, timeout=30.0, interval=0.2)` 有界轮询 `query()` 直到终态：`uncertain` 与暂未找到回执会继续轮询，`ok` / 最终错误结果原样返回，超时抛携带 `request_id` 的 `SkillTimeout`；不重放原请求。`timeout`、`interval` 必须为正有限数。
 - `inst.exit(timeout=30.0)` 请求 CIW 优雅退出（会结束 CIW 进程）；成功后实例自动关闭；超时抛 `SkillTimeout`，不会强杀 CIW；重复调用幂等。
 - `inst.close()` 只解除当前客户端绑定并关闭该实例的数据连接；不发送退出请求，不关闭 CIW。退出 `with` 等同于 `close()`。
 - `inst.open()` 见上文；`inst.flush_releases()` 立即冲刷待释放引用。
@@ -208,7 +214,7 @@ x11.close() -> None
 ### `Result`
 
 ```python
-status: str            # ok / error / busy / timeout / uncertain / rejected
+status: str  # ok / error / busy / timeout / uncertain / rejected
 value: Any
 error: ErrorInfo | None
 request_id: str | None
@@ -232,7 +238,7 @@ result.raise_for_status() -> Result
 ### `BusyStatus`
 
 ```python
-state: str                 # idle / busy / unknown
+state: str  # idle / busy / unknown
 queue_depth: int
 running_request: str | None
 waited_ms: int

@@ -79,6 +79,7 @@ def test_bridge_lists_and_forwards(stack, tmp_path: Path) -> None:
         assert client.client_version == __version__
         assert client.bridge_version == __version__
         assert sessions[0].agent_version == __version__
+        assert sessions[0].origin == "manual"
         instance = client.instance("ABCD2345")
         assert instance.agent_version == __version__
         result = instance.exec("1 + 2", timeout=5.0)

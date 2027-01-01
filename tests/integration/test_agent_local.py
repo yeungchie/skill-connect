@@ -21,6 +21,7 @@ def test_exec_roundtrip_over_local_transport(stack) -> None:
         sessions = client.sessions
         assert [item.code for item in sessions] == ["ABCD2345"]
         assert sessions[0].agent_version == __version__
+        assert sessions[0].origin == "manual"
         inst = client.instance("ABCD-2345")
         assert inst.agent_version == __version__
         result = inst.exec("1 + 2", timeout=5.0)
@@ -69,7 +70,7 @@ def test_local_close_clears_agent_version_cache(stack) -> None:
     agent, _ = stack
     client = Client.local(runtime=agent.runtime)
     try:
-        instance = client.instance("ABCD2345")
+        instance = client.instance("ABCD2345", lazy_init=False)
         assert client._agent_versions["ABCD2345"] == __version__
         instance.close()
         assert "ABCD2345" not in client._agent_versions
@@ -90,7 +91,7 @@ def test_exec_default_has_no_deadline(stack) -> None:
             errors.append(exc)
 
     try:
-        instance = client.instance("ABCD2345")
+        instance = client.instance("ABCD2345", lazy_init=False)
         assert ciw.op_deadlines[-1] == "0"
         worker = threading.Thread(target=run, daemon=True)
         worker.start()
@@ -247,16 +248,16 @@ def test_search_functions_uses_cached_official_functions(stack) -> None:
         client.close()
 
 
-def test_lazy_init_defers_until_completion(stack) -> None:
+def test_default_lazy_init_defers_until_completion(stack) -> None:
     agent, ciw = stack
     ciw.official_functions = ["dbCreateRect", "Bad?", "_hidden", "dbCreateRect"]
     client = Client.local(runtime=agent.runtime)
     try:
-        inst = client.instance("ABCD2345", lazy_init=True)
+        inst = client.instance("ABCD2345")
         assert inst._official_functions is None
         assert not any('"op":"official_functions"' in line for line in ciw.lines)
 
-        lazy_via_session = client.sessions[0].instance(lazy_init=True)
+        lazy_via_session = client.sessions[0].instance()
         assert lazy_via_session is inst
         assert not any('"op":"official_functions"' in line for line in ciw.lines)
 
@@ -271,24 +272,38 @@ def test_lazy_init_defers_until_completion(stack) -> None:
         client.close()
 
 
-def test_default_instance_call_initializes_existing_lazy_instance(stack) -> None:
+def test_existing_lazy_instance_can_be_initialized_explicitly(stack) -> None:
     agent, ciw = stack
     ciw.official_functions = ["dbCreateRect"]
     client = Client.local(runtime=agent.runtime)
     try:
-        inst = client.instance("ABCD2345", lazy_init=True)
+        inst = client.instance("ABCD2345")
         assert inst._official_functions is None
         assert not any('"op":"official_functions"' in line for line in ciw.lines)
 
-        assert client.instance("ABCD2345") is inst
+        assert client.instance("ABCD2345", lazy_init=False) is inst
         assert inst._official_functions == ("dbCreateRect",)
         assert sum('"op":"official_functions"' in line for line in ciw.lines) == 1
     finally:
         client.close()
 
 
-def test_lazy_init_argument_requires_boolean(stack) -> None:
-    agent, _ = stack
+def test_explicit_eager_init_warms_instance(stack) -> None:
+    agent, ciw = stack
+    ciw.official_functions = ["dbCreateRect"]
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345", lazy_init=False)
+        assert inst._official_functions == ("dbCreateRect",)
+        assert sum('"op":"official_functions"' in line for line in ciw.lines) == 1
+        assert client.sessions[0].instance(lazy_init=False) is inst
+        assert sum('"op":"official_functions"' in line for line in ciw.lines) == 1
+    finally:
+        client.close()
+
+
+def test_lazy_init_default_still_validates_bool(stack) -> None:
+    agent, ciw = stack
     client = Client.local(runtime=agent.runtime)
     try:
         with pytest.raises(TypeError, match="lazy_init must be a boolean"):
@@ -824,11 +839,70 @@ def test_uncertain_result_can_be_queried_later(stack) -> None:
         client.close()
 
 
-def test_agent_close_surfaces_session_gone(stack) -> None:
+def test_wait_receipt_polls_until_late_result(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345", timeout=0.2)
+        result = inst.exec("hang")
+        assert result.status == "uncertain"
+        assert result.request_id is not None
+        exec_lines = sum(line.startswith("EXEC ") for line in ciw.lines)
+
+        def respond_late() -> None:
+            time.sleep(0.25)
+            ciw.respond_late(result.request_id, 42)
+
+        responder = threading.Thread(target=respond_late, daemon=True)
+        responder.start()
+        receipt = inst.wait_receipt(result.request_id, timeout=3.0, interval=0.05)
+        responder.join(timeout=1.0)
+        assert receipt.ok
+        assert receipt.value == 42
+        assert sum(line.startswith("EXEC ") for line in ciw.lines) == exec_lines
+    finally:
+        client.close()
+
+
+def test_wait_receipt_times_out_without_replay(stack) -> None:
+    agent, ciw = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345")
+        with pytest.raises(SkillTimeout) as excinfo:
+            inst.wait_receipt("r_missing", timeout=0.2, interval=0.05)
+        assert excinfo.value.request_id == "r_missing"
+        assert not any(line.startswith("EXEC ") for line in ciw.lines)
+    finally:
+        client.close()
+
+
+def test_wait_receipt_validates_arguments(stack) -> None:
     agent, _ = stack
     client = Client.local(runtime=agent.runtime)
     try:
         inst = client.instance("ABCD2345")
+        with pytest.raises(TypeError):
+            inst.wait_receipt(None)
+        with pytest.raises(ValueError):
+            inst.wait_receipt("")
+        with pytest.raises(TypeError):
+            inst.wait_receipt("r_1", timeout=None)
+        with pytest.raises(ValueError):
+            inst.wait_receipt("r_1", timeout=0)
+        with pytest.raises(TypeError):
+            inst.wait_receipt("r_1", interval=True)
+        with pytest.raises(ValueError):
+            inst.wait_receipt("r_1", interval=0)
+    finally:
+        client.close()
+
+
+def test_agent_close_surfaces_session_gone(stack) -> None:
+    agent, _ = stack
+    client = Client.local(runtime=agent.runtime)
+    try:
+        inst = client.instance("ABCD2345", lazy_init=False)
         agent._cleanup()
         assert inst._transport_obj is not None
         inst._transport_obj.close()

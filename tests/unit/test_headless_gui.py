@@ -89,6 +89,7 @@ def test_local_headless_gui_uses_wrapper_and_passes_gui_environment(
             assert "--display 99" in template
             assert template.endswith("--script {script}")
             assert captured["env"][headless.ENV_GUI_COMMAND] == "virtuoso"
+            assert captured["env"][headless.ENV_ORIGIN] == "headless_gui"
             assert captured["script_path"].name == "headless_gui.il"
             assert inst.code == captured["env"][headless.ENV_CODE]
             assert inst._exit_timeout == 12.5

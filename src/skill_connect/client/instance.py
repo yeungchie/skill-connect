@@ -107,7 +107,7 @@ class Instance:
             raise SessionGone("instance is closed")
 
     def _initialize(self) -> None:
-        """Binding-stage initialization; deferred when lazy_init=True."""
+        """Binding-stage initialization; deferred unless ``lazy_init=False``."""
 
         self._load_official_functions()
 
@@ -257,14 +257,75 @@ class Instance:
             )
 
     def query(self, request_id: str) -> Result:
+        return self._query_result(request_id)
+
+    def _query_result(self, request_id: str, *, timeout: float = 15.0) -> Result:
         return self._request(
             {
                 "type": protocol.QUERY,
                 "request_id": request_id,
                 "instance": self.display,
             },
-            timeout=15.0,
+            timeout=timeout,
         )
+
+    def wait_receipt(
+        self,
+        request_id: str,
+        *,
+        timeout: float = 30.0,
+        interval: float = 0.2,
+    ) -> Result:
+        """Poll the stored receipt for ``request_id`` until a terminal result.
+
+        This only reads receipts and never replays the original request.  A
+        missing receipt is retried until ``timeout``; an ``uncertain`` receipt
+        is retried until the late result replaces it.  Other results are
+        terminal and returned as-is.
+        """
+
+        if not isinstance(request_id, str):
+            raise TypeError("request_id must be a string")
+        if not request_id:
+            raise ValueError("request_id must not be empty")
+        total = _validate_timeout(timeout)
+        if total is None:
+            raise TypeError("timeout must be a positive finite number")
+        step = _validate_interval(interval)
+        deadline = time.monotonic() + total
+        while True:
+            self._ensure_open()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SkillTimeout(
+                    f"receipt for request {request_id!r} was not ready within {total:g}s",
+                    request_id=request_id,
+                )
+            try:
+                queried = self._query_result(request_id, timeout=min(15.0, remaining))
+            except TransportError:
+                if time.monotonic() >= deadline:
+                    raise SkillTimeout(
+                        f"receipt for request {request_id!r} was not ready within {total:g}s",
+                        request_id=request_id,
+                    ) from None
+                raise
+            if queried.ok:
+                return queried
+            missing = (
+                queried.status == protocol.STATUS_REJECTED
+                and queried.error is not None
+                and queried.error.code == "RECEIPT_NOT_FOUND"
+            )
+            if queried.status != protocol.STATUS_UNCERTAIN and not missing:
+                return queried
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SkillTimeout(
+                    f"receipt for request {request_id!r} was not ready within {total:g}s",
+                    request_id=request_id,
+                )
+            time.sleep(min(step, remaining))
 
     def open(
         self,
@@ -1099,4 +1160,13 @@ def _validate_timeout(timeout: float | None) -> float | None:
     value = float(timeout)
     if not math.isfinite(value) or value <= 0:
         raise ValueError("timeout must be a positive finite number or None")
+    return value
+
+
+def _validate_interval(interval: float) -> float:
+    if isinstance(interval, bool) or not isinstance(interval, (int, float)):
+        raise TypeError("interval must be a positive finite number")
+    value = float(interval)
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError("interval must be a positive finite number")
     return value

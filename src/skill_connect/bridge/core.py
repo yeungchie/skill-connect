@@ -521,6 +521,7 @@ class Bridge:
                     "ciw_alive": ciw_alive,
                     "last_seen": entry.get("start_time"),
                     "agent_version": entry.get("agent_version", ""),
+                    "origin": entry.get("origin") or "unknown",
                 }
             )
         return result

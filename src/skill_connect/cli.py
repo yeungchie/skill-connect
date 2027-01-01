@@ -452,6 +452,7 @@ def _cmd_sessions(args: argparse.Namespace) -> int:
                         "agent_alive": item.agent_alive,
                         "ciw_alive": item.ciw_alive,
                         "last_seen": item.last_seen,
+                        "origin": item.origin,
                         "client_version": client_version,
                         "bridge_version": bridge_version,
                         "agent_version": item.agent_version,
@@ -463,7 +464,7 @@ def _cmd_sessions(args: argparse.Namespace) -> int:
         )
         return 0
     for item in sessions:
-        print(f"{item.code}\t{item.label}\t{item.workdir}")
+        print(f"{item.code}\t{item.label}\t{item.workdir}\t{item.origin}")
     return 0
 
 

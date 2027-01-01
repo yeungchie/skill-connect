@@ -183,6 +183,7 @@ def test_headless_resolves_explicit_command_over_profile_and_passes_env(
             assert env[headless.ENV_LOG_LEVEL] == "debug"
             assert env[headless.ENV_LOG_MAX_BYTES] == "4096"
             assert env[headless.ENV_LOG_CODE] == "0"
+            assert env[headless.ENV_ORIGIN] == "headless"
             assert inst.code == env[headless.ENV_CODE]
             assert inst.timeout == 12.5
             assert isinstance(inst._headless, _FakeLaunch)

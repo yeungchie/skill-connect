@@ -423,6 +423,7 @@ class ToolBackend:
                 agent_alive=True,
                 ciw_alive=True,
                 agent_version="0.1.0",
+                origin="headless",
             )
         ]
         self.sessions_error: Exception | None = None
@@ -597,6 +598,7 @@ def test_status_and_list_instances() -> None:
     assert listed.structured["bridge_version"] == "0.3.0"
     assert listed.structured["instances"][0]["code"] == "AAAA1111"
     assert listed.structured["instances"][0]["label"] == "main#1"
+    assert listed.structured["instances"][0]["origin"] == "headless"
 
     status = toolbox.call("status", {})
     assert status.is_error is False

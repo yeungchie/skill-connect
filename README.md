@@ -75,8 +75,8 @@ uv sync --extra full
 python -m pip install 'skill-connect[full]'
 
 # 仅需要单项能力时：
-python -m pip install 'skill-connect[ssh-password]'   # SSH 密码认证
-python -m pip install 'skill-connect[config]'         # CLI 编辑 skill-connect.toml
+python -m pip install 'skill-connect[ssh-password]'  # SSH 密码认证
+python -m pip install 'skill-connect[config]'        # CLI 编辑 skill-connect.toml
 ```
 
 本地交互试用需要 IPython 补全时，从源码环境额外同步可选依赖组：
@@ -170,7 +170,7 @@ with Client.host("eda-01", user="virtuoso-user") as client:
 
     sessions = client.sessions
     for session in sessions:
-        print(session.code, session.label)
+        print(session.code, session.label, session.origin)
 
     with sessions[0].instance() as inst:  # 多实例时选择对应 session
         path = inst.namespace.ycPathLib.function.Path("a/b.txt")
@@ -186,6 +186,12 @@ with Client.host("eda-01", user="virtuoso-user") as client:
 已有会话快照时优先用 `session.instance()`；只有已知 `code` / `label` 而无需先列会话时，
 才直接调用 `client.instance(code, label=...)`。
 
+`SessionInfo` 包含 `code`、`label`、`pid`、`workdir`、`hostname`、`agent_alive`、
+`ciw_alive`、`last_seen`、`agent_version` 与 `origin`。`origin` 标识会话来源：
+`manual`（在 CIW 中手工启动）、`headless`、`headless_gui`，旧注册表条目或无法识别时
+为 `unknown`。读取 `sessions` 与 `status` 只做观察，不会终止任何实例；排查异常退出
+残留时据此识别自己启动的实例，不要自动清理不属于当前 Client 的会话。
+
 默认执行 SKILL 不设超时：大版图加载等操作会一直等待到结果返回，或实例/会话失联。
 需要防止请求长时间卡住时，在创建 `Instance` 时显式设置 `timeout`（秒，包含排队时间）：
 
@@ -197,6 +203,12 @@ with sessions[0].instance(timeout=600) as inst:
 同一配置也可通过 `client.instance(..., timeout=600)` 或 `client.headless(..., timeout=600)`
 传入；`inst.exec(..., timeout=...)` 可单次覆盖。`busy()`、`query()`、`exit()` 等控制操作
 保留各自的有限超时。
+
+设置了执行超时且已投递给 CIW 的请求得到 `uncertain` 后，可用
+`inst.wait_receipt(request_id, timeout=30.0, interval=0.2)` 继续等待同一请求的迟到回执：
+它只轮询 `query()`，不会重放原请求；`uncertain` 或暂未找到回执会继续轮询，返回
+`ok` / 最终错误结果，超时抛 `SkillTimeout`。`query(request_id)` 仍是单次只读查询；
+回执由 Agent 在内存中保留约 10 分钟、每实例最多 100 条，Agent 重启即丢失。
 
 `Client.host()` 创建时只保存配置，不建立 SSH；
 首次远程操作（`sessions`、`instance` 或其他 Client 级操作）时才懒建连。
@@ -218,10 +230,10 @@ with sessions[0].instance(timeout=600) as inst:
 `X11Session`，不会创建 `Instance`，不触发官方函数列表初始化，也不占用活跃 Instance
 名额。
 
-`session.instance(lazy_init=True)`（或 `client.instance(code, label=..., lazy_init=True)`）
-可跳过绑定阶段的初始化（当前为 IL 官方函数列表预加载），留到首次需要时再加载；
-默认 `lazy_init=False` 保持原有行为。CIW 阻塞时如果只需要一个不执行 SKILL 的
-`Instance` 控制句柄，可使用该参数。
+`session.instance()` / `client.instance(...)` 默认懒加载：绑定阶段不预加载 IL 官方函数
+列表，留到首次函数发现（如 `dir(ns.function)` / `ns.search_functions()`）时再加载，
+因此 CIW 被模态框阻塞时获取 `Instance` 句柄本身不会进入 CIW 队列。需要显式预热时传
+`lazy_init=False`。
 
 ## 后台任务
 
@@ -270,6 +282,9 @@ with Client.from_config() as client:
   Instance 可并行。
 - 任务结果中的活引用仍绑定当前会话；只要 `Instance`/`Client` 未关闭就继续有效，
   `job.close()` 或丢弃 Job 后按引用回收规则释放。跨进程/跨会话不保留活引用。
+- 模态表单自动化（`client.submit(inst.exec, code)` + X11 等待/动作 + `job.result()`）
+  的标准 recipe 见 Agent Skill 的 `references/recipes.md`，可运行示例见
+  `examples/modal_form.py`。
 
 ## 执行服务端命令
 
@@ -350,16 +365,16 @@ with Client.host("eda-01", user="virtuoso-user") as client:
 
 ```python
 ns = inst.namespace()
-ns.variable.count = 3  # 普通名字可直接属性赋值
+ns.variable.count = 3    # 普通名字可直接属性赋值
 ns.variable["_ref"] = 3  # `_` 开头的名字只能用下标
 
 ns.variable.items = [1, 2, 3]  # Python list 写入后成为 SKILL list
-items = ns.variable.items  # 读回来是 SkillList 活引用
+items = ns.variable.items      # 读回来是 SkillList 活引用
 items[0] = 10
 items.append(11)
 
 ns.variable.cfg = {"count": 0}  # Python dict 写入后成为 SKILL table
-cfg = ns.variable.cfg  # 读回来是 SkillTable 活映射
+cfg = ns.variable.cfg           # 读回来是 SkillTable 活映射
 cfg["count"] = 3
 ```
 
@@ -372,7 +387,13 @@ cfg["count"] = 3
 - table 返回 `SkillTable` 活映射，`tb[key]` 对应 SKILL 的 `table[key]`，缺失时按
   table 默认值返回。
 - 不可序列化对象返回 `SkillObject`，属性与 funobj 按 SKILL 名字访问，支持 TAB 补全。
-- `nil` 与空 list 都是 `SkillList()`。
+- SKILL 的 `nil` 与空 list 是同一个值，Python 侧都呈现为 `SkillList()`（假值，不是
+  `None`）：`inst.exec("nil")` 与 `inst.exec("list()")` 的 `result.value` 没有区别，
+  只能按空列表判断。判空用 `not value`、`len(value) == 0` 或 `value.to_list() == []`；
+  需要文本断言时在 SKILL 侧用 `sprintf("%L" ...)` 等取得 `"nil"` 字面量，不要依赖
+  `repr(SkillList())` 的显示文本。
+- `value in items` 对 `SkillList` 是按元素 `equal` 的 membership 判断，不是子串或模式
+  匹配；字符串包含判断使用字符串本身的操作，列表元素存在于 SKILL 侧用 `member` 等函数。
 - `skill_expr(obj)` 返回可拼进 `inst.exec(...)` 的 SKILL 表达式（不访问远端）；支持 `SkillList` / `SkillTable`（含本地字面量）/ `SkillObject` / `FunctionCall` / `DPL` / `SkillPlist` / `SkillForm`、Python `list` / `tuple` / `dict` 以及 `None` / `bool` / `int` / `float` / `str` / `Symbol`。执行前需保持来源活对象存活，仅用于性能场景的原始 SKILL 拼接。
 - `_` 开头的名字保留给 Python；SKILL 侧同名变量用下标访问，例如 `ns.variable["_ref"]`。
 - 命名空间通过 `inst.namespace.<ns>` / `inst.namespace(name)` 选择；绑定后的
@@ -383,9 +404,10 @@ cfg["count"] = 3
   实例忙或超时直接抛 `BusyError` / `SkillTimeout` 且不缓存，成功结果会缓存。
   `fn.describe()` 捕获 SKILL `describe` 输出并去除首尾空白（无输出返回 `None`），
   `fn.arglist()` 返回参数元组 `tuple`（零参数为 `()`，函数不存在抛 `FunctionNotFound`）。
-- 首次创建实例时客户端会取得一份官方函数名列表并缓存在实例上，仅用于默认命名空间
-  `IL` 的 `dir(inst.namespace().func)` / IPython 函数补全；该列表只包含可点号访问的
-  小写官方函数名，不限制实际调用范围，也不提供变量成员枚举。
+- 客户端默认在首次函数发现时取得一份官方函数名列表并缓存在实例上，仅用于默认命名空间
+  `IL` 的 `dir(inst.namespace().func)` / IPython 函数补全；`lazy_init=False` 会在绑定
+  阶段预热该缓存。该列表只包含可点号访问的小写官方函数名，不限制实际调用范围，也不
+  提供变量成员枚举。
 - `ns.search_functions(pattern="")` 在本地 IL 官方函数缓存中按正则 `re.search` 过滤，
   返回排序去重的 `tuple[FunctionCall, ...]`，不发远端请求；空 pattern 匹配全部，
   需要全匹配时自行写 `^...$`。
@@ -426,10 +448,11 @@ cfg["count"] = 3
 from skill_connect import Symbol, SkillForm
 
 mapped = ns.func.foreach(
-    Symbol("mapcar"),                 # foreach 的映射函数选择符
-    x := SkillForm("x"),              # 循环变量
-    ns.var.items,                     # 活引用，不展开
-    x + 1,                            # 每次迭代计算 x + 1
+    Symbol("mapcar"),     # foreach 的映射函数选择符
+    x := SkillForm("x"),  # 循环变量
+    ns.var.items,         # 活引用，不展开
+    # 每次迭代计算 x + 1
+    x + 1,
 )
 ```
 
@@ -439,7 +462,7 @@ names = ns.func.foreach(
     Symbol("mapcar"),
     row,
     ns.var.rows,
-    row.name,                         # 运行时按 row 的类型读取成员
+    row.name,  # 运行时按 row 的类型读取成员
 )
 ```
 - `inst.exec()` 是原始 SKILL 逃生口，返回 `Result`；常规操作使用结构化接口。
@@ -478,8 +501,8 @@ with Client.local() as client:
 子进程环境中注入 `SKILL_CONNECT_CURRENT_CODE`、`SKILL_CONNECT_CURRENT_LABEL` 和当前
 runtime 的 `SKILL_CONNECT_RUNTIME_DIR`。不在这些入口启动、或当前没有活动 Agent 时，
 `client.current()` 抛 `SkillConnectError`；`current()` 也接受 `lazy_init` / `timeout`，
-等价于用注入的当前 `code` / `label` 调用 `client.instance(...)`。需要其他实例时仍可
-显式调用 `client.instance(code=...)`。
+默认懒加载，等价于用注入的当前 `code` / `label` 调用 `client.instance(...)`；显式
+`lazy_init=False` 会在绑定阶段预热。需要其他实例时仍可显式调用 `client.instance(code=...)`。
 
 ## 退出实例
 
@@ -582,6 +605,17 @@ with Client.host("eda-01", user="virtuoso-user") as client:
   执行，启动脚本会先把 Virtuoso 工作目录恢复到调用方的 `cwd`；原项目目录中的 `.cdsinit`
   不参与该启动流程。命令模板不要带 `-nograph`/`-nocdsinit`，不要自行 `cd` 或依赖相对路径；
   路径参数请使用绝对路径或通过 `cwd=` 指定。
+- `headless_gui` 不会自动继承原工程的 `cds.lib`；使用隔离 `cwd=` 时在该目录放一份
+  `cds.lib`，用绝对路径 `INCLUDE` 原工程 `cds.lib` 即可让 PDK 与工程库可见（默认行为
+  不变）：
+
+  ```text
+  INCLUDE /abs/path/to/project/cds.lib
+  ```
+
+  可复制 `examples/headless_gui_cdslib.py` 生成隔离目录与 `cds.lib` 后再启动。若遗漏，
+  可能在 `techBindTechFile` 处静默失败，直到后续 `dbCreatePath` 才报
+  `Invalid layer/purpose`。
 - `screen` 默认 `1280x800x24`（色深目前仅支持 24）；`window_manager` 接受普通命令行字符串；
   `display` 可指定固定显示编号，默认自动选择空闲编号。
 - 返回的 `Instance` 由 Client/启动器托管：正常退出、超时或失败都会按
@@ -628,7 +662,8 @@ CIW 被模态弹窗阻塞时，可通过 Agent 的 X11 侧路查看和操作现�
 对话式 AI 通过同步工具调用执行长 SKILL 时，不要让单次调用一直卡在未知弹窗上：创建
 `Instance` 时显式设置较短 `timeout`，把 `UncertainError`（结构化调用）或
 `Result.status == "uncertain"`（`inst.exec`）当作归还控制权，输出 `request_id` 结束本次
-调用；下一次调用用 `session.x11()` 查看并处置弹窗，最后用 `query(request_id)` 轮询结果。
+调用；下一次调用用 `session.x11()` 查看并处置弹窗，最后用 `wait_receipt(request_id, ...)`
+或 `query(request_id)` 获取最终回执。
 Agent Skill 的 `references/recipes.md` 给出了完整三步示例。下面的片段演示 CIW 已阻塞时的
 X11 操作：
 
@@ -737,8 +772,8 @@ JSON。`--host` 与 `--local` 互斥，`--local` 不使用 SSH/Bridge 且不能�
 
 `status` 只读取本地配置，显示生效的 profile、host、user 与实例选择，不连接服务器；
 实时实例列表使用 `sessions`，实例忙闲使用 `busy`。
-`sessions --json` 的每一项同时包含 `client_version`、`bridge_version` 与
-`agent_version`。
+`sessions` 的文本行依次为 `code`、`label`、`workdir`、`origin`；`sessions --json` 的
+每一项同时包含 `origin`、`client_version`、`bridge_version` 与 `agent_version`。
 
 `run` 对应 `Client.run`，在目标机器上执行普通进程，不要求也不使用实例 code/label，
 不经过 Agent 或 Virtuoso 队列。参数默认按 argv 解释；需要 shell 语法时使用
@@ -754,7 +789,8 @@ JSON。`--host` 与 `--local` 互斥，`--local` 不使用 SSH/Bridge 且不能�
 
 `docs/deployment.md`（部署、日志与运行参数）、`docs/object-model.md`（类型映射）、
 `docs/protocol.md`（协议）、`docs/lifecycle.md`（生命周期）、
-`docs/leftovers.md`（已知限制）、`docs/e2e.md`（真实端到端测试）。
+`docs/leftovers.md`（已知限制）、`docs/e2e.md`（真实端到端测试）；
+`examples/` 提供隔离 `cwd` 的 `cds.lib` 夹具、模态表单与复用已有会话的可运行示例。
 
 真实端到端测试依赖外部 SSH/CIW 环境，默认跳过；复制 `.env.example` 为 `.env` 并配置后，
 用 `uv run pytest --run-e2e` 触发。密码认证与 GUI 附加脚本的用法见 `docs/e2e.md`。

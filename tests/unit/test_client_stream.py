@@ -150,7 +150,7 @@ def test_local_client_current_reads_runpython_environment(monkeypatch, tmp_path)
             code: str | None = None,
             *,
             label: str | None = None,
-            lazy_init: bool = False,
+            lazy_init: bool = True,
             timeout: float | None = None,
         ):
             calls.append((code, label, lazy_init, timeout))
@@ -164,6 +164,8 @@ def test_local_client_current_reads_runpython_environment(monkeypatch, tmp_path)
 
         monkeypatch.delenv("SKILL_CONNECT_CURRENT_CODE")
         assert client.current() == ("instance", "main#1")
+        assert calls[-1] == (None, "main#1", True, None)
+        assert client.current(lazy_init=False) == ("instance", "main#1")
         assert calls[-1] == (None, "main#1", False, None)
 
 
@@ -193,7 +195,6 @@ def test_instance_binds_by_label_and_session_requeries_sessions() -> None:
     assert [item["type"] for item in transport.sent] == [
         protocol.HELLO,
         protocol.LIST,
-        protocol.OP,
         protocol.LIST,
         protocol.LIST,
     ]
@@ -219,7 +220,7 @@ def test_session_instance_delegates_to_client() -> None:
             self,
             code: str,
             *,
-            lazy_init: bool = False,
+            lazy_init: bool = True,
             timeout: float | None = None,
         ) -> tuple[str, str, bool, float | None]:
             self.calls.append((code, lazy_init, timeout))
@@ -228,13 +229,15 @@ def test_session_instance_delegates_to_client() -> None:
     fake = FakeClient()
     session = SessionInfo(code="ABCD-2345", label="main#1", _client=fake)
 
-    assert session.instance() == ("instance", "ABCD-2345", False, None)
+    assert session.instance() == ("instance", "ABCD-2345", True, None)
     assert session.instance(lazy_init=True) == ("instance", "ABCD-2345", True, None)
-    assert session.instance(timeout=2.5) == ("instance", "ABCD-2345", False, 2.5)
+    assert session.instance(timeout=2.5) == ("instance", "ABCD-2345", True, 2.5)
+    assert session.instance(lazy_init=False) == ("instance", "ABCD-2345", False, None)
     assert fake.calls == [
-        ("ABCD-2345", False, None),
         ("ABCD-2345", True, None),
-        ("ABCD-2345", False, 2.5),
+        ("ABCD-2345", True, None),
+        ("ABCD-2345", True, 2.5),
+        ("ABCD-2345", False, None),
     ]
     assert session == SessionInfo(code="ABCD-2345", label="main#1")
 

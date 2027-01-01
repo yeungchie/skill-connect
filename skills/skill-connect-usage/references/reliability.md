@@ -20,24 +20,19 @@
   - `uncertain`（通常 `executed=True`）：已投递给 CIW，但 deadline 内未收到最终结果，可能已执行；重试可能重复副作用；
   - `error` 且 `executed=True`：代码已经运行并报错，也可能已有部分副作用。
 - 未设置超时时不会因等待时间产生 `timeout` 或 `uncertain`。CIW 被模态框或死锁阻塞时会一直等待；`inst.close()` / `client.close()` 会结束等待，等待中的客户端调用收到 `SessionGone`。实例/CIW 本身消失会返回 `INSTANCE_GONE` / `InstanceGone`。
-- `inst.query(request_id)` 查询同一请求的迟到回执（不阻塞、不重放）；仍为 `uncertain` 表示尚未完成，最终回执为 `ok` / `error`。回执保留约 10 分钟、每实例最多 100 条，过期或不存在时 `query` 返回 `status == "rejected"` 且 `error.code == "RECEIPT_NOT_FOUND"`。
+- `inst.query(request_id)` 查询同一请求的已有迟到回执（不阻塞、不重放）；仍为 `uncertain` 表示尚未完成，最终回执为 `ok` / `error`。回执保留约 10 分钟、每实例最多 100 条，过期或不存在时 `query` 返回 `status == "rejected"` 且 `error.code == "RECEIPT_NOT_FOUND"`。
+- `inst.wait_receipt(request_id, *, timeout=30.0, interval=0.2)` 有界轮询 `query()` 直到终态：`uncertain` 与暂未找到回执会继续轮询，`ok` 或最终错误结果原样返回，超时抛 `SkillTimeout`；不重放原请求。`wait_receipt()` 超时只说明在给定观察窗内没有拿到终态，不表示原请求失败或未执行。
 - `Result` 字段包括 `status`、`executed`、`retryable`、`request_id`。`retryable` 是信息字段，不构成自动重试。`UncertainError`、`SkillTimeout` 等异常同样带 `request_id`；`SkillTimeout` 表示未执行，没有可查的迟到回执，`uncertain` 对应可查询的迟到回执。
 - `inst.query(request_id)` 只读已有回执；Agent 只在内存中保留最近回执：约 10 分钟、每实例最多 100 条，Agent 重启即丢失。
-- 当前没有按 `request_id` 阻塞等待的接口，也没有取消已投递给 CIW 的在途请求的能力；客户端断开只能取消尚未被 Worker 取出的排队请求。进程内的 `Job.wait()` / `Job.result()` 只等待本地后台任务，不改变这一语义。
+- 没有取消已投递给 CIW 的在途请求的能力；客户端断开只能取消尚未被 Worker 取出的排队请求。`wait_receipt()` 是只读等待，不会修改或重放原请求。进程内的 `Job.wait()` / `Job.result()` 只等待本地后台任务，不改变这一语义。
 - 分块传输的大结果只发送一次；完成后 `query()` 的回执带 `chunked=True` 且 `value=None`，不会重放内容。
 
-一个有限次查询的示例：
+一个等待迟到回执的示例：
 
 ```python
-import time
-
-request_id = result.request_id
-receipt = inst.query(request_id)
-for _ in range(10):
-    if receipt.status != "uncertain":
-        break
-    time.sleep(2.0)
-    receipt = inst.query(request_id)
+receipt = inst.wait_receipt(result.request_id, timeout=60.0, interval=0.5)
+if receipt.ok:
+    print(receipt.value)
 ```
 
 ## 客户端后台任务
@@ -67,6 +62,7 @@ for _ in range(10):
 ## 生命周期与清理
 
 - `Instance.close()`：解除客户端与该实例的绑定并关闭该实例数据连接；不向 CIW 发送退出请求，不杀进程，也不关闭整个远程 SSH。退出 `with inst:` 等同于 `close()`。
+- `client.sessions` 返回的 `SessionInfo.origin` 标识来源（`manual` / `headless` / `headless_gui` / `unknown`）；读取会话列表与 MCP `status` 只做观察，不会终止实例。残留排查只报告事实，不自动清理不属于当前 Client 的会话。
 - `Instance.exit(timeout=30.0)`：请求 CIW 优雅退出；会把 EXIT 排入与 `EXEC`/`OP` 相同的队列，等待 CIW 进程确实消失后才返回；成功后实例自动关闭并从 `active_instances` 摘除；重复调用幂等。
   - 等待超时抛 `SkillTimeout`，实例仍保留原绑定；如果 EXIT 还在队列中，超时后不会执行；
   - 实例已失联抛 `InstanceGone`；`close()` 后调用抛 `SessionGone`；
@@ -83,6 +79,7 @@ for _ in range(10):
 - `startup_timeout` 只限制从启动到就绪的时间；启动超时或进程提前退出抛 `SkillConnectError`，错误包含 stdout/stderr 日志路径和尾部。
 - 返回普通 `Instance`；退出 `with` 自动 `inst.exit()`；`Client.close()` 也会清理自己启动且尚未退出的无头进程。启动失败保留日志，正常退出后清理日志。
 - `cwd` 指定启动进程的工作目录；`code` 省略时客户端生成 8 位 code；`label`、`runtime`、`log_dir`、`log_level`、`log_max_bytes`、`log_code` 透传启动参数。
+- 由本 Client 启动的无头/虚拟 GUI 实例注册 `origin` 为 `headless` / `headless_gui`；进程意外退出后可能留下注册条目或后台进程，客户端不会自动终止它们。
 
 ## 虚拟 GUI 实例
 
@@ -90,6 +87,7 @@ for _ in range(10):
 - `headless_gui.il` 会设置 `envSetVal("layout" "drmSuppressSaveDialogBox" 'boolean t)`，退出时自动丢弃显示资源改动，避免 `Save Display Information` 模态框阻塞 `exit()`。
 - 只有显式调用时才会查找 `Xvfb` 并在缺少时报错；`xvfb-run` 和任何窗口管理器都不是硬依赖。`window_manager=None`（默认）不启动 WM；显式传入命令时命令不存在会让本次调用失败并带日志，缺失 WM 不会影响其他功能。
 - 服务端启动器自动分配显示编号（或用显式 `display`），启动 `Xvfb`、可选 WM 后执行 `command`；GUI Virtuoso 从隔离临时 `.cdsinit` 加载 `headless_gui.il`，先恢复 `cwd` 再启动 Agent，Agent 继承 CIW 的 `DISPLAY`。退出、启动失败或超时按 CIW → 可选 WM → `Xvfb` 清理，并保留失败日志。
+- 隔离 `cwd` 不会继承原项目 `cds.lib`；在隔离目录放一份 `cds.lib` 并 `INCLUDE /abs/path/to/project/cds.lib` 即可恢复 PDK/工程库可见性，模板与示例见 `recipes.md` 与 `examples/headless_gui_cdslib.py`。
 
 ## 服务端命令与文件
 

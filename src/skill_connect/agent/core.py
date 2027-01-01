@@ -660,6 +660,12 @@ class Agent:
         self._ciw_start_ticks = process_start_ticks(self.ciw_pid)
         self.workdir = os.getcwd()
         self.label = label or f"{Path(self.workdir).name or 'ciw'}#{self.ciw_pid}"
+        requested_origin = os.environ.get(server_config.ENV_ORIGIN, "")
+        self.origin = (
+            requested_origin
+            if requested_origin in {"manual", "headless", "headless_gui"}
+            else "manual"
+        )
         self.runtime = runtime or runtime_dir()
         requested_transport = transport
         if requested_transport is None:
@@ -975,6 +981,7 @@ class Agent:
             "transport": self.transport,
             "agent_version": VERSION,
             "protocol": protocol.PROTOCOL_VERSION,
+            "origin": self.origin,
         }
         tmp = self._instance_file.with_suffix(".json.tmp")
         tmp.write_text(jsoncodec.dumps(data, ensure_ascii=False), encoding="utf-8")

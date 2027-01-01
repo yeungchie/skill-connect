@@ -15,7 +15,7 @@
 | 枚举结果（切片、`table_items` 等） | 原生 `list`；默认嵌套列表仍是 `SkillList`，`deep` 变体递归转原生 list |
 | 不可序列化对象 | `RemoteRef`（CIW 中的活引用） |
 
-所有 list 都返回活引用；`nil` 与空 list 都是 `SkillList()`，布尔值为假，与 SKILL 一致。
+所有 list 都返回活引用；SKILL 中 `nil` 与空 list 是同一个值，都呈现为 `SkillList()`（假值，不是 `None`），Python 侧无法区分。`inst.exec("nil")` / `inst.exec("list()")` 的 `result.value` 都是 `SkillList()`；判空用 `not value` / `to_list() == []`，需要文本断言时在 SKILL 侧用 `sprintf("%L" ...)` 取得 `nil` 字面量。
 客户端不会为了判断真假而静默复制列表，只有切片、`to_list()`、`list(...)`、`+`、`*`
 等显式派生操作才返回原生 `list`；`to_list(deep=True)` 与迭代器的 `deep=True` 会递归
 把嵌套列表也转成原生 list。
@@ -53,11 +53,13 @@
 成员访问专门映射 SKILL symbol key，其他 key 用下标：
 
 ```python
-table = inst.namespace().variable.cfg  # 普通名字，与 variable["cfg"] 读取同一变量
-table["a"]  # 读取 SKILL 表
+# 普通名字，与 variable["cfg"] 读取同一变量
+table = inst.namespace().variable.cfg
+table["a"]      # 读取 SKILL 表
 table["a"] = 2  # 原地写入 SKILL 表
-table.a  # 等价于 table[Symbol("a")]，即 SKILL 的 tb['a]
-table.a = 3  # 写 symbol key
+# table.a 等价于 table[Symbol("a")]，即 SKILL 的 tb['a]
+table.a          # symbol key 读取
+table.a = 3      # 写 symbol key
 table["nested"]  # 嵌套 table 也是 SkillTable 活映射
 len(table)
 "a" in table
@@ -69,7 +71,7 @@ table._keys()
 table._values()
 table._items()
 table._to_entries()
-table._to_dict()  # key 不可哈希或互相冲突时抛 TableKeyNotConvertible
+table._to_dict()      # key 不可哈希或互相冲突时抛 TableKeyNotConvertible
 table._release_now()  # 提前释放 $ref；也可用 with table:
 ```
 
@@ -143,13 +145,15 @@ items.remove(3)
 items.reverse()
 items.sort()
 
-items[1:3]  # 返回原生 list
+items[1:3]           # 返回原生 list
 items[1:3] = [7, 8]  # 写回远端，允许改变长度
 del items[1:3]
 items + [9]  # 返回原生 list
-items * 2  # 返回原生 list
-items.to_list()  # 返回原生 list 快照
-items.to_list(deep=True)  # 递归把嵌套列表也转为原生 list
+items * 2    # 返回原生 list
+
+# to_list() 返回原生外层 list 快照；deep=True 递归转换嵌套列表
+items.to_list()
+items.to_list(deep=True)
 list(items)  # 返回原生 list
 ```
 
@@ -167,7 +171,7 @@ list(items)  # 返回原生 list
   更深处的列表保留为 `SkillList`，以避免无界递归和环形结构；
 - `sort()` 会先把列表取回 Python 排序，再原地写回各 cons 的 `car`；排序期间远端
   列表的变化会被覆盖；
-- `index()` / `count()` / `contains` 使用 SKILL `equal` 比较；`index()` 的
+- `index()` / `count()` / `contains` 使用 SKILL `equal` 比较；`in` 是元素 membership 判断，不是子串或模式匹配；`index()` 的
   `start` / `stop` 参数与 Python 一致；
 - `len()` 与按索引读取每次都向 CIW 查询，不做本地缓存；
   `iter(items)` 与 `list(items)` 默认按服务端字节预算动态分页：首页较小，
@@ -189,10 +193,10 @@ list(items)  # 返回原生 list
 不可序列化对象返回 `SkillObject`（`RemoteRef` 是它的旧别名），是 CIW 中的真实对象，不是快照。
 
 ```python
-cv.cellName  # cv->cellName
-cv["cellName"]  # 等价
+cv.cellName        # cv->cellName
+cv["cellName"]     # 等价
 cv.cellName = "x"  # cv->cellName = "x"
-cv["_a"]  # 下划线开头的属性只能下标访问
+cv["_a"]           # 下划线开头的属性只能下标访问
 
 for name in cv:  # ->? 的属性名
     value = cv[name]
@@ -203,7 +207,7 @@ len(cv)
 代理操作全部放在 `__skill__` / `__db__`，因此不会遮蔽同名 SKILL 属性：
 
 ```python
-cv.__skill__.attributes()  # cv->?
+cv.__skill__.attributes()       # cv->?
 cv.__skill__.attribute_pairs()  # cv->??
 cv.__skill__.get("cellName")
 cv.__skill__.set("cellName", "x")
@@ -322,7 +326,7 @@ variables._is_bound("x")
 - Python 关键字、非标识符或与代理方法冲突的名字用下标；
 - `variables` 的代理辅助接口统一以下划线开头：`_get()` / `_set()` / `_is_bound()`；
   因此 `variables.get` 等名字优先按 SKILL 符号解析；
-- 首次创建实例时客户端取得并缓存服务端清洗后的 IL 官方函数名；`dir(functions)` /
+- 默认在首次函数发现时客户端取得并缓存服务端清洗后的 IL 官方函数名（显式 `lazy_init=False` 在绑定阶段预热）；`dir(functions)` /
   IPython 补全将官方函数名与代理自身属性合并，仅对默认命名空间 `IL` 生效。
   该列表只用于补全提示，不限制实际调用范围；不提供变量枚举或其他命名空间的成员补全；
   函数文档缓存随函数访问对象持有，没有单独的刷新接口。
@@ -400,7 +404,7 @@ mapped = ns.func.foreach(
 ns = inst.namespace.ycPathLib
 ns = inst.namespace("ycPathLib")
 ns = inst.namespace["ycPathLib"]
-ns.name  # "ycPathLib"
+ns.name      # "ycPathLib"
 ns.instance  # 该命名空间所属的 Instance
 
 ns.function.Path("a/b.txt")  # ycPathLib::Path
@@ -409,7 +413,7 @@ ns.variable.someVar
 ns.variable["someVar"] = 1
 ns.variable._is_bound("someVar")
 ns.func.Path("a/b.txt")  # ns.function 的短别名
-ns.var.someVar  # ns.variable 的短别名
+ns.var.someVar           # ns.variable 的短别名
 ns.plist(Symbol("someVar"))
 ns.plist.someVar
 ns.dpl.someVar
@@ -430,24 +434,25 @@ ns.dpl.someVar
 ## plist / dpl / DPL
 
 ```python
-a = inst.namespace().plist(Symbol("a"))  # 始终返回活映射；空 plist 也可以写入
-a = inst.namespace().plist.a  # 等价写法
-a.x  # 10
-a["y"]  # 20
-a.x = 30  # putprop 写回
-del a.y  # remprop 删除
+# 始终返回活映射；空 plist 也可以写入
+a = inst.namespace().plist(Symbol("a"))
+a.x           # 10
+a["y"]        # 20
+a.x = 30      # putprop 写回
+del a.y       # remprop 删除
 a._to_dict()  # {"x": 30}
 
-d = inst.namespace().dpl.a  # 读取 SKILL 变量 a 并返回活 DPL
-d = inst.namespace().dpl["a"]  # key 也可以是字符串
-d.x  # 对应 SKILL 的 get(d 'x)
+# 读取 SKILL 变量 a 并返回活 DPL；key 也可以是字符串
+d = inst.namespace().dpl.a
+d = inst.namespace().dpl["a"]
+d.x       # 对应 SKILL 的 get(d 'x)
 d.x = 10  # putprop(d 10 'x)
-del d.x  # remprop(d 'x)
-len(d)  # 属性数量
+del d.x   # remprop(d 'x)
+len(d)    # 属性数量
 "x" in d
-d._head  # DPL 的 head
-d._keys()  # 属性名（symbol）
-d._items()  # [(属性名, 值), ...]
+d._head       # DPL 的 head
+d._keys()     # 属性名（symbol）
+d._items()    # [(属性名, 值), ...]
 d._to_list()  # [head, 属性名, 值, ...]
 ```
 

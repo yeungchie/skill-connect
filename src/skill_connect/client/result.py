@@ -91,6 +91,7 @@ class SessionInfo:
     ciw_alive: bool = True
     last_seen: float | None = None
     agent_version: str = ""
+    origin: str = "unknown"
     # sessions() 返回时绑定所属 Client，用于直接取得实例句柄；
     # 参与比较会破坏两处独立查询的相等性，repr 里也不展示实现细节。
     _client: Client | None = field(default=None, repr=False, compare=False)
@@ -98,7 +99,7 @@ class SessionInfo:
     def instance(
         self,
         *,
-        lazy_init: bool = False,
+        lazy_init: bool = True,
         timeout: float | None = None,
     ) -> Instance:
         """返回该会话对应的实例；等价于 ``client.instance(session.code, ...)``。"""
@@ -184,6 +185,8 @@ def _session_from_registry(entry: dict[str, Any]) -> SessionInfo:
     code = normalize_code(str(entry.get("instance_id") or entry.get("code") or ""))
     raw_agent_version = entry.get("agent_version")
     agent_version = raw_agent_version.strip() if isinstance(raw_agent_version, str) else ""
+    raw_origin = entry.get("origin")
+    origin = raw_origin.strip() if isinstance(raw_origin, str) and raw_origin.strip() else "unknown"
     return SessionInfo(
         code=code,
         label=str(entry.get("label", "")),
@@ -194,6 +197,7 @@ def _session_from_registry(entry: dict[str, Any]) -> SessionInfo:
         ciw_alive=bool(entry.get("ciw_alive", True)),
         last_seen=entry.get("last_seen", entry.get("start_time")),
         agent_version=agent_version,
+        origin=origin,
     )
 
 

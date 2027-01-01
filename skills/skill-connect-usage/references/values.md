@@ -3,21 +3,22 @@
 `inst.namespace` 是命名空间集合，不是单个命名空间：
 
 ```python
-inst.namespace()              # 默认命名空间 IL
-inst.namespace("SomeNamespace")   # 等价于 .SomeNamespace / ["SomeNamespace"]
+inst.namespace()  # 默认命名空间 IL
+# 等价于 .SomeNamespace / ["SomeNamespace"]
+inst.namespace("SomeNamespace")
 ```
 
 ## 命名空间作用域
 
 ```python
 ns = inst.namespace("SomeNamespace")
-ns.name          # "SomeNamespace"
-ns.instance      # 所属 Instance
+ns.name      # "SomeNamespace"
+ns.instance  # 所属 Instance
 
-ns.function      # 函数访问器；短别名 ns.func
-ns.variable      # 变量访问器；短别名 ns.var
-ns.plist         # plist 访问器
-ns.dpl           # DPL 访问器
+ns.function  # 函数访问器；短别名 ns.func
+ns.variable  # 变量访问器；短别名 ns.var
+ns.plist     # plist 访问器
+ns.dpl       # DPL 访问器
 ```
 
 - 绑定后的访问器只作用于该命名空间；不接受 `NS::name` 或 `NS:::name` 限定名，跨命名空间必须重新从 `inst.namespace(...)` 选择。
@@ -29,7 +30,7 @@ ns.dpl           # DPL 访问器
 - 函数调用：`ns.func.name(...)` 或 `ns.func["name"](...)`，其中 `name` 为实际查到的函数名；SKILL `alias` 定义的名字可直接调用。SKILL 命名参数（`fn(?name value)`）在 Python 中用关键字参数 `fn(name=value)` 传递，也接受带 `?` 的键，例如 `ns.func.some_function(param="value")`。
 - 函数文档：`fn.help()` / `fn.__doc__` 按需查询 cdsFinder 文档并缓存；实例忙或查询超时返回 `None` 且不缓存，下次重试；确认无文档（含用户自定义函数等）后缓存 `None`。函数不存在时也可能返回 `None`，不能用 `__doc__` 判断函数是否存在；需要严格区分时用 `fn.document()`（忙/超时抛异常，`None` 仅表示确认无文档）。`inspect.getdoc(fn)` 也可用。
 - 函数元数据：`fn.describe()` 捕获 SKILL `describe` 输出并去除首尾空白，无输出返回 `None`；`fn.arglist()` 返回参数元组 `tuple`（元素为 `Symbol` 或字符串，零参数为 `()`，函数不存在抛 `FunctionNotFound`）。两者以 `queue=False`、10 秒超时查询，忙或超时抛 `BusyError` / `SkillTimeout`。
-- 仅默认命名空间 `IL` 有官方函数补全缓存；默认在首次绑定实例时取得（`lazy_init=True` 时在首次补全或查询时取得），`dir(inst.namespace().func)` 与 `ns.search_functions(pattern="")` 只包含清洗后的小写标识符官方函数名。`search_functions` 在本地缓存中按正则 `re.search` 匹配并返回排序去重的 `tuple[FunctionCall, ...]`；空 pattern 匹配全部，需要全匹配时自行写 `^...$`；不发远端请求；仅 `IL` 命名空间可用，其他命名空间抛 `ValueError`。该列表只用于补全与发现，不代表完整函数范围；不提供变量成员枚举。
+- 仅默认命名空间 `IL` 有官方函数补全缓存；默认在首次函数发现/补全时取得（显式 `lazy_init=False` 时在绑定阶段预热），`dir(inst.namespace().func)` 与 `ns.search_functions(pattern="")` 只包含清洗后的小写标识符官方函数名。`search_functions` 在本地缓存中按正则 `re.search` 匹配并返回排序去重的 `tuple[FunctionCall, ...]`；空 pattern 匹配全部，需要全匹配时自行写 `^...$`；不发远端请求；仅 `IL` 命名空间可用，其他命名空间抛 `ValueError`。该列表只用于补全与发现，不代表完整函数范围；不提供变量成员枚举。
 
 ## 类型映射
 
@@ -55,9 +56,9 @@ Python 写入 SKILL：`None` → 空值/null（在 table 中赋值只改值、�
 
 ```python
 items = inst.namespace().variable.items
-len(items)                  # 每次都查询远端
-items[0]                    # 按索引读取
-items[0] = 10               # 写回原位置
+len(items)     # 每次都查询远端
+items[0]       # 按索引读取
+items[0] = 10  # 写回原位置
 del items[0]
 items.append(3)
 items.extend([4, 5])
@@ -66,21 +67,23 @@ items.pop()
 items.remove(3)
 items.reverse()
 items.sort()
-items[1:3]                  # 返回原生 list
-items[1:3] = [7, 8]         # 写回远端，可改变长度
-items + [9]                 # 返回原生 list
-items.to_list()             # 返回原生 list 快照
-items.to_list(deep=True)    # 嵌套列表也转为原生 list
-list(items)                 # 返回原生 list
+items[1:3]           # 返回原生 list
+items[1:3] = [7, 8]  # 写回远端，可改变长度
+items + [9]          # 返回原生 list
+
+# to_list() 返回原生外层 list 快照；deep=True 递归转换嵌套列表
+items.to_list()
+items.to_list(deep=True)
+list(items)  # 返回原生 list
 ```
 
-- 所有 list 都返回 `SkillList`；`nil` 和空 list 都返回 `SkillList()`，布尔值为假。
+- 所有 list 都返回 `SkillList`；SKILL 的 `nil` 和空 list 是同一个值，都返回 `SkillList()`（假值，不是 `None`），Python 侧无法区分。`inst.exec("nil")` 与 `inst.exec("list()")` 的 `result.value` 都是 `SkillList()`；判空用 `not value` / `len(value) == 0` / `value.to_list() == []`，需要文本断言时在 SKILL 侧用 `sprintf("%L" ...)` 取得 `nil` 字面量，不要依赖 `repr(SkillList())`。
 - 索引与原地修改作用于原链表槽位；`reverse()`、`sort()`、`insert()`、`del`、切片赋值保持原链表头身份，其他指向同一链表的变量能看到修改。
 - 非空链表不能通过原地修改变成空表：`del` 最后一个元素、`pop()` 唯一元素、切片清空、`*= 0` 等会抛 `ValueError`；需要清空时给槽位显式赋 `[]`。不提供 `clear()`。如果有其他变量共享同一链表，给一个槽位赋 `[]` 只会断开该槽位，其他变量仍指向旧链表；没有既保持共享关系又原地清空的 API。
 - 切片、`to_list()`、`list(...)`、`+`、`*` 返回原生外层 `list`；其中嵌套元素仍可能是 `SkillList`，可继续读写。`to_list(deep=True)` 与迭代器的 `deep=True` 递归把嵌套列表转为原生 list；对象、table 仍是活引用，递归最多展开 32 层，更深处的列表保留为 `SkillList`。
 - 切片和 `to_list()` 会一次物化完整外层列表；`to_list(deep=True)` 同时展开嵌套列表。`iter(items)`/`list(items)` 默认按服务端字节预算动态分页，客户端只持有当前页；`SkillListIter(items, page_size=None, *, deep=False)` 可显式分页：`page_size=None` 动态分页，显式整数按固定条数分页，`deep=True` 把页内嵌套列表转为原生 list。`page_size=1` 每次只取一个元素并实时反映远端修改，`page_size > 1` 或默认分页下已取回页内元素是快照。迭代器只在需要下一页时请求远端，提前停止后不再取页，生成器关闭或被回收时释放远端游标。
 - `sort()` 先把整个列表取回 Python 排序，再原地写回各元素；排序期间远处变化会被覆盖。
-- `index()` / `count()` / `in` 按 SKILL `equal` 比较；`index` 的 `start` / `stop` 与 Python 一致。
+- `index()` / `count()` / `in` 按 SKILL `equal` 比较；`in` 是元素 membership 判断，不是子串或模式匹配；`index` 的 `start` / `stop` 与 Python 一致。
 - 索引操作在 SKILL 侧按链表定位，是 O(n) 级别；每个元素访问都是一次远端请求，批量操作可放到 SKILL 侧或使用 `to_list()` / 分页。
 - `repr` 由服务端生成有界 SKILL 风格文本（每层最多 5 个元素、最多两层、字符串与总长截断，循环引用以占位符结束），生成失败显示 `SkillList(<unavailable>)`；它是展示文本，数据通过索引 / `to_list()` 读取。
 - 不可哈希，不能作为 dict key 或 set 元素。
@@ -92,14 +95,14 @@ list(items)                 # 返回原生 list
 
 ```python
 tb = inst.namespace().variable.cfg
-tb["a"]        # string key
+tb["a"]  # string key
 tb["a"] = 2
-tb.a           # symbol key，等价于 SKILL 的 tb['a]
+tb.a  # symbol key，等价于 SKILL 的 tb['a]
 tb.a = 3
-tb["nested"]   # 嵌套 table 仍是 SkillTable
+tb["nested"]  # 嵌套 table 仍是 SkillTable
 len(tb)
 "a" in tb
-del tb["a"]    # 删除 key
+del tb["a"]  # 删除 key
 for key in tb:
     value = tb[key]
 ```
@@ -130,12 +133,12 @@ inst.namespace().variable.cfg = local
 `SkillObject` 代表 CIW 中不可序列化的对象、funobj 或 symbol；它是活引用，不是快照。
 
 ```python
-obj.attr                # 等价于 obj->attr
+obj.attr  # 等价于 obj->attr
 obj["attr"]
 obj.attr = "x"
-obj["_a"]               # 下划线开头只能下标
+obj["_a"]  # 下划线开头只能下标
 
-for name in obj:        # ->? 的属性名
+for name in obj:  # ->? 的属性名
     value = obj[name]
 "attr" in obj
 ```
@@ -143,9 +146,9 @@ for name in obj:        # ->? 的属性名
 代理辅助操作统一放在两个视图中，避免遮蔽同名 SKILL 属性：
 
 ```python
-obj.__skill__.attributes()       # list[Symbol]
+obj.__skill__.attributes()  # list[Symbol]
 obj.__skill__.attribute_pairs()
-obj.__skill__.has("attr")        # 存在性检查
+obj.__skill__.has("attr")  # 存在性检查
 obj.__skill__.get("attr")
 obj.__skill__.set("attr", "x")
 obj.__skill__.call("methodName", arg1, arg2)
@@ -182,10 +185,10 @@ obj.__db__.some_attribute = value
 from skill_connect import skill_expr
 
 items = inst.namespace().variable.items
-inst.exec(f"some_function({skill_expr(items)})")   # IL:::items
+inst.exec(f"some_function({skill_expr(items)})")  # IL:::items
 
 tb = inst.namespace().variable.cfg
-inst.exec(f"some_function({skill_expr(tb)})")      # ycSkillConnect::RefValue("r_...")
+inst.exec(f"some_function({skill_expr(tb)})")  # ycSkillConnect::RefValue("r_...")
 
 nested = tb["nested"]
 inst.exec(f"some_function({skill_expr(nested)})")  # ycSkillConnect::LocValue("...")
@@ -233,18 +236,19 @@ mapped = ns.func.foreach(
 ## plist、DPL 与 `Symbol`
 
 ```python
-a = inst.namespace().plist(Symbol("some_plist"))   # plist 活映射
-a = inst.namespace().plist.some_plist      # 等价写法
+# 始终返回 plist 活映射，空 plist 也可以写入
+a = inst.namespace().plist(Symbol("some_plist"))
+a = inst.namespace().plist.some_plist  # 等价写法
 a.x
 a["y"] = 20
 del a.x
 a._to_dict()
 
-d = inst.namespace().dpl.some_dpl          # DPL 活引用
+d = inst.namespace().dpl.some_dpl  # DPL 活引用
 d = inst.namespace().dpl["some_dpl"]
-d.x                                        # 读取属性
-d.x = 10                                   # 写入属性
-del d.x                                    # 删除属性
+d.x       # 读取属性
+d.x = 10  # 写入属性
+del d.x   # 删除属性
 d._head
 d._keys()
 d._items()
