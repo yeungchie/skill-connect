@@ -393,8 +393,9 @@ with Client.from_config() as client:
   `expect_fingerprint`；`x11.key_active()` / `x11.type_text()` 作用于当前聚焦且属于本 CIW
   的窗口。`shot.click(x11, px, py)` 直接按截图内容像素坐标点击截图目标窗口。
 - 先低成本查看（`diagnose()` / `WindowInfo` 属性）→ 必要时 `screenshot()` → 选择动作 →
-  再查看确认；不要看到弹窗就无条件 `close_window()`，也不要在 `observed_change` 未确认时
-  重复点击或按键。`job.wait()/result()` 超时只限制本地等待，不取消任务。
+  再查看确认；不要看到弹窗就无条件 `close_window()`，也不要在未确认窗口状态变化时重复
+  点击或按键（MCP 工具返回的 `observed_change` 也只是观察结果）。`job.wait()/result()`
+  超时只限制本地等待，不取消任务。
 - `Instance` 锁在后台 SKILL 调用等待期间由 Job 持有，同一 Instance 的普通 SKILL/`query()`/
   `busy()` 会等待；`session.x11()` 不受该锁影响。可运行示例见 `examples/modal_form.py`。
 
