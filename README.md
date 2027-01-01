@@ -519,7 +519,8 @@ with Client.local() as client:
   才返回 `None`；成功后实例自动关闭并从 `active_instances` 摘除，重复调用返回 `None`。
 - `timeout` 是包含排队时间在内的等待上限；等待超时抛 `SkillTimeout`，不会强行杀掉 CIW，
   实例仍按原绑定保留（如果已排队但执行时已超时，EXIT 命令不会被执行）。实例已失联时抛
-  `InstanceGone`；`close()` 后再调用 `exit()` 抛 `SessionGone`。
+  `InstanceGone`；`close()` 后再调用 `exit()` 抛 `SessionGone`。等待超时时会尽力收集
+  X11 诊断/截图与（headless 实例的）启动日志尾部留证，并在 `SkillTimeout` 消息中给出路径。
 - local 模式只关闭目标实例的数据连接和状态，不影响同一 `LocalClient` 的其他实例；
   远程模式退出后仍保留共享 SSH/Bridge，Client 可继续绑定其他实例。
 
@@ -686,7 +687,7 @@ with Client.from_config() as client:
 ```
 
 - `session.x11()`（或仅有 code/label 时 `client.x11(code=..., label=...)`）返回 `X11Session`，支持 `with`；不创建 `Instance`、不触发 `official_functions`、不占用 `RemoteClient` 单活跃 Instance 名额。
-- `x11.wait_modal(timeout=8.0)` 轮询 `diagnose()`，返回活动/聚焦的模态 `WindowInfo`，超时返回 `None`。`wait_window(predicate=None, *, title=None, wm_class=None, timeout=8.0, interval=0.05)` 按 `WindowInfo` 谓词、`title` 子串或 `wm_class` 成员匹配等待窗口；`wait_window_closed(target=None, ...)` 等待指定窗口或过滤条件不再出现；`wait_until(predicate, *, timeout=8.0, interval=0.05)` 对 `Diagnosis` 做有界轮询。后三者按 `interval` 非忙等轮询，超时分别返回 `None` / `None` / `False`。
+- `x11.wait_modal(timeout=8.0)` 轮询 `diagnose()`，返回活动/聚焦的 viewable 模态 `WindowInfo`，超时返回 `None`。`wait_window(predicate=None, *, title=None, wm_class=None, timeout=8.0, interval=0.05)` 按 `WindowInfo` 谓词、`title` 子串或 `wm_class` 成员匹配等待 viewable 窗口；`wait_window_closed(target=None, ...)` 等待指定窗口或过滤条件不再存在 viewable 实例（仅 `x11_state == "ok"` 时可确认关闭，诊断不可用不会被当作已关闭）；`wait_until(predicate, *, timeout=8.0, interval=0.05)` 对 `Diagnosis` 做有界轮询。后三者按 `interval` 非忙等轮询，超时分别返回 `None` / `None` / `False`。
 - `x11.diagnose(timeout=5.0)` 返回 `Diagnosis`：存活/队列/当前请求、X11 状态/错误、`DISPLAY`、窗口列表、活动与聚焦窗口、`hint`（`suspected_modal_dialog` / `operation_in_progress` / `None`）；窗口带 `protocols`、`states`、`fingerprint`、`title`、几何等属性。缺少 `DISPLAY` 或 `python-xlib` 时 `x11_state="unavailable"`，不抛异常。
 - `x11.keys(timeout=5.0)` 返回当前 Agent X display 上基础 keymap 的 keysym 名称元组（排序、去重，例如 `Escape`、`Tab`、`Return`、`Left`、`F1`、`a`）；只读侧路，CIW 被弹窗阻塞时仍可查询，keymap 变化后重新查询即可。`key()` / `click()` 的 `modifiers=` 接受 keysym 名（如 `Shift_L`、`Control_L`）及别名 `ctrl`/`control`/`shift`/`alt`/`meta`/`super`（别名不区分大小写），在一次服务端请求内按下并逆序释放，异常路径也会清理已按下的键。
 - `x11.screenshot(scope="window", window_id=None, margin=0, include_cursor=True, timeout=10.0)` 返回 `Screenshot`（`png`、尺寸、`capture_rect`、窗口矩形、光标位置、`window_fingerprint` 等，`save(path)` 保存文件）；`scope` 支持 `window`/`content`/`screen`，`margin` 向外扩展，`include_cursor` 尝试叠加鼠标指针。显式 `window_id` 必须属于当前 CIW，否则抛 `X11OwnershipMismatch` 或 `X11TargetGone`。

@@ -517,6 +517,46 @@ def test_wait_helpers_return_none_or_false_on_timeout() -> None:
         client.close()
 
 
+def test_wait_helpers_ignore_non_viewable_windows() -> None:
+    hidden = _modal_diagnosis_value()
+    hidden["windows"][0]["viewable"] = False
+    hidden["windows"][0]["active"] = False
+    hidden["windows"][0]["focused"] = False
+    hidden["active_window_id"] = None
+    hidden["focused_window_id"] = None
+    visible = _modal_diagnosis_value()
+    transport = SidebandTransport()
+    transport.diagnose_values = [hidden, visible, hidden, visible, visible, hidden]
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        modal = x11.wait_modal(timeout=1.0)
+        assert modal is not None
+        assert modal.window_id == 0x2E001D3
+        assert modal.viewable is True
+        window = x11.wait_window(title="q", timeout=1.0, interval=0.001)
+        assert window is not None
+        assert window.window_id == 0x2E001D3
+        assert x11.wait_window_closed(window, timeout=1.0, interval=0.001) is True
+    finally:
+        client.close()
+
+
+def test_wait_window_closed_requires_ok_diagnosis() -> None:
+    unavailable = _empty_diagnosis_value()
+    unavailable["x11_state"] = "unavailable"
+    unavailable["x11_error"] = "missing DISPLAY"
+    transport = SidebandTransport(diagnose_value=unavailable)
+    client = Client._for_transport(transport)
+    try:
+        x11 = client.x11("AAAA0001")
+        assert x11.wait_window_closed(0x2E001D3, timeout=0.1, interval=0.001) is False
+        assert x11.wait_window_closed(title="q", timeout=0.1, interval=0.001) is False
+        assert x11.wait_window(title="q", timeout=0.1, interval=0.001) is None
+    finally:
+        client.close()
+
+
 @pytest.mark.parametrize(
     ("call", "error_type"),
     [

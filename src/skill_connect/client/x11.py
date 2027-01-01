@@ -207,7 +207,7 @@ class X11Session:
         return tuple(raw)
 
     def wait_modal(self, timeout: float = 8.0) -> WindowInfo | None:
-        """Poll diagnose() until a modal window appears; return None on timeout."""
+        """Poll diagnose() until a viewable modal window appears; None on timeout."""
 
         total = _validate_timeout(timeout)
         deadline = time.monotonic() + total
@@ -216,7 +216,9 @@ class X11Session:
             if remaining <= 0:
                 return None
             diagnosis = self.diagnose(timeout=min(3.0, remaining))
-            modal_windows = [window for window in diagnosis.windows if window.modal]
+            modal_windows = [
+                window for window in diagnosis.windows if window.modal and window.viewable
+            ]
             if modal_windows:
                 active = next(
                     (window for window in modal_windows if window.active or window.focused),
@@ -263,7 +265,7 @@ class X11Session:
         timeout: float = 8.0,
         interval: float = 0.05,
     ) -> WindowInfo | None:
-        """Poll diagnose() until a matching owned window appears; None on timeout."""
+        """Poll diagnose() until a matching viewable owned window appears; None on timeout."""
 
         matches = _window_filter(predicate, title, wm_class)
         total = _validate_timeout(timeout)
@@ -274,7 +276,7 @@ class X11Session:
             if remaining <= 0:
                 return None
             diagnosis = self.diagnose(timeout=min(3.0, remaining))
-            found = [window for window in diagnosis.windows if matches(window)]
+            found = [window for window in diagnosis.windows if window.viewable and matches(window)]
             if found:
                 active = next((window for window in found if window.active or window.focused), None)
                 return active or found[0]
@@ -293,7 +295,11 @@ class X11Session:
         timeout: float = 8.0,
         interval: float = 0.05,
     ) -> bool:
-        """Poll diagnose() until the target/matching window is gone; False on timeout."""
+        """Poll diagnose() until the target/matching window is gone; False on timeout.
+
+        A window is considered gone when diagnosis succeeds and no matching window is
+        viewable. Diagnostic failures (``x11_state != "ok"``) are not treated as closed.
+        """
 
         target_id: int | None = None
         if target is not None:
@@ -318,17 +324,19 @@ class X11Session:
             if remaining <= 0:
                 return False
             diagnosis = self.diagnose(timeout=min(3.0, remaining))
-            if target_id is not None:
-                alive = any(
-                    window.window_id == target_id or window.frame_window_id == target_id
-                    for window in diagnosis.windows
-                )
-                if not alive:
-                    return True
-            else:
-                assert matches is not None
-                if not any(matches(window) for window in diagnosis.windows):
-                    return True
+            if diagnosis.x11_state == "ok":
+                if target_id is not None:
+                    alive = any(
+                        window.viewable
+                        and (window.window_id == target_id or window.frame_window_id == target_id)
+                        for window in diagnosis.windows
+                    )
+                    if not alive:
+                        return True
+                else:
+                    assert matches is not None
+                    if not any(window.viewable and matches(window) for window in diagnosis.windows):
+                        return True
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return False

@@ -165,7 +165,7 @@ inst.flush_releases() -> None
 - `inst.busy()` 返回 `BusyStatus`；会先向 CIW 发一次 `PING`，1 秒内无响应为 `unknown`。
 - `inst.query(request_id)` 查询同一请求的已有迟到回执；不阻塞等待，也不会重新执行。回执不存在或已过期时返回 `status == "rejected"`、`error.code == "RECEIPT_NOT_FOUND"` 的 `Result`。
 - `inst.wait_receipt(request_id, *, timeout=30.0, interval=0.2)` 有界轮询 `query()` 直到终态：`uncertain` 与暂未找到回执会继续轮询，`ok` / 最终错误结果原样返回，超时抛携带 `request_id` 的 `SkillTimeout`；不重放原请求。`timeout`、`interval` 必须为正有限数。
-- `inst.exit(timeout=30.0)` 请求 CIW 优雅退出（会结束 CIW 进程）；成功后实例自动关闭；超时抛 `SkillTimeout`，不会强杀 CIW；重复调用幂等。
+- `inst.exit(timeout=30.0)` 请求 CIW 优雅退出（会结束 CIW 进程）；成功后实例自动关闭；超时抛 `SkillTimeout`（会尽力收集 X11 诊断/截图与 headless 日志尾部留证并在消息中给出路径），不会强杀 CIW；重复调用幂等。
 - `inst.close()` 只解除当前客户端绑定并关闭该实例的数据连接；不发送退出请求，不关闭 CIW。退出 `with` 等同于 `close()`。
 - `inst.open()` 见上文；`inst.flush_releases()` 立即冲刷待释放引用。
 
@@ -199,7 +199,7 @@ x11.close() -> None
 ```
 
 - X11 请求走 Agent 侧路，不进入 CIW 队列、不获取 `Instance._lock`；CIW 被模态弹窗阻塞时仍可用。`X11Session` 不占用远程 Client 的活跃实例名额。
-- `wait_modal(timeout=8.0)` 轮询 `diagnose()` 等待模态窗口，返回优先活动/聚焦的 `WindowInfo`，超时返回 `None`；不截图。`wait_window()` 按 `WindowInfo` 谓词（`predicate(window)`）、`title` 子串或 `wm_class` 成员匹配等待窗口；`wait_window_closed()` 等待指定 `WindowInfo`/`window_id` 或过滤条件消失；`wait_until()` 对 `Diagnosis` 做有界轮询。后三者按 `interval` 轮询、不忙等，超时分别返回 `None` / `None` / `False`。
+- `wait_modal(timeout=8.0)` 轮询 `diagnose()` 等待 viewable 模态窗口，返回优先活动/聚焦的 `WindowInfo`，超时返回 `None`；不截图。`wait_window()` 按 `WindowInfo` 谓词（`predicate(window)`）、`title` 子串或 `wm_class` 成员匹配等待 viewable 窗口；`wait_window_closed()` 等待指定 `WindowInfo`/`window_id` 或过滤条件不再有 viewable 实例（仅 `x11_state == "ok"` 时可确认关闭，诊断不可用时继续轮询直到超时返回 `False`）；`wait_until()` 对 `Diagnosis` 做有界轮询。后三者按 `interval` 轮询、不忙等，超时分别返回 `None` / `None` / `False`。
 - `keys(timeout=5.0)` 经 Agent 侧路读取当前 X keymap，返回基础层 keysym 名称（排序去重）；不进入 CIW 队列、不取 `Instance._lock`，弹窗阻塞时仍可查询。`key()` / `click()` 的 `modifiers=` 接受 keysym 名（如 `Shift_L`、`Control_L`）以及别名 `ctrl`/`control`/`shift`/`alt`/`meta`/`super`（别名不区分大小写）。
 - 只读接口与动作接口分开：`diagnose()` / `wait_*()` 返回窗口与队列属性，`screenshot()` 返回图像（不提供文字或按钮标签），`keys()` 返回当前 keymap。动作接口注入输入或发送窗口请求：`close_window()` 发 `WM_DELETE_WINDOW`；`key()` / `key_active()` 发 keysym；`click()` 发可多击并带修饰键的鼠标点击；`type_text()` 只接受可打印 ASCII 与 `\n`/`\t`/`\b`，不支持 Unicode/IME；`scroll()` 发送滚轮按钮；`drag()` 在单请求内按下-分步移动-释放；`hover()` 移动并停留；`activate_window()` 仅发送 EWMH `_NET_ACTIVE_WINDOW`。`WindowInfo.title` 等属性可能不包含提示正文或按钮文字；动作异步生效，之后可用 `diagnose()` / `wait_*()` / `screenshot()` 观察状态。`X11Session` 动作返回 `None`，服务端不判定语义结果；MCP 的 `x11_*` 动作工具会额外返回有界属性观察字段（`observed_change` / `verification`，见 `mcp.md`），但那只是观察结果，不是语义成功判据。
 - `Diagnosis` 字段：`agent_alive`、`ciw_alive`、`queue_depth`、`running_request`、`x11_state`、`x11_error`、`display`、`windows`、`active_window_id`、`focused_window_id`、`hint`、`observed_at`；`hint` 为 `suspected_modal_dialog` / `operation_in_progress` / `None`。
